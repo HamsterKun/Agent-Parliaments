@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, Menu } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
 import { ParliamentOrchestrator } from './orchestrator/engine';
 import { ParliamentStore } from './storage/store';
@@ -13,9 +13,15 @@ function createMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1460,
     height: 920,
-    minWidth: 1100,
-    minHeight: 700,
-    backgroundColor: '#090A0D',
+    minWidth: 1080,
+    minHeight: 680,
+    backgroundColor: '#F4F5F7',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#F4F5F7',
+      symbolColor: '#3F444E',
+      height: 38,
+    },
     autoHideMenuBar: true,
     title: 'Agent Parliaments',
     webPreferences: {
@@ -25,6 +31,7 @@ function createMainWindow(): void {
       sandbox: false,
     },
   });
+  mainWindow.setMenuBarVisibility(false);
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) {
@@ -39,6 +46,8 @@ function createMainWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
+  Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
   const store = new ParliamentStore(dataDir);
   registry = new HarnessRegistry();

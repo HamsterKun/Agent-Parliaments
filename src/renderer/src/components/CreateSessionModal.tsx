@@ -10,7 +10,12 @@ function buildDefaultMembers(harnesses: HarnessStatus[]): Omit<MemberConfig, 'id
   const mock = ready.find((h) => h.id === 'mock');
 
   const first = agy ?? codex ?? mock;
-  const second = codex && codex.id !== first?.id ? codex : agy && agy.id !== first?.id ? agy : codex ?? mock;
+  const second =
+    codex && codex.id !== first?.id
+      ? codex
+      : agy && agy.id !== first?.id
+        ? agy
+        : codex ?? mock;
 
   if (!first || !second) return [];
 
@@ -69,7 +74,9 @@ export const CreateSessionModal: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const finalTitle = title.trim() || `新议会 #${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+    const finalTitle =
+      title.trim() ||
+      `新讨论组 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
     setSubmitting(true);
     setError(null);
     try {
@@ -89,26 +96,26 @@ export const CreateSessionModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/25 backdrop-blur-[2px] p-4"
       onClick={() => setCreateModalOpen(false)}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-[#12141B] border border-white/[0.09] shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-white border border-zinc-200/90 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-3 flex items-center justify-between">
           <div>
-            <h2 className="text-[15px] font-semibold text-[#F4F5F7] tracking-tight">
+            <h2 className="text-[15px] font-semibold text-zinc-900 tracking-tight">
               新建讨论组
             </h2>
             <p className="text-xs text-zinc-500 mt-0.5">
-              起个标题直接进入，成员和任务都在房间内随时配置
+              起个标题直接进入，成员配置与任务发布均在房间内完成
             </p>
           </div>
           <button
             type="button"
             onClick={() => setCreateModalOpen(false)}
-            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -116,7 +123,7 @@ export const CreateSessionModal: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="px-5 pb-5 pt-2 space-y-4">
           {error && (
-            <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs text-rose-300">
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
               {error}
             </div>
           )}
@@ -128,16 +135,16 @@ export const CreateSessionModal: React.FC = () => {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="例如：高并发支付系统架构评审"
-              className="w-full rounded-xl bg-[#0A0B0F] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F3F4F6] placeholder:text-zinc-600 focus:outline-none focus:border-[#E2B96F]/60 transition-colors"
+              className="w-full rounded-xl bg-zinc-50 border border-zinc-200 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400 transition-colors"
             />
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs text-zinc-400 cursor-pointer select-none">
+          <label className="flex items-center gap-2.5 text-xs text-zinc-600 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={seedDefaults}
               onChange={(e) => setSeedDefaults(e.target.checked)}
-              className="rounded border-white/20 bg-[#0A0B0F] accent-[#E2B96F]"
+              className="rounded border-zinc-300 accent-zinc-900"
             />
             <span>自动预置 2 位默认席位（进入后可在右侧随时增删改）</span>
           </label>
@@ -146,14 +153,14 @@ export const CreateSessionModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setCreateModalOpen(false)}
-              className="px-3.5 py-2 rounded-xl text-xs text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05] cursor-pointer"
+              className="px-3.5 py-2 rounded-xl text-xs text-zinc-500 hover:text-zinc-800 hover:bg-zinc-100 cursor-pointer"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#ECEEF2] hover:bg-white text-[#090A0D] text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-all disabled:opacity-50 cursor-pointer"
             >
               <span>{submitting ? '创建中...' : '进入讨论组'}</span>
               <ArrowRight className="w-3.5 h-3.5" />

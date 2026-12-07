@@ -1,11 +1,12 @@
-import React, { useEffect } from 'react';
-import { Plus, SlidersHorizontal, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { PanelRight, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { useParliamentStore } from './store/useParliamentStore';
 import { Sidebar } from './components/Sidebar';
 import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { CreateSessionModal } from './components/CreateSessionModal';
 import { HarnessDrawer } from './components/HarnessDrawer';
+import { HarnessLogo } from './components/HarnessLogo';
 
 export const App: React.FC = () => {
   const {
@@ -19,7 +20,8 @@ export const App: React.FC = () => {
     setHarnessDrawerOpen,
   } = useParliamentStore();
 
-  // Subscribe synchronously so React StrictMode double-mount tears down cleanly without duplicating deltas
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+
   useEffect(() => {
     const unsubscribe = subscribeStream();
     void loadInitialData();
@@ -29,75 +31,118 @@ export const App: React.FC = () => {
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#090A0D] text-[#ECEEF2] overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#F4F5F7] text-[#18181B] overflow-hidden">
+      {/* Unified Frameless Top Bar (Windows titleBarOverlay occupies right ~138px) */}
+      <div className="h-[38px] shrink-0 px-3.5 pr-[148px] flex items-center justify-between app-drag select-none">
+        <div className="flex items-center gap-2">
+          <div className="w-5 h-5 rounded-md bg-zinc-900 text-white flex items-center justify-center shadow-2xs">
+            <svg viewBox="0 0 24 24" fill="none" className="w-3.5 h-3.5" aria-hidden="true">
+              <path
+                d="M12 3.5L4.5 8.5V10H19.5V8.5L12 3.5Z"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M7 10V17M10.3 10V17M13.7 10V17M17 10V17M4.5 19.5H19.5"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
+          <span className="text-[12.5px] font-semibold tracking-tight text-zinc-800">
+            Agent Parliaments
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 app-no-drag">
+          <button
+            type="button"
+            onClick={() => setHarnessDrawerOpen(true)}
+            title="本地 Harness 引擎状态"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11.5px] text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05] transition-colors cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>引擎</span>
+          </button>
+          {activeSession && (
+            <button
+              type="button"
+              onClick={() => setInspectorOpen((v) => !v)}
+              title={inspectorOpen ? '收起右侧议会栏' : '展开右侧议会栏'}
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                inspectorOpen
+                  ? 'text-zinc-800 bg-black/[0.06]'
+                  : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05]'
+              }`}
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {errorBanner && (
-        <div className="px-4 py-2 bg-rose-500/15 border-b border-rose-500/25 text-xs text-rose-200 flex items-center justify-between shrink-0">
+        <div className="mx-3 mb-2 px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between shrink-0">
           <span>{errorBanner}</span>
           <button
             type="button"
             onClick={() => setError(null)}
-            className="p-0.5 rounded hover:bg-rose-500/20 cursor-pointer"
+            className="p-0.5 rounded hover:bg-rose-100 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
+      {/* Main Body: Airy Left Rail + Floating Pure White Sheet */}
       <div className="flex-1 flex min-h-0">
         <Sidebar />
 
-        {activeSession ? (
-          <>
-            <ChatStream session={activeSession} />
-            <ArtifactPanel session={activeSession} />
-          </>
-        ) : (
-          <main className="flex-1 flex flex-col items-center justify-center p-10 text-center chamber-ambient">
-            <div className="w-14 h-14 rounded-2xl bg-[#E2B96F]/[0.08] border border-[#E2B96F]/25 flex items-center justify-center shadow-[0_0_40px_rgba(226,185,111,0.12)] mb-6">
-              <svg viewBox="0 0 24 24" fill="none" className="w-7 h-7" aria-hidden="true">
-                <path
-                  d="M12 3L4 8.5V10H20V8.5L12 3Z"
-                  stroke="#E2B96F"
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M6.5 10V17.5M10.2 10V17.5M13.8 10V17.5M17.5 10V17.5"
-                  stroke="#E2B96F"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                />
-                <path d="M4 20H20" stroke="#E2B96F" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </div>
+        <div className="flex-1 min-w-0 mr-2.5 mb-2.5 rounded-2xl bg-white border border-zinc-200/80 shadow-[0_1px_4px_rgba(15,23,42,0.04)] flex overflow-hidden">
+          {activeSession ? (
+            <>
+              <ChatStream session={activeSession} />
+              {inspectorOpen && <ArtifactPanel session={activeSession} />}
+            </>
+          ) : (
+            <main className="flex-1 flex flex-col items-center justify-center p-10 text-center bg-white">
+              <div className="flex items-center -space-x-2 mb-6">
+                <HarnessLogo harnessId="antigravity" size="lg" className="ring-2 ring-white" />
+                <HarnessLogo harnessId="codex" size="lg" className="ring-2 ring-white" />
+                <HarnessLogo harnessId="claude" size="lg" className="ring-2 ring-white" />
+                <HarnessLogo harnessId="deepseek" size="lg" className="ring-2 ring-white" />
+              </div>
 
-            <h2 className="text-2xl font-semibold tracking-tight text-[#F5F6F8]">
-              Agent Parliaments
-            </h2>
-            <p className="text-sm text-zinc-400 max-w-md mt-2.5 leading-relaxed">
-              召集本机的 Antigravity、Codex、Claude Code 与 DeepSeek Harness 同台议事。起个标题即可建房，在右侧自由排布席位，像常规 Harness 一样直接下发任务。
-            </p>
+              <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+                召集你的 Agent 议会
+              </h2>
+              <p className="text-sm text-zinc-500 max-w-md mt-2 leading-relaxed">
+                起个标题直接建房，在右侧自由搭配各家本地模型与思考档位，像常规 Harness 一样在聊天框下发任务，达成共识后自动交付。
+              </p>
 
-            <div className="flex items-center gap-3 mt-7">
-              <button
-                type="button"
-                onClick={() => setCreateModalOpen(true)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#ECEEF2] hover:bg-white text-[#090A0D] text-xs font-semibold transition-all shadow-sm cursor-pointer"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                新建首个讨论组
-              </button>
-              <button
-                type="button"
-                onClick={() => setHarnessDrawerOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs text-zinc-200 transition-colors cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#E2B96F]" />
-                查看本地引擎
-              </button>
-            </div>
-          </main>
-        )}
+              <div className="flex items-center gap-2.5 mt-7">
+                <button
+                  type="button"
+                  onClick={() => setCreateModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-all shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  新建首个讨论组
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHarnessDrawerOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200/80 text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  查看本地引擎
+                </button>
+              </div>
+            </main>
+          )}
+        </div>
       </div>
 
       <CreateSessionModal />

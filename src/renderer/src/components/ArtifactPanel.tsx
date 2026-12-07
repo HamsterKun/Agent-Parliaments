@@ -23,7 +23,8 @@ import type {
   SandboxMode,
 } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
-import { EFFORT_SHORT, HARNESS_VISUAL, ROLE_PRESETS, getInitials } from '../theme';
+import { EFFORT_SHORT, HARNESS_VISUAL, ROLE_PRESETS } from '../theme';
+import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
 
 interface ArtifactPanelProps {
@@ -63,7 +64,6 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     [harnesses],
   );
 
-  // Detect which member is actively streaming right now
   const streamingByMember = useMemo(() => {
     const map = new Map<string, 'thinking' | 'speaking'>();
     for (const msg of session.messages) {
@@ -157,10 +157,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     });
   };
 
-  const handleUpdateMember = async (
-    memberId: string,
-    patch: Partial<MemberConfig>,
-  ) => {
+  const handleUpdateMember = async (memberId: string, patch: Partial<MemberConfig>) => {
     if (!canEditMembers) return;
     const next = session.members.map((m) => (m.id === memberId ? { ...m, ...patch } : m));
     await persistMembers(next);
@@ -186,36 +183,36 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   };
 
   return (
-    <aside className="w-[356px] xl:w-[404px] shrink-0 border-l border-white/[0.06] bg-[#0D0F14] flex flex-col h-full">
+    <aside className="w-[348px] xl:w-[392px] shrink-0 border-l border-zinc-100 bg-[#FAFAFB] flex flex-col h-full">
       {/* Segmented Switcher */}
-      <div className="px-4 h-13 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.06]">
+      <div className="px-4 h-12 border-b border-zinc-100 flex items-center justify-between gap-2 shrink-0 bg-white">
+        <div className="flex items-center p-0.5 rounded-xl bg-zinc-100/90 border border-zinc-200/60">
           <button
             type="button"
             onClick={() => setTab('members')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-medium transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
               tab === 'members'
-                ? 'bg-[#1A1E29] text-[#F5F6F8] shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'bg-white text-zinc-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                : 'text-zinc-500 hover:text-zinc-800'
             }`}
           >
-            <Users className="w-3.5 h-3.5 text-[#E2B96F]" />
+            <Users className="w-3.5 h-3.5" />
             <span>议会席位</span>
             <span className="font-mono text-[10.5px] text-zinc-400">{session.members.length}</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('deliverable')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-medium transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
               tab === 'deliverable'
-                ? 'bg-[#1A1E29] text-[#F5F6F8] shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'bg-white text-zinc-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                : 'text-zinc-500 hover:text-zinc-800'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
             <span>交付文档</span>
             {activeDeliverable && (
-              <span className="font-mono text-[10px] text-[#E2B96F]">
+              <span className="font-mono text-[10px] text-emerald-600">
                 v{activeDeliverable.version}
               </span>
             )}
@@ -228,7 +225,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             onClick={() => void handleAddMember()}
             disabled={!canEditMembers}
             title={canEditMembers ? '添加议会成员' : '讨论进行中，暂停后可调整席位'}
-            className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-[#E2B96F]/[0.12] hover:bg-[#E2B96F]/[0.2] text-[#E2B96F] border border-[#E2B96F]/25 disabled:opacity-35 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-30 transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             添加
@@ -238,11 +235,11 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             <button
               type="button"
               onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200/80 text-zinc-700 cursor-pointer"
             >
               {copied ? (
                 <>
-                  <ClipboardCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />
                   已复制
                 </>
               ) : (
@@ -258,25 +255,25 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
       {/* Tab 1: Members & Consensus */}
       {tab === 'members' ? (
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {/* Consensus Progress Strip (when session has started or voted) */}
-          {session.members.length >= 2 && (Object.keys(session.votes).length > 0 || session.phase === 'completed') && (
-            <div className="rounded-xl px-3.5 py-2.5 bg-white/[0.03] border border-white/[0.06] flex items-center justify-between text-xs">
-              <span className="text-zinc-400">全员共识进度</span>
-              <span className="font-mono text-[11px] text-emerald-300">
-                {approvedCount} / {nonModerators.length} 同意交付
-              </span>
-            </div>
-          )}
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+          {session.members.length >= 2 &&
+            (Object.keys(session.votes).length > 0 || session.phase === 'completed') && (
+              <div className="rounded-xl px-3.5 py-2.5 bg-white border border-zinc-200/80 flex items-center justify-between text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+                <span className="text-zinc-500">全员共识进度</span>
+                <span className="font-mono text-[11px] font-medium text-emerald-700">
+                  {approvedCount} / {nonModerators.length} 同意交付
+                </span>
+              </div>
+            )}
 
-          {/* Empty Roster CTA */}
           {session.members.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.015] p-6 text-center space-y-3 mt-2">
-              <div className="w-10 h-10 mx-auto rounded-xl bg-[#E2B96F]/[0.08] border border-[#E2B96F]/20 flex items-center justify-center">
-                <Users className="w-5 h-5 text-[#E2B96F]" />
+            <div className="rounded-2xl border border-dashed border-zinc-300/90 bg-white/70 p-6 text-center space-y-3 mt-2">
+              <div className="flex items-center justify-center -space-x-1.5">
+                <HarnessLogo harnessId="antigravity" size="md" className="ring-2 ring-white" />
+                <HarnessLogo harnessId="codex" size="md" className="ring-2 ring-white" />
               </div>
               <div>
-                <p className="text-sm font-medium text-zinc-200">邀请你的议会成员</p>
+                <p className="text-sm font-medium text-zinc-800">邀请你的议会成员</p>
                 <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
                   至少添加 2 位成员并指定 1 位主持 Agent，随后在左侧聊天框输入议题即可开议。
                 </p>
@@ -285,7 +282,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 <button
                   type="button"
                   onClick={() => void handleSeedPair()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#ECEEF2] hover:bg-white text-[#090A0D] text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   一键配双席
@@ -293,7 +290,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 <button
                   type="button"
                   onClick={() => void handleAddMember()}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-zinc-200 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200/80 text-zinc-700 text-xs cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   逐个添加
@@ -317,47 +314,40 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 return (
                   <div
                     key={member.id}
-                    className={`rounded-xl transition-all border ${
+                    className={`rounded-xl bg-white transition-all border shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
                       liveState
-                        ? 'bg-[#151822] border-[#E2B96F]/45 shadow-[0_0_0_1px_rgba(226,185,111,0.12)]'
+                        ? 'border-zinc-900/35 ring-2 ring-zinc-900/[0.06]'
                         : member.isModerator
-                          ? 'bg-[#13161E] border-[#E2B96F]/25'
-                          : 'bg-[#12141C] border-white/[0.065] hover:border-white/[0.11]'
+                          ? 'border-amber-300/80'
+                          : 'border-zinc-200/80 hover:border-zinc-300'
                     }`}
                   >
                     {/* Summary Row */}
                     <div className="p-3 flex items-start gap-2.5">
-                      {/* Avatar */}
-                      <div
-                        className={`relative w-8 h-8 rounded-lg bg-gradient-to-br border flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5 ${visual.avatarBg} ${
-                          liveState ? 'ring-2 ring-[#E2B96F]/60' : ''
-                        }`}
-                      >
-                        {getInitials(member.displayName)}
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-[#12141C] ${visual.dot}`}
-                        />
-                      </div>
+                      <HarnessLogo
+                        harnessId={member.harnessId}
+                        size="md"
+                        className="mt-0.5"
+                      />
 
-                      {/* Info */}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[13px] font-medium text-[#F3F4F6] truncate">
+                          <span className="text-[13px] font-semibold text-zinc-900 truncate">
                             {member.displayName}
                           </span>
                           {member.isModerator && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#E2B96F]/15 text-[#E2B96F] border border-[#E2B96F]/25 shrink-0">
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/80 shrink-0">
                               <Crown className="w-2.5 h-2.5" />
                               主持
                             </span>
                           )}
                         </div>
 
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 truncate">
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 truncate">
                           <span>{visual.label}</span>
-                          <span className="text-zinc-600">·</span>
-                          <span className="truncate text-zinc-300">{member.modelId}</span>
-                          <span className="px-1 rounded bg-white/[0.05] text-[9.5px] text-zinc-400 shrink-0">
+                          <span className="text-zinc-300">·</span>
+                          <span className="truncate text-zinc-700">{member.modelId}</span>
+                          <span className="px-1 rounded bg-zinc-100 text-[9.5px] text-zinc-600 shrink-0">
                             {EFFORT_SHORT[member.effort]}
                           </span>
                         </div>
@@ -365,7 +355,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
                           <span className="truncate">{member.role}</span>
                           {liveState && (
-                            <span className="text-[#E2B96F] text-[10.5px] shrink-0 animate-pulse">
+                            <span className="text-emerald-600 font-medium text-[10.5px] shrink-0 animate-pulse">
                               {liveState === 'thinking' ? '思考中...' : '发言中...'}
                             </span>
                           )}
@@ -379,7 +369,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             type="button"
                             onClick={() => void handleSetModerator(member.id)}
                             title="设为主持 Agent"
-                            className="p-1.5 rounded-lg text-zinc-500 hover:text-[#E2B96F] hover:bg-[#E2B96F]/10 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
                           >
                             <Crown className="w-3.5 h-3.5" />
                           </button>
@@ -387,11 +377,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         {canEditMembers && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setExpandedMemberId(expanded ? null : member.id)
-                            }
+                            onClick={() => setExpandedMemberId(expanded ? null : member.id)}
                             title="配置模型、思考档位与角色"
-                            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
                           >
                             {expanded ? (
                               <ChevronUp className="w-3.5 h-3.5" />
@@ -408,28 +396,28 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                       <div
                         className={`mx-3 mb-3 rounded-lg px-2.5 py-2 text-[11px] border ${
                           vote.verdict === 'approve'
-                            ? 'bg-emerald-500/[0.07] border-emerald-500/20 text-emerald-200'
-                            : 'bg-amber-500/[0.07] border-amber-500/20 text-amber-200'
+                            ? 'bg-emerald-50/80 border-emerald-200/80 text-emerald-900'
+                            : 'bg-amber-50/80 border-amber-200/80 text-amber-900'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 font-medium">
                           {vote.verdict === 'approve' ? (
                             <>
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                               已同意交付
                             </>
                           ) : (
                             <>
-                              <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                              <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                               要求继续打磨 ({vote.blockingObjections.length})
                             </>
                           )}
                         </div>
                         {vote.summary && (
-                          <p className="mt-1 text-zinc-300/90 leading-relaxed">{vote.summary}</p>
+                          <p className="mt-1 text-zinc-700 leading-relaxed">{vote.summary}</p>
                         )}
                         {vote.blockingObjections.length > 0 && (
-                          <ul className="mt-1 list-disc list-inside space-y-0.5 text-amber-200/85">
+                          <ul className="mt-1 list-disc list-inside space-y-0.5 text-amber-800">
                             {vote.blockingObjections.map((obj, idx) => (
                               <li key={idx}>{obj}</li>
                             ))}
@@ -440,24 +428,24 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
                     {/* Inline Member Editor */}
                     {expanded && (
-                      <div className="px-3 pb-3 pt-2.5 border-t border-white/[0.06] space-y-3 bg-[#0E1017]/80 rounded-b-xl">
-                        {/* Display Name */}
+                      <div className="px-3 pb-3 pt-2.5 border-t border-zinc-100 space-y-3 bg-[#FAFAFB] rounded-b-xl">
                         <div>
-                          <label className="block text-[10.5px] text-zinc-500 mb-1">席位名称</label>
+                          <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                            席位名称
+                          </label>
                           <input
                             type="text"
                             value={member.displayName}
                             onChange={(e) =>
                               void handleUpdateMember(member.id, { displayName: e.target.value })
                             }
-                            className="w-full rounded-lg bg-[#090A0D] border border-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#E2B96F]/50"
+                            className="w-full rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
                           />
                         </div>
 
-                        {/* Harness + Model */}
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="block text-[10.5px] text-zinc-500 mb-1">
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                               Harness 引擎
                             </label>
                             <select
@@ -471,7 +459,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   effort: def.effort,
                                 });
                               }}
-                              className="w-full rounded-lg bg-[#090A0D] border border-white/[0.08] px-2 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#E2B96F]/50"
+                              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
                             >
                               {harnesses.map((opt) => (
                                 <option
@@ -487,7 +475,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           </div>
 
                           <div>
-                            <label className="block text-[10.5px] text-zinc-500 mb-1">模型</label>
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                              模型
+                            </label>
                             <select
                               value={member.modelId}
                               onChange={(e) => {
@@ -501,7 +491,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                     member.effort,
                                 });
                               }}
-                              className="w-full rounded-lg bg-[#090A0D] border border-white/[0.08] px-2 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#E2B96F]/50"
+                              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
                             >
                               {(harness?.models ?? []).map((opt) => (
                                 <option key={opt.id} value={opt.id}>
@@ -512,10 +502,11 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           </div>
                         </div>
 
-                        {/* Effort Segmented Pills */}
                         <div>
-                          <label className="block text-[10.5px] text-zinc-500 mb-1">思考档位</label>
-                          <div className="grid grid-cols-4 gap-1 bg-[#090A0D] p-1 rounded-lg border border-white/[0.07]">
+                          <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                            思考档位
+                          </label>
+                          <div className="grid grid-cols-4 gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
                             {(['low', 'medium', 'high', 'xhigh'] as EffortLevel[]).map((ef) => {
                               const supported = efforts.includes(ef);
                               const active = member.effort === ef;
@@ -527,8 +518,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   onClick={() => void handleUpdateMember(member.id, { effort: ef })}
                                   className={`py-1 rounded-md text-[10.5px] font-mono transition-colors cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
                                     active
-                                      ? 'bg-[#E2B96F]/20 text-[#E2B96F] font-semibold'
-                                      : 'text-zinc-400 hover:text-zinc-200'
+                                      ? 'bg-white text-zinc-900 font-semibold shadow-2xs'
+                                      : 'text-zinc-500 hover:text-zinc-800'
                                   }`}
                                 >
                                   {EFFORT_SHORT[ef]}
@@ -538,9 +529,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           </div>
                         </div>
 
-                        {/* Role + Presets */}
                         <div>
-                          <label className="block text-[10.5px] text-zinc-500 mb-1">角色职责</label>
+                          <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                            角色职责
+                          </label>
                           <input
                             type="text"
                             value={member.role}
@@ -548,7 +540,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               void handleUpdateMember(member.id, { role: e.target.value })
                             }
                             placeholder="如：系统架构师 / 红队审稿"
-                            className="w-full rounded-lg bg-[#090A0D] border border-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#E2B96F]/50"
+                            className="w-full rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
                           />
                           <div className="flex flex-wrap gap-1 mt-1.5">
                             {ROLE_PRESETS.map((preset) => (
@@ -556,7 +548,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                 key={preset}
                                 type="button"
                                 onClick={() => void handleUpdateMember(member.id, { role: preset })}
-                                className="text-[10px] px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                                className="text-[10px] px-2 py-0.5 rounded-md bg-white hover:bg-zinc-100 border border-zinc-200/80 text-zinc-600 cursor-pointer"
                               >
                                 {preset}
                               </button>
@@ -564,9 +556,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           </div>
                         </div>
 
-                        {/* Sandbox + Footer Actions */}
                         <div className="flex items-center justify-between gap-2 pt-1">
-                          <div className="inline-flex bg-[#090A0D] p-0.5 rounded-lg border border-white/[0.07]">
+                          <div className="inline-flex bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/70">
                             {(
                               [
                                 { id: 'read-only', label: '只读' },
@@ -581,8 +572,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                 }
                                 className={`px-2.5 py-1 rounded-md text-[10.5px] transition-colors cursor-pointer ${
                                   member.sandbox === sb.id
-                                    ? 'bg-white/[0.1] text-zinc-100'
-                                    : 'text-zinc-500 hover:text-zinc-300'
+                                    ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                                    : 'text-zinc-500 hover:text-zinc-800'
                                 }`}
                               >
                                 {sb.label}
@@ -594,7 +585,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             <button
                               type="button"
                               onClick={() => void handleRemoveMember(member.id)}
-                              className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg text-rose-300/80 hover:text-rose-200 hover:bg-rose-500/15 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                               移除
@@ -602,7 +593,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             <button
                               type="button"
                               onClick={() => setExpandedMemberId(null)}
-                              className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-100 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
                               完成
@@ -618,17 +609,17 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           )}
 
           {session.members.length === 1 && (
-            <div className="rounded-xl bg-[#E2B96F]/[0.07] border border-[#E2B96F]/20 px-3 py-2.5 text-[11px] text-[#E2B96F]/90">
+            <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2.5 text-[11px] text-amber-800">
               当前只有 1 位成员，再点击右上角「+ 添加」至少增加 1 位成员即可开议。
             </div>
           )}
         </div>
       ) : (
         /* Tab 2: Deliverable Document */
-        <div className="flex-1 flex flex-col min-h-0">
+        <div className="flex-1 flex flex-col min-h-0 bg-white">
           {session.deliverableHistory.length > 1 && (
-            <div className="px-4 py-2 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto">
-              <span className="text-[10.5px] text-zinc-500 shrink-0">版本</span>
+            <div className="px-4 py-2 border-b border-zinc-100 flex items-center gap-1.5 overflow-x-auto bg-[#FAFAFB]">
+              <span className="text-[10.5px] text-zinc-400 shrink-0">版本</span>
               {session.deliverableHistory.map((d) => {
                 const active = activeDeliverable?.version === d.version;
                 return (
@@ -638,8 +629,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                     onClick={() => setSelectedVersion(d.version)}
                     className={`text-[11px] font-mono px-2 py-0.5 rounded-md border shrink-0 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#E2B96F]/15 border-[#E2B96F]/40 text-[#E2B96F]'
-                        : 'bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200'
+                        ? 'bg-zinc-900 border-zinc-900 text-white'
+                        : 'bg-white border-zinc-200 text-zinc-600 hover:text-zinc-900'
                     }`}
                   >
                     v{d.version} · R{d.round}
@@ -652,19 +643,21 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           <div className="flex-1 overflow-y-auto p-5">
             {activeDeliverable ? (
               <div className="space-y-4">
-                <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-2.5 border-b border-white/[0.06]">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400 pb-2.5 border-b border-zinc-100">
                   <span>
-                    执笔：{session.members.find((m) => m.id === activeDeliverable.updatedBy)?.displayName ?? activeDeliverable.updatedBy}
+                    执笔：
+                    {session.members.find((m) => m.id === activeDeliverable.updatedBy)
+                      ?.displayName ?? activeDeliverable.updatedBy}
                   </span>
                   <span className="font-mono">Round {activeDeliverable.round}</span>
                 </div>
                 <MarkdownView content={activeDeliverable.markdown} />
               </div>
             ) : (
-              <div className="h-full flex flex-col items-center justify-center text-center px-6 text-zinc-500">
-                <FileText className="w-8 h-8 text-zinc-700 mb-3" />
-                <p className="text-xs text-zinc-400">尚未生成中央交付文档</p>
-                <p className="text-[11px] text-zinc-600 mt-1 leading-relaxed">
+              <div className="h-full flex flex-col items-center justify-center text-center px-6 text-zinc-400">
+                <FileText className="w-8 h-8 text-zinc-300 mb-3" />
+                <p className="text-xs text-zinc-600">尚未生成中央交付文档</p>
+                <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
                   主持 Agent 在每轮汇聚多方观点后，会在此持续迭代最终方案，直至全员共识锁定。
                 </p>
               </div>

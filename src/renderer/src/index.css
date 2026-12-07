@@ -1,20 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #090a0d;
-  --bg-rail: #0d0f14;
-  --bg-surface: #13161e;
-  --bg-elevated: #181c26;
-  --border-hairline: rgba(255, 255, 255, 0.065);
-  --border-strong: rgba(255, 255, 255, 0.12);
-  --accent-gold: #e2b96f;
-  --accent-gold-soft: rgba(226, 185, 111, 0.14);
+  --bg-chrome: #f4f5f7;
+  --bg-sheet: #ffffff;
+  --bg-inspector: #fafafb;
+  --border-subtle: rgba(15, 23, 42, 0.075);
+  --border-strong: rgba(15, 23, 42, 0.14);
 }
 
 @layer base {
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+    scrollbar-color: rgba(15, 23, 42, 0.14) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -27,62 +24,56 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(15, 23, 42, 0.14);
     border-radius: 999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.2);
+    background: rgba(15, 23, 42, 0.25);
   }
 
   body {
     font-family: "Inter", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-    background-color: var(--bg-canvas);
-    color: #eceef2;
+    background-color: var(--bg-chrome);
+    color: #18181b;
     overflow: hidden;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   select option {
-    background-color: #13161e;
-    color: #eceef2;
+    background-color: #ffffff;
+    color: #18181b;
   }
 }
 
-.chamber-ambient {
-  background:
-    radial-gradient(640px 320px at 50% 0%, rgba(226, 185, 111, 0.055), transparent 70%),
-    radial-gradient(520px 360px at 85% 90%, rgba(96, 165, 250, 0.04), transparent 70%),
-    var(--bg-canvas);
+.app-drag {
+  -webkit-app-region: drag;
 }
 
-.surface-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+.app-no-drag {
+  -webkit-app-region: no-drag;
 }
 
 .composer-dock {
-  background: linear-gradient(180deg, #141720 0%, #11141c 100%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.11);
   box-shadow:
-    0 12px 40px -12px rgba(0, 0, 0, 0.7),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    0 8px 28px -10px rgba(15, 23, 42, 0.09),
+    0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .composer-dock:focus-within {
-  border-color: rgba(226, 185, 111, 0.38);
+  border-color: rgba(24, 24, 27, 0.32);
   box-shadow:
-    0 16px 48px -14px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(226, 185, 111, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    0 12px 34px -12px rgba(15, 23, 42, 0.13),
+    0 0 0 3px rgba(24, 24, 27, 0.05);
 }
 
 .markdown-body {
   line-height: 1.72;
   font-size: 0.915rem;
-  color: #dde1e9;
-  letter-spacing: -0.005em;
+  color: #27272a;
+  letter-spacing: -0.004em;
 }
 
 .markdown-body > :first-child {
@@ -97,33 +88,33 @@
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4 {
-  color: #f6f7f9;
+  color: #09090b;
   font-weight: 600;
   letter-spacing: -0.02em;
-  margin-top: 1.25em;
-  margin-bottom: 0.55em;
+  margin-top: 1.2em;
+  margin-bottom: 0.5em;
 }
 
 .markdown-body h1 {
-  font-size: 1.32rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 1.3rem;
+  border-bottom: 1px solid #f1f2f5;
   padding-bottom: 0.45rem;
 }
 
 .markdown-body h2 {
-  font-size: 1.08rem;
+  font-size: 1.07rem;
 }
 
 .markdown-body h3 {
-  font-size: 0.97rem;
+  font-size: 0.96rem;
 }
 
 .markdown-body p {
-  margin-bottom: 0.72em;
+  margin-bottom: 0.7em;
 }
 
 .markdown-body strong {
-  color: #f8fafc;
+  color: #09090b;
   font-weight: 600;
 }
 
@@ -142,70 +133,70 @@
 }
 
 .markdown-body li {
-  margin-bottom: 0.3em;
+  margin-bottom: 0.28em;
 }
 
 .markdown-body li::marker {
-  color: rgba(226, 185, 111, 0.65);
+  color: #a1a1aa;
 }
 
 .markdown-body code {
-  background: rgba(255, 255, 255, 0.055);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #f4f5f7;
+  border: 1px solid #e4e6eb;
   padding: 0.08rem 0.38rem;
-  border-radius: 0.35rem;
+  border-radius: 0.38rem;
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   font-size: 0.81rem;
-  color: #e9d19c;
+  color: #18181b;
 }
 
 .markdown-body pre {
-  background: #0b0d12;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #f8f9fb;
+  border: 1px solid #e5e7eb;
   border-radius: 0.75rem;
-  padding: 0.95rem 1.05rem;
+  padding: 0.9rem 1rem;
   overflow-x: auto;
-  margin: 0.85em 0;
+  margin: 0.8em 0;
 }
 
 .markdown-body pre code {
   background: transparent;
   border: none;
   padding: 0;
-  color: #d6dbe5;
+  color: #1f2937;
   font-size: 0.81rem;
   line-height: 1.6;
 }
 
 .markdown-body blockquote {
-  border-left: 2px solid rgba(226, 185, 111, 0.55);
+  border-left: 2.5px solid #d4d4d8;
   padding-left: 0.95rem;
-  color: #9ca3af;
+  color: #52525b;
   margin: 0.8em 0;
 }
 
 .markdown-body hr {
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-  margin: 1.25rem 0;
+  border-top: 1px solid #eceef2;
+  margin: 1.2rem 0;
 }
 
 .markdown-body table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.9em 0;
+  margin: 0.85em 0;
   font-size: 0.83rem;
 }
 
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 1px solid #e5e7eb;
   padding: 0.5rem 0.7rem;
   text-align: left;
 }
 
 .markdown-body th {
-  background: rgba(255, 255, 255, 0.03);
-  color: #f1f3f7;
+  background: #f8f9fb;
+  color: #18181b;
   font-weight: 500;
 }
