@@ -25,6 +25,7 @@ interface ParliamentUIState {
   loadInitialData: () => Promise<void>;
   refreshHarnesses: (harnessId?: HarnessId) => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
+  openHome: () => void;
   createSession: (input: CreateParliamentInput) => Promise<ParliamentSession>;
   updateSession: (sessionId: string, patch: UpdateParliamentInput) => Promise<ParliamentSession>;
   dispatchPrompt: (sessionId: string, input: DispatchPromptInput) => Promise<ParliamentSession>;
@@ -100,7 +101,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
         activeSessionId:
           state.activeSessionId && sessions.some((s) => s.id === state.activeSessionId)
             ? state.activeSessionId
-            : (sessions[0]?.id ?? null),
+            : null,
         harnessesLoading: false,
       }));
     } catch (err) {
@@ -134,6 +135,10 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     } catch {
       // keep cached copy
     }
+  },
+
+  openHome: () => {
+    set({ activeSessionId: null, errorBanner: null });
   },
 
   createSession: async (input) => {

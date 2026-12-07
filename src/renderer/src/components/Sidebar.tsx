@@ -12,13 +12,14 @@ export const Sidebar: React.FC = () => {
     sessions,
     activeSessionId,
     selectSession,
+    openHome,
     deleteSession,
     refreshHarnesses,
-    setCreateModalOpen,
     setHarnessDrawerOpen,
   } = useParliamentStore();
 
   const readyCount = harnesses.filter((h) => h.availability === 'ready').length;
+  const isHome = activeSessionId === null;
 
   const renderSessionItem = (session: ParliamentSession) => {
     const active = session.id === activeSessionId;
@@ -27,16 +28,16 @@ export const Sidebar: React.FC = () => {
       <div
         key={session.id}
         onClick={() => void selectSession(session.id)}
-        className={`group relative rounded-xl px-2.5 py-2 cursor-pointer transition-all ${
+        className={`group relative rounded-xl px-3 py-2 cursor-pointer transition-all ${
           active
-            ? 'bg-white text-zinc-900 border border-zinc-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
-            : 'text-zinc-600 border border-transparent hover:bg-black/[0.04] hover:text-zinc-900'
+            ? 'bg-black/[0.06] text-zinc-950 font-medium'
+            : 'text-zinc-600 hover:bg-black/[0.035] hover:text-zinc-900'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${phase.dot}`} />
-            <span className="text-[13px] font-medium truncate">{session.title}</span>
+            <span className="text-[13px] truncate">{session.title}</span>
           </div>
           <button
             type="button"
@@ -45,13 +46,13 @@ export const Sidebar: React.FC = () => {
               void deleteSession(session.id);
             }}
             title="删除讨论组"
-            className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-rose-50 text-zinc-400 hover:text-rose-600 transition-all cursor-pointer"
+            className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-rose-100/80 text-zinc-400 hover:text-rose-600 transition-all cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="mt-0.5 pl-3.5 flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="mt-0.5 pl-3.5 flex items-center justify-between text-[11px] font-normal text-zinc-400">
           <span className="truncate max-w-[125px]">
             {session.topic ? session.topic : '等待下发议题'}
           </span>
@@ -64,37 +65,39 @@ export const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-60 shrink-0 bg-[#F4F5F7] flex flex-col h-full select-none px-2.5 pb-2.5">
-      {/* Primary New Chamber Action */}
+    <aside className="w-60 shrink-0 bg-[#F4F5F7] flex flex-col h-full select-none px-3 pt-2 pb-3">
+      {/* Airy, Borderless "New Chamber" Nav Item (mirrors Codex Desktop's 新聊天) */}
       <button
         type="button"
-        onClick={() => setCreateModalOpen(true)}
-        className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium text-zinc-700 hover:text-zinc-950 bg-white/80 hover:bg-white border border-zinc-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all cursor-pointer"
+        onClick={openHome}
+        className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer ${
+          isHome
+            ? 'bg-black/[0.06] text-zinc-950'
+            : 'text-zinc-700 hover:bg-black/[0.04] hover:text-zinc-950'
+        }`}
       >
         <SquarePen className="w-4 h-4 text-zinc-500" />
         <span>新建讨论组</span>
       </button>
 
       {/* Sessions */}
-      <div className="flex-1 overflow-y-auto pt-4 space-y-1">
-        <div className="px-2 pb-1 flex items-center justify-between text-[11px] font-medium text-zinc-400">
-          <span>讨论组</span>
+      <div className="flex-1 overflow-y-auto pt-5 space-y-1">
+        <div className="px-3 pb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-400">
+          <span>最近讨论组</span>
           <span className="font-mono text-[10.5px]">{sessions.length}</span>
         </div>
 
         {sessions.length === 0 ? (
-          <div className="mx-1 mt-1 rounded-xl border border-dashed border-zinc-300/80 px-3 py-5 text-center text-xs text-zinc-400 leading-relaxed">
-            暂无讨论组
-            <br />
-            <span className="text-[11px] text-zinc-400">点击上方起个标题即可开始</span>
+          <div className="px-3 py-3 text-xs text-zinc-400 leading-relaxed">
+            暂无历史讨论组
           </div>
         ) : (
-          sessions.map(renderSessionItem)
+          <div className="space-y-0.5">{sessions.map(renderSessionItem)}</div>
         )}
       </div>
 
       {/* Bottom Compact Local Engines Strip */}
-      <div className="pt-2.5 mt-2 border-t border-zinc-200/80">
+      <div className="pt-3 mt-2 border-t border-zinc-200/80">
         <div className="flex items-center justify-between px-1.5 mb-2">
           <button
             type="button"
@@ -117,7 +120,7 @@ export const Sidebar: React.FC = () => {
         <button
           type="button"
           onClick={() => setHarnessDrawerOpen(true)}
-          className="w-full flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-zinc-200/70 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl bg-white/80 hover:bg-white border border-zinc-200/70 transition-colors cursor-pointer"
         >
           {harnesses.map((h) => (
             <div

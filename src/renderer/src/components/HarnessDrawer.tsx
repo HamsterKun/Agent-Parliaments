@@ -24,11 +24,11 @@ export const HarnessDrawer: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-zinc-950/20 backdrop-blur-[2px]"
+      className="fixed inset-x-0 top-[38px] bottom-0 z-50 flex justify-end bg-zinc-950/15 backdrop-blur-[1.5px]"
       onClick={() => setHarnessDrawerOpen(false)}
     >
       <div
-        className="w-full max-w-md bg-white border-l border-zinc-200 h-full flex flex-col shadow-2xl"
+        className="w-full max-w-md bg-white border-t border-l border-zinc-200/90 rounded-tl-2xl h-full flex flex-col shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between">
