@@ -1,0 +1,197 @@
+export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'mock';
+
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
+
+export type SandboxMode = 'read-only' | 'workspace-write';
+
+export interface ModelInfo {
+  id: string;
+  displayName: string;
+  efforts: EffortLevel[];
+  defaultEffort?: EffortLevel;
+  description?: string;
+}
+
+export type HarnessAvailability = 'ready' | 'missing' | 'coming_soon' | 'error';
+
+export interface HarnessStatus {
+  id: HarnessId;
+  name: string;
+  shortName: string;
+  availability: HarnessAvailability;
+  binaryPath?: string;
+  version?: string;
+  models: ModelInfo[];
+  installHint?: string;
+  error?: string;
+  checkedAt: number;
+}
+
+export interface MemberConfig {
+  id: string;
+  displayName: string;
+  harnessId: HarnessId;
+  modelId: string;
+  effort: EffortLevel;
+  role: string;
+  isModerator: boolean;
+  sandbox: SandboxMode;
+  customInstructions?: string;
+}
+
+export type ParliamentPhase =
+  | 'idle'
+  | 'briefing'
+  | 'blind_draft'
+  | 'critique_refine'
+  | 'consensus_gate'
+  | 'finalizing'
+  | 'completed'
+  | 'paused'
+  | 'stopped'
+  | 'error';
+
+export type VoteVerdict = 'approve' | 'request_changes' | 'abstain';
+
+export interface MemberVote {
+  memberId: string;
+  round: number;
+  verdict: VoteVerdict;
+  summary: string;
+  blockingObjections: string[];
+  updatedAt: number;
+}
+
+export interface ToolActivity {
+  id: string;
+  kind: 'cmd' | 'patch' | 'tool' | 'search' | 'plan' | 'info';
+  text: string;
+  timestamp: number;
+}
+
+export interface ParliamentMessage {
+  id: string;
+  sessionId: string;
+  round: number;
+  phase: ParliamentPhase;
+  senderType: 'user' | 'agent' | 'system';
+  memberId?: string;
+  senderName: string;
+  harnessId?: HarnessId;
+  modelId?: string;
+  effort?: EffortLevel;
+  isModerator?: boolean;
+  content: string;
+  thinking: string;
+  toolEvents: ToolActivity[];
+  vote?: MemberVote;
+  streaming?: boolean;
+  error?: string;
+  createdAt: number;
+  completedAt?: number;
+}
+
+export interface DeliverableSnapshot {
+  version: number;
+  round: number;
+  title: string;
+  markdown: string;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+export interface ParliamentSession {
+  id: string;
+  title: string;
+  topic: string;
+  acceptanceCriteria: string;
+  workspaceDir: string;
+  maxRounds: number;
+  currentRound: number;
+  phase: ParliamentPhase;
+  members: MemberConfig[];
+  moderatorId: string;
+  messages: ParliamentMessage[];
+  votes: Record<string, MemberVote>;
+  deliverable: DeliverableSnapshot | null;
+  deliverableHistory: DeliverableSnapshot[];
+  finalSummary?: string;
+  stopReason?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+  completedAt?: number;
+}
+
+export interface CreateParliamentInput {
+  title: string;
+  topic: string;
+  acceptanceCriteria?: string;
+  workspaceDir?: string;
+  maxRounds?: number;
+  members: Omit<MemberConfig, 'id'>[];
+  moderatorIndex: number;
+  autoStart?: boolean;
+}
+
+export type ParliamentStreamEvent =
+  | {
+      type: 'session_updated';
+      session: ParliamentSession;
+    }
+  | {
+      type: 'message_started';
+      sessionId: string;
+      message: ParliamentMessage;
+    }
+  | {
+      type: 'message_delta';
+      sessionId: string;
+      messageId: string;
+      delta: string;
+    }
+  | {
+      type: 'thinking_delta';
+      sessionId: string;
+      messageId: string;
+      delta: string;
+    }
+  | {
+      type: 'tool_activity';
+      sessionId: string;
+      messageId: string;
+      activity: ToolActivity;
+    }
+  | {
+      type: 'message_completed';
+      sessionId: string;
+      message: ParliamentMessage;
+    }
+  | {
+      type: 'phase_changed';
+      sessionId: string;
+      phase: ParliamentPhase;
+      round: number;
+      detail?: string;
+    }
+  | {
+      type: 'deliverable_updated';
+      sessionId: string;
+      deliverable: DeliverableSnapshot;
+    }
+  | {
+      type: 'vote_recorded';
+      sessionId: string;
+      vote: MemberVote;
+    }
+  | {
+      type: 'session_completed';
+      sessionId: string;
+      summary: string;
+      stopReason: string;
+    }
+  | {
+      type: 'session_error';
+      sessionId: string;
+      error: string;
+    };
