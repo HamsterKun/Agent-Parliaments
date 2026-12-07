@@ -4,5 +4,6 @@ dist/
 release/
 .electron-vite/
 *.log
+*.tsbuildinfo
 .DS_Store
 .agent-parliaments/
