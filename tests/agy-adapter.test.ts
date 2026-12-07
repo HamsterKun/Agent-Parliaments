@@ -1,0 +1,137 @@
+import { spawn } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AntigravityAdapter, parseAgyModelsOutput, parseAgyStreamLine } from '../src/main/harnesses/agy-adapter';
+import { existingExecutable, findOnPath, runHarnessCommand, spawnHarness } from '../src/main/harnesses/codex-adapter';
+
+vi.mock('../src/main/harnesses/codex-adapter', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/main/harnesses/codex-adapter')>();
+  return {
+    ...original,
+    existingExecutable: vi.fn(original.existingExecutable), findOnPath: vi.fn(original.findOnPath),
+    spawnHarness: vi.fn(original.spawnHarness), runHarnessCommand: vi.fn(original.runHarnessCommand),
+  };
+});
+
+const childScript = String.raw`
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const emit = (event) => process.stdout.write(JSON.stringify(event) + '\n');
+let turns = 0;
+rl.on('line', (line) => {
+  const input = JSON.parse(line);
+  if (input.event !== 'user') process.exit(2);
+  const content = input.message.content;
+  if (content.endsWith('exit')) {
+    process.stderr.write('authentication required\n', () => process.exit(1));
+    return;
+  }
+  if (content.endsWith('wait')) {
+    emit({ event: 'text_delta', text: 'Pending' });
+    return;
+  }
+  ++turns;
+  emit({event:'step_update', step_update:{step_type:'user_input'}});
+  emit({event:'step_update', step_update:{step_type:'agent_thought', text_delta:'Reviewing. '}});
+  emit({event:'step_update', step_update:{step_type:'tool', tool_name:'read_file', state:'DONE'}});
+  const answer = turns + ': ' + content;
+  emit({event:'step_update', step_update:{step_type:'agent_response', state:'ACTIVE', text_delta:answer.slice(0, 4)}});
+  emit({event:'step_update', step_update:{step_type:'agent_response', state:'DONE', text_delta:answer.slice(4)}});
+  emit({event:'result', result:{status:'SUCCESS', response:answer}});
+});`;
+
+describe('Antigravity adapter', () => {
+  let adapter: AntigravityAdapter;
+
+  beforeEach(() => {
+    adapter = new AntigravityAdapter();
+    vi.stubEnv('AGY_BINARY_PATH', process.execPath);
+    vi.mocked(spawnHarness).mockImplementation((_command, _args, cwd) => spawn(process.execPath, ['-e', childScript], {
+      cwd, stdio: 'pipe', detached: process.platform !== 'win32', windowsHide: true,
+    }));
+  });
+
+  afterEach(async () => {
+    await adapter.dispose();
+    vi.unstubAllEnvs();
+    vi.resetAllMocks();
+  });
+
+  function session() {
+    return adapter.createSession({
+      sessionKey: 's', memberId: 'm', memberName: 'Antigravity', modelId: 'gemini-4-neon', effort: 'high',
+      cwd: process.cwd(), sandbox: 'read-only', systemInstructions: 'Ground the proposal.',
+    });
+  }
+
+  it('reads JSON, a Markdown/terminal table, and human-readable model lists', () => {
+    expect(parseAgyModelsOutput(JSON.stringify({ models: [
+      { slug: 'gemini-4-neon', display_name: 'Neon', supported_efforts: ['low', 'xhigh'], default_effort: 'xhigh' },
+      'gemini-3.8-flash', { id: 'auto', efforts: [] },
+    ] }))).toMatchObject([
+      { id: 'gemini-4-neon', displayName: 'Neon', efforts: ['low', 'xhigh'], defaultEffort: 'xhigh' },
+      { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] }, { id: 'auto', efforts: [] },
+    ]);
+    expect(parseAgyModelsOutput('│ Display Name │ Model ID │ Effort │\n│ Neon │ gemini-4-neon │ low, high │'))
+      .toMatchObject([{ id: 'gemini-4-neon', displayName: 'Neon', efforts: ['low', 'high'] }]);
+    expect(parseAgyModelsOutput('gemini-4-neon-xhigh  Gemini 4 Neon (XHigh)'))
+      .toMatchObject([{ id: 'gemini-4-neon-xhigh', efforts: ['xhigh'], defaultEffort: 'xhigh' }]);
+    expect(parseAgyModelsOutput('Available models:\n- gemini-3.8-flash — Flash\n* Neon (gemini-4-neon)\nAPI credentials required'))
+      .toMatchObject([{ id: 'gemini-3.8-flash', displayName: 'Flash' }, { id: 'gemini-4-neon', displayName: 'Neon' }]);
+    expect(parseAgyModelsOutput('Please sign in first.')).toEqual([]);
+  });
+
+  it('parses stream variants, terminal status and malformed lines', () => {
+    expect(parseAgyStreamLine('{oops')).toBeNull();
+    expect(parseAgyStreamLine('{"event":"step_update","step_update":{"step_type":"user_input","text_delta":"echo"}}')).toBeNull();
+    expect(parseAgyStreamLine('{"type":"text_delta","delta":{"text":"response"}}')).toMatchObject({ text: 'response' });
+    expect(parseAgyStreamLine('{"type":"thought_delta","delta":"thinking"}')).toMatchObject({ thinking: 'thinking' });
+    expect(parseAgyStreamLine('{"event":"tool_call","tool_call":{"name":"read_file"}}')).toMatchObject({ tool: { kind: 'tool', text: 'read_file' } });
+    expect(parseAgyStreamLine('{"event":"result","result":{"status":"ERROR","error":{"message":"not logged in"}}}'))
+      .toMatchObject({ done: true, error: 'not logged in' });
+    expect(parseAgyStreamLine('{"type":"turn_completed","status":"cancelled"}')).toMatchObject({ done: true, aborted: true });
+    expect(parseAgyStreamLine('{"event":"done","response":"final answer"}')).toMatchObject({ done: true, response: 'final answer' });
+  });
+
+  it('shows preview models when missing and uses the installed CLI catalog when present', async () => {
+    vi.mocked(existingExecutable).mockReturnValue(undefined);
+    vi.mocked(findOnPath).mockReturnValue(undefined);
+    await expect(adapter.probe()).resolves.toMatchObject({
+      availability: 'missing', installHint: expect.stringContaining('install.ps1'), models: [
+        { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high'] }, { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] },
+      ],
+    });
+    vi.mocked(existingExecutable).mockReturnValue(process.execPath);
+    vi.mocked(runHarnessCommand).mockResolvedValueOnce('agy 1.2.3\n').mockResolvedValueOnce('  gemini-live-pro\n');
+    await expect(adapter.probe()).resolves.toMatchObject({
+      availability: 'ready', version: 'agy 1.2.3', models: [{ id: 'gemini-live-pro' }],
+    });
+    expect(vi.mocked(runHarnessCommand).mock.calls.map(([, args]) => args)).toEqual([['--version'], ['models']]);
+  });
+
+  it('keeps stdin open and injects system instructions on only the first turn', async () => {
+    const handle = await session();
+    const onDelta = vi.fn();
+    const onThinking = vi.fn();
+    const onToolActivity = vi.fn();
+    await expect(handle.sendTurn('first', { onDelta, onThinking, onToolActivity })).resolves.toMatchObject({
+      text: '1: Ground the proposal.\n\nfirst', thinking: 'Reviewing. ',
+    });
+    expect(onDelta.mock.calls).toEqual([['1: G'], ['round the proposal.\n\nfirst']]);
+    expect(onThinking).toHaveBeenCalledWith('Reviewing. ');
+    expect(onToolActivity).toHaveBeenCalledWith(expect.objectContaining({ text: 'read_file (DONE)' }));
+    await expect(handle.sendTurn('second')).resolves.toMatchObject({ text: '2: second' });
+    expect(spawnHarness).toHaveBeenCalledExactlyOnceWith({ file: process.execPath, args: [] }, [
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', 'gemini-4-neon', '--effort', 'high',
+    ], process.cwd());
+    await handle.dispose();
+    await expect(handle.sendTurn('closed')).rejects.toThrow('session closed');
+  });
+
+  it('stops an active process, waits for cleanup, and reports stderr on an unexpected exit', async () => {
+    const handle = await session();
+    const abort = new AbortController();
+    await expect(handle.sendTurn('wait', { onDelta: () => abort.abort() }, abort.signal)).resolves.toMatchObject({ aborted: true });
+    await expect(handle.sendTurn('exit')).rejects.toThrow('authentication required');
+    expect(spawnHarness).toHaveBeenCalledTimes(2);
+    await handle.dispose();
+  });
+});

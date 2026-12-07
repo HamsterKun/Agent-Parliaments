@@ -1,0 +1,299 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ModeratorAction } from '../src/shared/protocol';
+import type { CreateParliamentInput, ParliamentSession, ParliamentStreamEvent } from '../src/shared/types';
+import { MockHarnessAdapter } from '../src/main/harnesses/mock-adapter';
+import { HarnessRegistry } from '../src/main/harnesses/registry';
+import type { HarnessAdapter, HarnessSessionConfig, TurnCallbacks } from '../src/main/harnesses/types';
+import { ParliamentOrchestrator } from '../src/main/orchestrator/engine';
+import { parseMemberVote, parseModeratorDecision } from '../src/main/orchestrator/parser';
+import { ParliamentStore } from '../src/main/storage/store';
+
+function control(action: ModeratorAction, fields: Record<string, unknown> = {}) {
+  return `\`\`\`parliament_control\n${JSON.stringify({ action, summary: 'Moderator decision', ...fields })}\n\`\`\``;
+}
+
+function vote(verdict = 'approve', blockingObjections: string[] = []) {
+  return `\`\`\`parliament_vote\n${JSON.stringify({ verdict, summary: 'Reviewed the draft', blockingObjections })}\n\`\`\``;
+}
+
+const member = {
+  harnessId: 'mock', modelId: 'council-sim-fast', effort: 'low', role: 'reviewer', isModerator: false, sandbox: 'read-only',
+} as const;
+const input: CreateParliamentInput = {
+  title: 'A test parliament', topic: 'Document the release steps.', acceptanceCriteria: 'Include a rollback procedure.',
+  members: [
+    { ...member, displayName: 'Chair' }, { ...member, displayName: 'Reviewer A' }, { ...member, displayName: 'Reviewer B' },
+  ], moderatorIndex: 0,
+};
+
+function scripted(reply: (config: HarnessSessionConfig, prompt: string, signal?: AbortSignal) => string | Promise<string>) {
+  const calls: { member: string; prompt: string; signal?: AbortSignal }[] = [];
+  const dispose = vi.fn(async () => {});
+  const adapter: HarnessAdapter = {
+    id: 'mock', name: 'Scripted', shortName: 'Scripted', probe: () => new MockHarnessAdapter().probe(),
+    async createSession(config) {
+      return {
+        harnessId: 'mock', modelId: config.modelId, effort: config.effort,
+        async sendTurn(prompt: string, callbacks?: TurnCallbacks, signal?: AbortSignal) {
+          calls.push({ member: config.memberName, prompt, signal });
+          const text = await reply(config, prompt, signal);
+          callbacks?.onDelta?.(text);
+          return { text, thinking: '', toolEvents: [] };
+        },
+        interrupt: async () => {}, dispose,
+      };
+    },
+  };
+  return { adapter, calls, dispose };
+}
+
+function task(prompt: string): string | undefined { return /^Parliament task: (\w+)/.exec(prompt)?.[1]; }
+
+describe('parliament response parser', () => {
+  it('handles CRLF, longer fences, malformed payloads and naked final JSON', () => {
+    expect(parseModeratorDecision('note\r\n~~~~parliament_control\r\n{"action":"CALL_VOTE","summary":"Ready"}\r\n~~~~'))
+      .toMatchObject({ action: 'CALL_VOTE', nextSpeakers: [] });
+    expect(parseModeratorDecision('Here is my decision.\n\n{"action":"ASK_USER","summary":"Clarify","questionForUser":"Which region?"}'))
+      .toMatchObject({ action: 'ASK_USER', questionForUser: 'Which region?' });
+    expect(parseModeratorDecision('Good proposal.')).toBeNull();
+    expect(parseModeratorDecision(control('CONTINUE', { nextSpeakers: [null] }))).toBeNull();
+    expect(parseModeratorDecision('````markdown\n' + control('FINALIZE') + '\n````')).toBeNull();
+    expect(parseMemberVote('{"verdict":"approve","summary":"Reviewed"}')).toMatchObject({ verdict: 'approve', blockingObjections: [] });
+    expect(parseMemberVote('```parliament_vote\n{"verdict":"approve","summary":"missing close"}')).toBeNull();
+    expect(parseMemberVote(vote('yes'))).toBeNull();
+  });
+});
+
+describe('HarnessRegistry', () => {
+  it('probes in registration order, caches status and refreshes only the requested harness', async () => {
+    const mock = new MockHarnessAdapter();
+    const mockProbe = vi.spyOn(mock, 'probe');
+    const otherProbe = vi.fn(async () => ({ ...(await new MockHarnessAdapter().probe()), id: 'claude' as const }));
+    const other: HarnessAdapter = {
+      id: 'claude', name: 'Claude', shortName: 'Claude', probe: otherProbe,
+      createSession: () => Promise.reject(new Error('preview only')),
+    };
+    const registry = new HarnessRegistry([other, mock]);
+    expect((await registry.listStatuses()).map(status => status.id)).toEqual(['claude', 'mock']);
+    await registry.listStatuses();
+    expect(otherProbe).toHaveBeenCalledTimes(1);
+    expect(mockProbe).toHaveBeenCalledTimes(1);
+    await registry.refresh('mock');
+    expect(mockProbe).toHaveBeenLastCalledWith({ forceRefresh: true });
+    expect(otherProbe).toHaveBeenCalledTimes(1);
+    expect(registry.getAdapter('mock')).toBe(mock);
+    await registry.disposeAll();
+  });
+});
+
+describe('ParliamentOrchestrator', () => {
+  let dir: string;
+  let store: ParliamentStore;
+  let events: ParliamentStreamEvent[];
+  let engine: ParliamentOrchestrator;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'parliament-engine-'));
+    store = new ParliamentStore(dir);
+    events = [];
+  });
+
+  afterEach(async () => {
+    await engine?.disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function setup(adapter: HarnessAdapter) {
+    engine = new ParliamentOrchestrator(new HarnessRegistry([adapter]), store, event => events.push(event), dir);
+  }
+
+  async function waitForPhase(id: string, phase: ParliamentSession['phase']): Promise<ParliamentSession> {
+    return vi.waitFor(() => {
+      const session = engine.getSession(id);
+      expect(session?.phase).toBe(phase);
+      return session!;
+    }, { timeout: 3_000, interval: 10 });
+  }
+
+  it('runs two rounds of streamed simulator turns, records unanimous approval and persists the final Markdown', async () => {
+    const adapter = new MockHarnessAdapter();
+    const create = adapter.createSession.bind(adapter);
+    const disposals = vi.fn();
+    vi.spyOn(adapter, 'createSession').mockImplementation(async config => {
+      const handle = await create(config);
+      const dispose = handle.dispose.bind(handle);
+      handle.dispose = async () => { disposals(); await dispose(); };
+      return handle;
+    });
+    setup(adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true });
+    const session = await waitForPhase(id, 'completed');
+    expect(session.currentRound).toBe(2);
+    expect(session.stopReason).toBe('consensus');
+    expect(session.deliverable?.markdown).toContain('## 风险与回退');
+    expect(session.deliverableHistory.map(draft => draft.round)).toEqual([1, 2]);
+    expect(Object.values(session.votes)).toHaveLength(2);
+    expect(Object.values(session.votes).every(v => v.verdict === 'approve' && !v.blockingObjections.length)).toBe(true);
+    expect(session.messages.find(message => message.phase === 'finalizing')?.content).toContain('FINALIZE');
+    expect(events.flatMap(event => event.type === 'phase_changed' ? [event.phase] : [])).toEqual([
+      'briefing', 'blind_draft', 'critique_refine', 'critique_refine', 'consensus_gate', 'finalizing', 'completed',
+    ]);
+    expect(disposals).toHaveBeenCalledTimes(3);
+    expect(events.filter(event => event.type === 'message_delta').length).toBeGreaterThan(10);
+    expect(events.filter(event => event.type === 'thinking_delta').length).toBeGreaterThan(10);
+    expect(events.some(event => event.type === 'tool_activity')).toBe(true);
+    expect(store.getSession(id)).toEqual(JSON.parse(JSON.stringify(session)));
+    const journal = readFileSync(path.join(dir, 'events', `${id}.jsonl`), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line).event.type);
+    expect(journal).toEqual(events.map(event => event.type));
+  });
+
+  it('keeps blind drafts independent and reaches the hard limit if the moderator emits only prose', async () => {
+    const fixture = scripted((config, prompt) => task(prompt) === 'blind_draft' ? `${config.memberName} proposes private draft` : 'Free text only.');
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, maxRounds: 2 });
+    await Promise.all([engine.startSession(id), engine.startSession(id)]);
+    const session = await waitForPhase(id, 'completed');
+    const blind = fixture.calls.filter(call => task(call.prompt) === 'blind_draft');
+    expect(blind.map(call => call.member).sort()).toEqual(['Reviewer A', 'Reviewer B']);
+    expect(new Set(blind.map(call => call.prompt)).size).toBe(1);
+    expect(blind[0].prompt).not.toContain('proposes private draft');
+    expect(session.currentRound).toBe(2);
+    expect(session.stopReason).toBe('max_rounds');
+    expect(session.deliverable?.markdown).toContain('Reviewer A proposes private draft');
+    expect(fixture.calls.filter(call => task(call.prompt) === 'moderate')).toHaveLength(2);
+    expect(fixture.dispose).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects an early FINALIZE when a vote is unstructured or includes a blocker', async () => {
+    const fixture = scripted((config, prompt) => {
+      if (task(prompt) === 'moderate') return control('FINALIZE', { deliverableMarkdown: '# Candidate' });
+      if (task(prompt) === 'vote') return config.memberName.endsWith('A') ? 'Looks good to me' : vote('approve', ['No rollback steps']);
+      return 'Draft';
+    });
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true, maxRounds: 1 });
+    const session = await waitForPhase(id, 'completed');
+    expect(session.stopReason).toBe('max_rounds');
+    expect(Object.values(session.votes)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ verdict: 'abstain' }),
+      expect.objectContaining({ verdict: 'approve', blockingObjections: ['No rollback steps'] }),
+    ]));
+    expect(session.deliverable?.markdown).toBe('# Candidate');
+  });
+
+  it('injects the answer to ASK_USER and resumes the same round', async () => {
+    const fixture = scripted((_config, prompt) => {
+      if (task(prompt) === 'moderate') return prompt.includes('Deploy in Tokyo.')
+        ? control('FINALIZE', { deliverableMarkdown: '# Tokyo rollout' })
+        : control('ASK_USER', { questionForUser: 'Which region?' });
+      return task(prompt) === 'vote' ? vote() : 'Draft';
+    });
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true, maxRounds: 1 });
+    const paused = await waitForPhase(id, 'paused');
+    expect(paused.messages.at(-1)?.content).toBe('Which region?');
+    await engine.interjectSession(id, 'Deploy in Tokyo.');
+    const session = await waitForPhase(id, 'completed');
+    expect(session.currentRound).toBe(1);
+    expect(session.stopReason).toBe('consensus');
+    expect(session.messages.find(message => message.senderType === 'user')?.content).toBe('Deploy in Tokyo.');
+    expect(fixture.calls.filter(call => task(call.prompt) === 'vote').every(call => call.prompt.includes('# Tokyo rollout'))).toBe(true);
+  });
+
+  it('runs a new round when the user interjects while voting on an older candidate', async () => {
+    let release!: () => void;
+    const firstVote = new Promise<void>(resolve => { release = resolve; });
+    const fixture = scripted(async (_config, prompt) => {
+      if (task(prompt) === 'moderate') return control('FINALIZE', { deliverableMarkdown: prompt.includes('New constraint') ? '# Revised' : '# Original' });
+      if (task(prompt) === 'vote') {
+        if (prompt.includes('# Original')) await firstVote;
+        return vote();
+      }
+      return 'Draft';
+    });
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true, maxRounds: 2 });
+    await vi.waitFor(() => expect(fixture.calls.filter(call => task(call.prompt) === 'vote')).toHaveLength(2));
+    await engine.interjectSession(id, 'New constraint');
+    release();
+    const session = await waitForPhase(id, 'completed');
+    expect(session.currentRound).toBe(2);
+    expect(session.stopReason).toBe('consensus');
+    expect(session.deliverable?.markdown).toBe('# Revised');
+    expect(Object.values(session.votes).map(entry => entry.round)).toEqual([2, 2]);
+  });
+
+  it('keeps the exact approved candidate if the final signoff attempts to rewrite it', async () => {
+    const fixture = scripted((_config, prompt) => {
+      if (task(prompt) === 'moderate') return control('CALL_VOTE', { deliverableMarkdown: '# Approved candidate' });
+      if (task(prompt) === 'finalize') return control('FINALIZE', { deliverableMarkdown: '# Unreviewed rewrite', finalReason: 'Approved' });
+      return task(prompt) === 'vote' ? vote() : 'Draft';
+    });
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true, maxRounds: 1 });
+    const session = await waitForPhase(id, 'completed');
+    expect(session).toMatchObject({ stopReason: 'consensus', finalSummary: 'Approved', deliverable: { markdown: '# Approved candidate' } });
+    expect(session.deliverableHistory).toHaveLength(1);
+  });
+
+  it('holds the next phase when paused and resumes without redrafting', async () => {
+    let release!: () => void;
+    const drafting = new Promise<void>(resolve => { release = resolve; });
+    const fixture = scripted(async (_config, prompt) => {
+      if (task(prompt) === 'blind_draft') await drafting;
+      if (task(prompt) === 'moderate') return control('FINALIZE', { deliverableMarkdown: '# Accepted' });
+      return task(prompt) === 'vote' ? vote() : 'Draft';
+    });
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true });
+    await vi.waitFor(() => expect(fixture.calls).toHaveLength(2));
+    expect((await engine.pauseSession(id)).phase).toBe('paused');
+    release();
+    await vi.waitFor(() => expect(engine.getSession(id)?.messages.filter(message => message.phase === 'blind_draft' && message.completedAt)).toHaveLength(2));
+    expect(engine.getSession(id)?.phase).toBe('paused');
+    expect(fixture.calls).toHaveLength(2);
+    await engine.resumeSession(id);
+    expect((await waitForPhase(id, 'completed')).stopReason).toBe('consensus');
+    expect(fixture.calls.filter(call => task(call.prompt) === 'blind_draft')).toHaveLength(2);
+  });
+
+  it('stops a paused session with in-flight turns and ignores late output even if a harness ignores cancellation', async () => {
+    let lateReply!: (value: string) => void;
+    const hanging = new Promise<string>(resolve => { lateReply = resolve; });
+    const fixture = scripted(() => hanging);
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true });
+    await vi.waitFor(() => expect(fixture.calls).toHaveLength(2));
+    await engine.pauseSession(id);
+    const stopped = await engine.stopSession(id, 'cancelled by operator');
+    expect(stopped).toMatchObject({ phase: 'stopped', stopReason: 'cancelled by operator' });
+    expect(stopped.messages.filter(message => message.senderType === 'agent')).toEqual([
+      expect.objectContaining({ streaming: false, error: 'Turn interrupted' }),
+      expect.objectContaining({ streaming: false, error: 'Turn interrupted' }),
+    ]);
+    expect(fixture.dispose).toHaveBeenCalledTimes(2);
+    expect(fixture.calls.every(call => call.signal?.aborted)).toBe(true);
+    lateReply('late output');
+    await Promise.resolve();
+    expect(events.some(event => event.type === 'message_delta' && event.delta === 'late output')).toBe(false);
+    expect(store.getSession(id)?.phase).toBe('stopped');
+    expect(await engine.deleteSession(id)).toBe(true);
+    expect(engine.getSession(id)).toBeNull();
+  });
+
+  it('force-finalizes the current draft while waiting for a user without claiming consensus', async () => {
+    const fixture = scripted((_config, prompt) => task(prompt) === 'moderate'
+      ? control('ASK_USER', { deliverableMarkdown: '# Available draft' }) : 'Draft');
+    setup(fixture.adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true });
+    await waitForPhase(id, 'paused');
+    const result = await engine.forceFinalizeSession(id);
+    expect(result).toMatchObject({ phase: 'completed', stopReason: 'force_finalized', deliverable: { markdown: '# Available draft' } });
+    expect(fixture.calls.some(call => task(call.prompt) === 'vote')).toBe(false);
+    expect(fixture.dispose).toHaveBeenCalledTimes(3);
+  });
+});

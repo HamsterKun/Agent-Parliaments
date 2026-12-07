@@ -1,0 +1,166 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildCodexSandboxPolicy, CodexAdapter, parseCodexModels } from '../src/main/harnesses/codex-adapter';
+
+const server = String.raw`
+const fs = require('node:fs');
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
+const notify = (method, params) => send({ method, params });
+let turn = 0;
+let pendingApprovals = 0;
+const completed = (status) => notify('turn/completed', { threadId: 'thread-1', turn: { id: String(turn), status } });
+rl.on('line', line => {
+  fs.appendFileSync(process.env.PARLIAMENT_CODEX_FIXTURE_LOG, line + '\n');
+  const request = JSON.parse(line);
+  const { method, params, id } = request;
+  const reply = (result) => send({ id, result });
+  switch (method) {
+    case 'initialize': reply({}); break;
+    case 'model/list':
+      if (process.env.PARLIAMENT_CODEX_FIXTURE_TIMEOUT === '1') break;
+      if (!params.cursor) reply({ data: [{ id: 'codex-a', displayName: 'Codex A' }], nextCursor: 'next' });
+      else reply({ data: [{ model: 'codex-b' }], nextCursor: null });
+      break;
+    case 'thread/start': reply({ thread: { id: 'thread-1' } }); break;
+    case 'turn/start': {
+      ++turn;
+      const context = { threadId: 'thread-1', turnId: String(turn) };
+      notify('turn/started', { threadId: 'thread-1', turn: { id: String(turn) } });
+      if (params.input[0].text === 'stream') {
+        process.stdout.write('non-protocol diagnostic\n');
+        notify('item/agentMessage/delta', { ...context, turnId: 'wrong-turn', itemId: 'answer', delta: 'ignore' });
+        notify('item/reasoning/summaryTextDelta', { ...context, delta: 'Checking.' });
+        for (const type of ['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch', 'plan']) {
+          notify('item/started', { ...context, item: { type } });
+          notify('item/completed', { ...context, item: { type, status: 'completed' } });
+        }
+        notify('item/agentMessage/delta', { ...context, itemId: 'answer', delta: 'Hel' });
+        notify('item/agentMessage/delta', { ...context, itemId: 'answer', delta: 'lo' });
+        notify('item/completed', { ...context, item: { type: 'agentMessage', id: 'answer', text: 'Hello' } });
+        pendingApprovals = 2;
+        send({ method: 'item/permissions/requestApproval', id: 'permissions', params: context });
+        send({ method: 'item/commandExecution/requestApproval', id: 99, params: context });
+      } else if (params.input[0].text === 'fallback') {
+        notify('item/completed', { ...context, item: { type: 'agentMessage', id: 'answer', text: 'No deltas' } });
+        completed('completed');
+      }
+      reply({ turn: { id: String(turn) } });
+      break;
+    }
+    case 'turn/interrupt': reply({}); completed('interrupted'); break;
+    default:
+      if (id === 'permissions' || id === 99) {
+        if (--pendingApprovals === 0) completed('completed');
+      }
+  }
+});`;
+
+describe('Codex app-server adapter', () => {
+  let dir: string;
+  let log: string;
+  let adapter: CodexAdapter;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'parliament-codex-'));
+    log = path.join(dir, 'server.jsonl');
+    const entry = path.join(dir, 'codex.cjs');
+    writeFileSync(entry, server, { mode: 0o755 });
+    vi.stubEnv('CODEX_BINARY_PATH', entry);
+    vi.stubEnv('PARLIAMENT_CODEX_FIXTURE_LOG', log);
+    adapter = new CodexAdapter();
+  });
+
+  afterEach(async () => {
+    await adapter.dispose();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function requests() {
+    return readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  }
+
+  function session() {
+    return adapter.createSession({
+      sessionKey: 's', memberId: 'm', memberName: 'Codex', modelId: 'codex-a', effort: 'medium', cwd: dir,
+      sandbox: 'workspace-write', systemInstructions: 'Chair the meeting.',
+    });
+  }
+
+  it('normalizes model IDs and reasoning effort fields and constrains the workspace policy', () => {
+    expect(parseCodexModels({ data: [
+      { id: 'a', model: 'alias', displayName: 'Alpha', supportedReasoningEfforts: [
+        'low', { reasoningEffort: 'xhigh' }, { effort: 'low' }, 'unsupported',
+      ], defaultReasoningEffort: 'xhigh' },
+      { slug: 'b' }, { model: 'c' }, { id: 'hidden', hidden: true }, null, {},
+    ] })).toMatchObject([
+      { id: 'a', displayName: 'Alpha', efforts: ['low', 'xhigh'], defaultEffort: 'xhigh' },
+      { id: 'b', displayName: 'b' }, { id: 'c', displayName: 'c' },
+    ]);
+    expect(buildCodexSandboxPolicy('read-only', dir)).toMatchObject({ type: 'readOnly' });
+    expect(buildCodexSandboxPolicy('workspace-write', dir)).toMatchObject({
+      type: 'workspaceWrite', writableRoots: [dir], networkAccess: false,
+    });
+  });
+
+  it('initializes the connection before reading the paginated model catalog', async () => {
+    const status = await adapter.probe();
+    expect(status.availability).toBe('ready');
+    expect(status.models.map(model => model.id)).toEqual(['codex-a', 'codex-b']);
+    expect(requests()).toMatchObject([
+      { jsonrpc: '2.0', method: 'initialize', params: { clientInfo: { name: 'agent-parliaments', version: '0.1.0' }, capabilities: {} } },
+      { jsonrpc: '2.0', method: 'initialized', params: {} },
+      { method: 'model/list', params: {} }, { method: 'model/list', params: { cursor: 'next' } },
+    ]);
+  });
+
+  it('returns a probe error when model/list is silent', async () => {
+    vi.stubEnv('PARLIAMENT_CODEX_FIXTURE_TIMEOUT', '1');
+    await expect(adapter.probe({ timeoutMs: 600 })).resolves.toMatchObject({
+      availability: 'error', error: 'Codex model/list timed out', models: [],
+    });
+  });
+
+  it('streams the correct turn, reports tools, declines requests, and reuses the thread', async () => {
+    const handle = await session();
+    const onDelta = vi.fn();
+    const onThinking = vi.fn();
+    const onToolActivity = vi.fn();
+    const result = await handle.sendTurn('stream', { onDelta, onThinking, onToolActivity });
+    expect(result).toMatchObject({ text: 'Hello', thinking: 'Checking.' });
+    expect(onDelta.mock.calls).toEqual([['Hel'], ['lo']]);
+    expect(onThinking).toHaveBeenCalledWith('Checking.');
+    expect(result.toolEvents.map(event => event.kind)).toEqual(['cmd', 'cmd', 'patch', 'patch', 'tool', 'tool', 'search', 'search', 'plan', 'plan']);
+    expect(onToolActivity).toHaveBeenCalledTimes(10);
+    await expect(handle.sendTurn('fallback')).resolves.toMatchObject({ text: 'No deltas' });
+    expect(requests()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ method: 'thread/start', params: {
+        cwd: dir, model: 'codex-a', sandbox: 'workspace-write', approvalPolicy: 'never',
+        config: { model_reasoning_effort: 'medium' }, developerInstructions: 'Chair the meeting.',
+      } }),
+      expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({
+        threadId: 'thread-1', input: [{ type: 'text', text: 'stream', text_elements: [] }], model: 'codex-a', effort: 'medium',
+        cwd: dir, approvalPolicy: 'never', sandboxPolicy: expect.objectContaining({ type: 'workspaceWrite' }),
+      }) }),
+      { jsonrpc: '2.0', id: 'permissions', result: { permissions: {} } },
+      { jsonrpc: '2.0', id: 99, result: { decision: 'decline' } },
+    ]));
+    await handle.dispose();
+  });
+
+  it('interrupts a turn even when the signal fires before the turn ID arrives', async () => {
+    const handle = await session();
+    const abort = new AbortController();
+    const turn = handle.sendTurn('wait', {}, abort.signal);
+    abort.abort();
+    await expect(turn).resolves.toMatchObject({ aborted: true });
+    expect(requests()).toContainEqual(expect.objectContaining({
+      method: 'turn/interrupt', params: { threadId: 'thread-1', turnId: '1' },
+    }));
+    await expect(handle.sendTurn('fallback')).resolves.toMatchObject({ text: 'No deltas' });
+    await handle.dispose();
+  });
+});

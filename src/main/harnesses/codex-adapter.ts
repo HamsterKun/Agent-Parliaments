@@ -1,0 +1,486 @@
+import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { accessSync, constants, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
+import type { EffortLevel, HarnessStatus, ModelInfo, SandboxMode, ToolActivity } from '../../shared/types';
+import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
+
+const runFile = promisify(execFile);
+const STARTUP_TIMEOUT = 15_000;
+const TURN_TIMEOUT = 5 * 60_000;
+const childClosures = new WeakMap<ChildProcess, Promise<void>>();
+
+export interface HarnessCommand {
+  file: string;
+  args: string[];
+}
+
+export function existingExecutable(file: string | undefined): string | undefined {
+  if (!file) return undefined;
+  try {
+    const absolute = path.resolve(file);
+    accessSync(absolute, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    return statSync(absolute).isFile() ? absolute : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function findOnPath(name: string, includeShims = false): string | undefined {
+  const extensions = process.platform === 'win32' && !path.extname(name)
+    ? (includeShims ? ['.exe', '.com', '.cmd', '.bat', ''] : ['.exe', '.com', ''])
+    : [''];
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    for (const extension of extensions) {
+      const file = existingExecutable(path.join(dir.replace(/^"|"$/g, ''), name + extension));
+      if (file) return file;
+    }
+  }
+  return undefined;
+}
+
+export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number): Promise<string> {
+  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true })
+    .then(({ stdout }) => stdout);
+}
+
+export function spawnHarness(command: HarnessCommand, args: string[], cwd?: string): ChildProcessWithoutNullStreams {
+  const child = spawn(command.file, [...command.args, ...args], {
+    cwd, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32',
+    env: process.versions.electron && command.file === process.execPath
+      ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : undefined,
+  });
+  childClosures.set(child, new Promise(resolve => child.once('close', resolve)));
+  return child;
+}
+
+export async function killHarnessTree(child: ChildProcess): Promise<void> {
+  if (child.pid && process.platform === 'win32') {
+    try {
+      if (child.exitCode === null && child.signalCode === null) {
+        await runFile('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5_000 });
+      }
+    } catch {
+      child.kill();
+    }
+  } else if (child.pid) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  }
+  const closed = childClosures.get(child);
+  if (closed) {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([closed, new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+export function firstString(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === 'string' && value.length > 0);
+}
+
+export function asEffort(value: unknown): EffortLevel | undefined {
+  const effort = typeof value === 'string' ? value.toLowerCase() : undefined;
+  if (effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh') return effort;
+  return undefined;
+}
+
+async function findWindowsCodex(timeout: number): Promise<string | undefined> {
+  try {
+    const output = await runHarnessCommand({ file: 'powershell.exe', args: [] }, [
+      '-NoProfile', '-NonInteractive', '-Command', "(Get-AppxPackage -Name 'OpenAI.Codex').InstallLocation",
+    ], timeout);
+    for (const dir of output.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
+      const binary = existingExecutable(path.join(dir, 'app', 'resources', 'codex.exe'));
+      if (binary) return binary;
+    }
+  } catch {
+    // AppX discovery may be unavailable for the current account.
+  }
+  if (!process.env.ProgramFiles) return undefined;
+  const windowsApps = path.join(process.env.ProgramFiles, 'WindowsApps');
+  try {
+    const packages = readdirSync(windowsApps)
+      .filter(entry => /^OpenAI\.Codex_/i.test(entry))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return packages.map(dir => existingExecutable(path.join(windowsApps, dir, 'app', 'resources', 'codex.exe')))
+      .find(Boolean);
+  } catch {
+    return undefined;
+  }
+}
+
+function codexCommand(binaryPath: string): HarnessCommand {
+  return /\.[cm]?js$/i.test(binaryPath)
+    ? { file: process.execPath, args: [binaryPath] }
+    : { file: binaryPath, args: [] };
+}
+
+function resolveCodexShim(file: string | undefined): string | undefined {
+  if (!file || process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return file;
+  return existingExecutable(path.join(path.dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+}
+
+async function findCodex(timeout: number): Promise<string | undefined> {
+  const configured = process.env.CODEX_BINARY_PATH;
+  if (configured) {
+    const override = resolveCodexShim(existingExecutable(configured) ?? findOnPath(configured, true));
+    if (override) return override;
+  }
+  if (process.platform === 'win32') {
+    const appx = await findWindowsCodex(timeout);
+    if (appx) return appx;
+    if (process.env.APPDATA) {
+      const npm = existingExecutable(path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+      if (npm) return npm;
+    }
+    return resolveCodexShim(findOnPath('codex', true)) ?? findOnPath('codex');
+  }
+  return findOnPath('codex');
+}
+
+export function parseCodexModels(value: unknown): ModelInfo[] {
+  const data = asRecord(value).data ?? asRecord(value).models ?? value;
+  const models = new Map<string, ModelInfo>();
+  if (!Array.isArray(data)) return [];
+  for (const entry of data) {
+    const model = asRecord(entry);
+    const id = firstString(model.id, model.slug, model.model)?.trim();
+    if (!id || model.hidden === true) continue;
+    const supported = model.supportedReasoningEfforts ?? model.efforts;
+    const efforts: EffortLevel[] = [];
+    if (Array.isArray(supported)) {
+      for (const option of supported) {
+        const effort = asEffort(asRecord(option).reasoningEffort ?? asRecord(option).effort ?? option);
+        if (effort && !efforts.includes(effort)) efforts.push(effort);
+      }
+    }
+    const defaultEffort = asEffort(model.defaultReasoningEffort ?? model.defaultEffort);
+    models.set(id, {
+      id, displayName: firstString(model.displayName, model.name, model.model) ?? id, efforts,
+      defaultEffort: defaultEffort && efforts.includes(defaultEffort) ? defaultEffort : undefined,
+      description: firstString(model.description),
+    });
+  }
+  return [...models.values()];
+}
+
+export function buildCodexSandboxPolicy(mode: SandboxMode, cwd: string) {
+  if (mode === 'read-only') return { type: 'readOnly' as const, access: { type: 'fullAccess' as const } };
+  return {
+    type: 'workspaceWrite' as const, writableRoots: [path.resolve(cwd)], networkAccess: false,
+    excludeTmpdirEnvVar: true, excludeSlashTmp: true,
+  };
+}
+
+type RpcObject = Record<string, unknown>;
+
+class CodexConnection {
+  private readonly child: ChildProcessWithoutNullStreams;
+  private nextId = 0;
+  private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  private stderr = '';
+  private failure?: Error;
+  private closing?: Promise<void>;
+  onNotification?: (method: string, params: RpcObject) => void;
+  onFailure?: (error: Error) => void;
+
+  constructor(file: string, cwd?: string) {
+    this.child = spawnHarness(codexCommand(file), ['app-server', '--stdio'], cwd);
+    this.child.stderr.setEncoding('utf8').on('data', (text: string) => { this.stderr = (this.stderr + text).slice(-4_096); });
+    this.child.on('error', error => this.fail(error));
+    this.child.stdin.on('error', error => this.fail(error));
+    this.child.stdout.on('error', error => this.fail(error));
+    this.child.on('close', (code, signal) => this.fail(new Error(
+      `Codex app-server exited (${signal ?? code})${this.stderr.trim() ? `: ${this.stderr.trim()}` : ''}`,
+    )));
+    createInterface({ input: this.child.stdout, crlfDelay: Infinity }).on('line', line => this.read(line));
+  }
+
+  private fail(error: Error): void {
+    if (this.failure) return;
+    this.failure = error;
+    for (const request of this.pending.values()) request.reject(error);
+    this.onFailure?.(error);
+  }
+
+  private read(line: string): void {
+    let message: RpcObject;
+    try {
+      message = asRecord(JSON.parse(line));
+    } catch {
+      return;
+    }
+    const { id, method, result, error } = message;
+    if (typeof method === 'string') {
+      if (typeof id === 'number' || typeof id === 'string') {
+        const lower = method.toLowerCase();
+        if (lower.includes('permissions')) this.write({ id, result: { permissions: {} } });
+        else if (lower.includes('approval')) this.write({ id, result: { decision: 'decline' } });
+        else this.write({ id, error: { code: -32601, message: 'Unsupported client request' } });
+      } else {
+        this.onNotification?.(method, asRecord(message.params));
+      }
+    } else if (typeof id === 'number') {
+      const request = this.pending.get(id);
+      if (error != null) request?.reject(new Error(firstString(asRecord(error).message) ?? 'Codex RPC failed'));
+      else request?.resolve(result);
+    }
+  }
+
+  private write(message: RpcObject): void {
+    if (!this.failure) this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  }
+
+  async request(method: string, params: RpcObject, timeout = STARTUP_TIMEOUT): Promise<unknown> {
+    if (this.failure) throw this.failure;
+    const id = ++this.nextId;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        this.pending.set(id, { resolve, reject });
+        timer = setTimeout(() => reject(new Error(`Codex ${method} timed out`)), timeout);
+        this.write({ id, method, params });
+      });
+    } finally {
+      clearTimeout(timer);
+      this.pending.delete(id);
+    }
+  }
+
+  async initialize(timeout?: number): Promise<void> {
+    await this.request('initialize', {
+      clientInfo: { name: 'agent-parliaments', version: '0.1.0' }, capabilities: {},
+    }, timeout);
+    this.write({ method: 'initialized', params: {} });
+  }
+
+  dispose(): Promise<void> {
+    this.fail(new Error('Codex app-server closed'));
+    this.closing ??= killHarnessTree(this.child).finally(() => this.child.stdin.destroy());
+    return this.closing;
+  }
+}
+
+const codexToolKinds: ReadonlyMap<string, ToolActivity['kind']> = new Map([
+  ['commandExecution', 'cmd'], ['fileChange', 'patch'], ['mcpToolCall', 'tool'], ['webSearch', 'search'], ['plan', 'plan'],
+]);
+
+interface CodexTurn {
+  id?: string;
+  callbacks: TurnCallbacks;
+  result: TurnResult;
+  streamedItems: Set<unknown>;
+  finish: (error?: Error) => void;
+  interrupting?: Promise<void>;
+  interruptTimer?: NodeJS.Timeout;
+}
+
+class CodexSession implements HarnessAgentSession {
+  readonly harnessId = 'codex';
+  private active?: CodexTurn;
+
+  constructor(
+    private readonly rpc: CodexConnection, private readonly threadId: string,
+    private readonly config: HarnessSessionConfig, private readonly onDispose: () => void,
+  ) {
+    rpc.onNotification = (method, params) => this.onNotification(method, params);
+    rpc.onFailure = error => this.active?.finish(error);
+  }
+
+  get modelId() { return this.config.modelId; }
+  get effort() { return this.config.effort; }
+
+  private onNotification(method: string, params: RpcObject): void {
+    const active = this.active;
+    if (!active || params.threadId !== this.threadId) return;
+    const turn = asRecord(params.turn);
+    const turnId = firstString(params.turnId, turn.id);
+    if (!turnId || (active.id && active.id !== turnId)) return;
+    active.id = turnId;
+    if (active.result.aborted && method !== 'turn/completed') {
+      void this.requestInterrupt(active);
+      return;
+    }
+
+    const delta = firstString(params.delta);
+    if (method === 'item/agentMessage/delta' && delta) {
+      active.streamedItems.add(params.itemId);
+      active.result.text += delta;
+      active.callbacks.onDelta?.(delta);
+    } else if (method === 'item/reasoning/summaryTextDelta' && delta) {
+      active.result.thinking += delta;
+      active.callbacks.onThinking?.(delta);
+    } else if (method === 'item/started' || method === 'item/completed') {
+      const item = asRecord(params.item);
+      const itemType = firstString(item.type) ?? '';
+      const kind = codexToolKinds.get(itemType);
+      if (kind) {
+        const detail = firstString(item.command, item.query, item.tool, item.text, item.name) ?? itemType;
+        const state = firstString(item.status) ?? (method === 'item/started' ? 'started' : 'completed');
+        const activity = { id: randomUUID(), kind, text: `${detail} (${state})`, timestamp: Date.now() };
+        active.result.toolEvents.push(activity);
+        active.callbacks.onToolActivity?.(activity);
+      }
+      if (method === 'item/completed' && itemType === 'agentMessage' && typeof item.text === 'string'
+          && !active.streamedItems.has(item.id) && !active.streamedItems.has(undefined)) {
+        active.result.text += item.text;
+        active.callbacks.onDelta?.(item.text);
+      }
+    } else if (method === 'turn/completed') {
+      if (turn.status === 'interrupted') active.result.aborted = true;
+      active.finish(turn.status === 'failed'
+        ? new Error(firstString(asRecord(turn.error).message) ?? 'Codex turn failed')
+        : undefined);
+    }
+  }
+
+  async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+    if (this.active) throw new Error('A Codex turn is already active');
+    const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
+    if (signal?.aborted) return { ...result, aborted: true };
+
+    const abort = () => { void this.interrupt(); };
+    return new Promise<TurnResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        active.finish(new Error('Codex turn timed out'));
+        void this.dispose();
+      }, TURN_TIMEOUT);
+      const active: CodexTurn = {
+        callbacks, result, streamedItems: new Set(),
+        finish: (error) => {
+          if (this.active !== active) return;
+          this.active = undefined;
+          clearTimeout(timer);
+          clearTimeout(active.interruptTimer);
+          signal?.removeEventListener('abort', abort);
+          if (error && !result.aborted) reject(error);
+          else resolve(result);
+        },
+      };
+      this.active = active;
+      signal?.addEventListener('abort', abort, { once: true });
+      void this.rpc.request('turn/start', {
+        threadId: this.threadId,
+        input: [{ type: 'text', text: prompt, text_elements: [] }],
+        model: this.modelId, effort: this.effort, cwd: this.config.cwd, approvalPolicy: 'never',
+        sandboxPolicy: buildCodexSandboxPolicy(this.config.sandbox, this.config.cwd),
+      }).then(response => {
+        if (this.active !== active) return;
+        active.id = firstString(asRecord(asRecord(response).turn).id) ?? active.id;
+        if (!active.id) active.finish(new Error('Codex turn/start returned no turn ID'));
+        else if (result.aborted) void this.requestInterrupt(active);
+      }).catch(error => {
+        if (this.active !== active) return;
+        active.finish(error);
+        void this.dispose();
+      });
+    });
+  }
+
+  private requestInterrupt(active: CodexTurn): Promise<void> {
+    if (!active.id) return Promise.resolve();
+    active.interrupting ??= this.rpc.request('turn/interrupt', { threadId: this.threadId, turnId: active.id }, 5_000)
+      .then(() => undefined, async () => { if (this.active === active) await this.dispose(); });
+    return active.interrupting;
+  }
+
+  async interrupt(): Promise<void> {
+    const active = this.active;
+    if (!active) return;
+    active.result.aborted = true;
+    active.interruptTimer ??= setTimeout(() => { void this.dispose(); }, 5_000);
+    await this.requestInterrupt(active);
+  }
+
+  dispose(): Promise<void> {
+    return this.rpc.dispose().finally(this.onDispose);
+  }
+}
+
+export class CodexAdapter implements HarnessAdapter {
+  readonly id = 'codex';
+  readonly name = 'OpenAI Codex';
+  readonly shortName = 'Codex';
+  private binary?: Promise<string | undefined>;
+  private readonly connections = new Set<CodexConnection>();
+
+  private findBinary(timeout = STARTUP_TIMEOUT, refresh = false): Promise<string | undefined> {
+    if (refresh || !this.binary) this.binary = findCodex(timeout);
+    return this.binary;
+  }
+
+  async probe(options?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<HarnessStatus> {
+    const timeout = options?.timeoutMs ?? STARTUP_TIMEOUT;
+    const binaryPath = await this.findBinary(timeout, options?.forceRefresh);
+    const base = { id: this.id, name: this.name, shortName: this.shortName, binaryPath, checkedAt: Date.now() } as const;
+    if (!binaryPath) return { ...base, availability: 'missing', models: [], installHint: 'npm install -g @openai/codex' };
+
+    const rpc = new CodexConnection(binaryPath);
+    this.connections.add(rpc);
+    try {
+      await rpc.initialize(timeout);
+      const deadline = Date.now() + timeout;
+      const models: ModelInfo[] = [];
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('Codex model/list timed out');
+        const result = await rpc.request('model/list', cursor ? { cursor } : {}, remaining);
+        models.push(...parseCodexModels(result));
+        cursor = firstString(asRecord(result).nextCursor);
+        if (cursor && seen.has(cursor)) throw new Error('Codex model/list repeated a pagination cursor');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      if (!models.length) throw new Error('Codex model/list returned no supported models');
+      return { ...base, availability: 'ready', models };
+    } catch (error) {
+      return { ...base, availability: 'error', models: [], error: (error as Error).message };
+    } finally {
+      await rpc.dispose();
+      this.connections.delete(rpc);
+    }
+  }
+
+  async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
+    const binary = await this.findBinary();
+    if (!binary) throw new Error('Codex executable not found');
+    const rpc = new CodexConnection(binary, config.cwd);
+    this.connections.add(rpc);
+    try {
+      await rpc.initialize();
+      const response = asRecord(await rpc.request('thread/start', {
+        cwd: config.cwd, model: config.modelId, sandbox: config.sandbox, approvalPolicy: 'never',
+        config: { model_reasoning_effort: config.effort }, developerInstructions: config.systemInstructions,
+      }));
+      const threadId = firstString(asRecord(response.thread).id);
+      if (!threadId) throw new Error('Codex thread/start returned no thread ID');
+      return new CodexSession(rpc, threadId, config, () => this.connections.delete(rpc));
+    } catch (error) {
+      await rpc.dispose();
+      this.connections.delete(rpc);
+      throw error;
+    }
+  }
+
+  async dispose(): Promise<void> {
+    const connections = [...this.connections];
+    this.connections.clear();
+    await Promise.all(connections.map(rpc => rpc.dispose()));
+  }
+}

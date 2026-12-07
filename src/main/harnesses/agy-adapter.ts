@@ -1,0 +1,322 @@
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import type { EffortLevel, HarnessStatus, ModelInfo, ToolActivity } from '../../shared/types';
+import {
+  asEffort, asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, runHarnessCommand, spawnHarness,
+} from './codex-adapter';
+import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
+
+const PREVIEW_MODELS: ModelInfo[] = [
+  { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+  { id: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+];
+const INSTALL_HINT = 'PowerShell: irm https://antigravity.google/cli/install.ps1 | iex (安装后运行 agy 登录)';
+const TURN_TIMEOUT = 5 * 60_000;
+
+function findAgy(): string | undefined {
+  const configured = process.env.AGY_BINARY_PATH;
+  const localAppData = process.platform === 'win32' ? process.env.LOCALAPPDATA : undefined;
+  return existingExecutable(configured)
+    ?? (configured ? findOnPath(configured) : undefined)
+    ?? (localAppData ? existingExecutable(path.join(localAppData, 'agy', 'bin', 'agy.exe')) : undefined)
+    ?? existingExecutable(path.join(homedir(), '.local', 'bin', 'agy'))
+    ?? findOnPath('agy');
+}
+
+function parseEfforts(value: unknown): EffortLevel[] {
+  const options: unknown[] = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,\/|]+/) : [];
+  return [...new Set(options.map(option => asEffort(
+    asRecord(option).reasoningEffort ?? asRecord(option).effort ?? asRecord(option).id ?? option,
+  )).filter((effort): effort is EffortLevel => effort !== undefined))];
+}
+
+const slugPattern = /^[\w.]+(?:[-/:][\w.]+)+$/;
+
+export function parseAgyModelsOutput(output: string): ModelInfo[] {
+  const clean = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trim();
+  const models = new Map<string, ModelInfo>();
+  function add(value: unknown): void {
+    const model = asRecord(value);
+    const id = firstString(model.id, model.slug, model.modelId, model.model_id, model.model, value)?.trim();
+    if (!id || /\s/.test(id)) return;
+    const supported = model.efforts ?? model.supportedReasoningEfforts ?? model.reasoningEfforts ?? model.supported_efforts;
+    // Catalog slugs with a tier suffix only accept the matching --effort.
+    const fixedEffort = asEffort(/-([a-z]+)$/i.exec(id)?.[1]);
+    const efforts: EffortLevel[] = fixedEffort ? [fixedEffort]
+      : supported === undefined ? ['low', 'medium', 'high'] : parseEfforts(supported);
+    const preferred = asEffort(model.defaultEffort ?? model.defaultReasoningEffort ?? model.default_effort);
+    models.set(id, {
+      id, displayName: firstString(model.displayName, model.display_name, model.name) ?? id, efforts,
+      defaultEffort: preferred && efforts.includes(preferred) ? preferred : efforts.find(effort => effort === 'medium') ?? efforts[0],
+      description: firstString(model.description),
+    });
+  }
+
+  try {
+    const value: unknown = JSON.parse(clean);
+    const data = asRecord(value).data ?? value;
+    const entries = asRecord(data).models ?? data;
+    if (Array.isArray(entries)) entries.forEach(add);
+    else if (asRecord(entries).id || asRecord(entries).slug || asRecord(entries).model) add(entries);
+    return [...models.values()];
+  } catch {
+    // agy also prints a table or a list, depending on the version and terminal.
+  }
+
+  let columns: string[] = [];
+  for (const line of clean.split(/\r?\n/)) {
+    const row = line.trim().replace(/^[-*•✓›]\s+/, '').replace(/^[|│┃]\s*|\s*[|│┃]$/g, '');
+    const cells = row.split(/\s*[|│┃]\s*|\s{2,}|\t+/).map(cell => cell.replace(/`/g, '').trim());
+    const header = cells.map(cell => cell.toLowerCase().replace(/[ _-]/g, ''));
+    if (header.some(cell => ['id', 'modelid', 'slug', 'modelslug', 'identifier'].includes(cell))) {
+      columns = header;
+      continue;
+    }
+    const idIndex = columns.findIndex(cell => ['id', 'modelid', 'slug', 'modelslug', 'identifier'].includes(cell));
+    const nameIndex = columns.findIndex((cell, index) => index !== idIndex && ['name', 'displayname', 'model'].includes(cell));
+    const effortIndex = columns.findIndex(cell => /effort/.test(cell));
+    const cellIndex = idIndex >= 0 ? idIndex : cells.findIndex(cell => slugPattern.test(cell));
+    if (cellIndex >= 0 && slugPattern.test(cells[cellIndex] ?? '')) {
+      const label = cells[nameIndex] ?? (idIndex < 0 ? cells.find((cell, index) => index !== cellIndex
+        && cell.length > 0 && parseEfforts(cell).length === 0) : undefined);
+      const efforts = parseEfforts(cells[effortIndex] ?? cells.slice(cellIndex + 1).join(' '));
+      add({ id: cells[cellIndex], displayName: label, efforts: efforts.length ? efforts : undefined });
+      continue;
+    }
+    const inline = /^(?:`?([\w.:/-]+)`?)(?:\s*[—–:]\s*|\s+-\s+|$)(.*)$/.exec(row);
+    const parenthetical = /^(.+?)\s+\(([\w.:/-]+)\)(?:\s.*)?$/.exec(row);
+    if (inline && slugPattern.test(inline[1])) add({ id: inline[1], displayName: inline[2] });
+    else if (parenthetical && slugPattern.test(parenthetical[2])) add({ id: parenthetical[2], displayName: parenthetical[1] });
+  }
+  return [...models.values()];
+}
+
+export interface AgyStreamEvent {
+  text?: string;
+  thinking?: string;
+  tool?: Pick<ToolActivity, 'kind' | 'text'>;
+  done?: boolean;
+  response?: string;
+  aborted?: boolean;
+  error?: string;
+}
+
+export function parseAgyStreamLine(line: string): AgyStreamEvent | null {
+  let message: Record<string, unknown>;
+  try {
+    message = asRecord(JSON.parse(line));
+  } catch {
+    return null;
+  }
+  const eventName = firstString(message.event, message.type);
+  const type = eventName?.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[./-]/g, '_');
+  if (!type) return null;
+  const payload = asRecord((eventName ? message[eventName] : undefined) ?? message[type] ?? message.data ?? message.payload);
+  if (['result', 'done', 'turn_completed', 'turn_complete', 'error'].includes(type)) {
+    const status = firstString(payload.status, message.status)?.toLowerCase();
+    const error = payload.error ?? message.error;
+    const aborted = ['aborted', 'cancelled', 'canceled', 'interrupted'].includes(status ?? '');
+    const failed = type === 'error' || ['error', 'failed', 'failure'].includes(status ?? '')
+      || Boolean(error) || payload.is_error === true || message.is_error === true;
+    return {
+      done: true,
+      response: firstString(payload.response, payload.text, payload.content, message.response, message.text, message.result),
+      ...(aborted ? { aborted: true } : failed ? {
+        error: firstString(error, asRecord(error).message, payload.message, message.message) ?? 'Antigravity turn failed',
+      } : {}),
+    };
+  }
+
+  const stepType = firstString(payload.step_type, payload.type, message.step_type)?.toLowerCase();
+  const delta = asRecord(message.delta ?? payload.delta);
+  if (stepType === 'user_input' || message.role === 'user') return null;
+  const tool = asRecord(payload.tool_info ?? payload.tool_call ?? payload.toolCall ?? message.tool_call ?? message.tool ?? delta.tool_call);
+  if (stepType === 'tool' || type === 'tool' || /tool_(?:call|use|result)/.test(type) || Object.keys(tool).length) {
+    const name = firstString(tool.name, tool.tool_name, payload.tool_name, payload.name, message.name, message.tool_name) ?? 'Tool';
+    const state = firstString(payload.state, message.status);
+    return { tool: { kind: 'tool', text: state ? `${name} (${state})` : name } };
+  }
+
+  const thoughtEvent = /think|thought|reasoning/.test(`${type} ${stepType ?? ''} ${firstString(delta.type) ?? ''}`)
+    || payload.thought === true || message.thought === true;
+  const text = firstString(payload.text_delta, payload.textDelta, message.text_delta, message.textDelta, delta.text, payload.delta, message.delta,
+    payload.text, message.text, payload.content, message.content);
+  const thinking = firstString(payload.thought_delta, payload.thoughtDelta, payload.thinking_delta, payload.thinkingDelta,
+    message.thought_delta, message.thoughtDelta, message.thinking_delta, message.thinkingDelta,
+    delta.thinking, delta.thought, thoughtEvent ? text : undefined);
+  if (thinking || (!thoughtEvent && text)) return { thinking, text: thoughtEvent ? undefined : text };
+  return null;
+}
+
+interface AgyTurn {
+  result: TurnResult;
+  callbacks: TurnCallbacks;
+  finish: (error?: Error) => void;
+}
+
+class AgySession implements HarnessAgentSession {
+  readonly harnessId = 'antigravity';
+  private child?: ReturnType<typeof spawnHarness>;
+  private cleanup?: Promise<void>;
+  private disposed = false;
+  private active?: AgyTurn;
+  private stderr = '';
+
+  constructor(private readonly file: string, private readonly config: HarnessSessionConfig, private readonly onDispose: () => void) {}
+
+  get modelId() { return this.config.modelId; }
+  get effort() { return this.config.effort; }
+
+  private launch(): NonNullable<AgySession['child']> {
+    const child = spawnHarness({ file: this.file, args: [] }, [
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', this.modelId, '--effort', this.effort,
+    ], this.config.cwd);
+    this.child = child;
+    this.stderr = '';
+    child.stderr.setEncoding('utf8').on('data', (text: string) => {
+      if (this.child === child) this.stderr = (this.stderr + text).slice(-4_096);
+    });
+    const fail = (error: Error) => {
+      if (this.child !== child) return;
+      this.active?.finish(error);
+      void this.closeChild();
+    };
+    child.on('error', fail);
+    child.stdin.on('error', fail);
+    child.stdout.on('error', fail);
+    child.on('close', (code, signal) => fail(this.diagnostic(`Antigravity exited (${signal ?? code})`)));
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
+      if (this.child !== child || !this.active) return;
+      const event = parseAgyStreamLine(line);
+      if (event) this.onEvent(this.active, event);
+    });
+    return child;
+  }
+
+  private diagnostic(message: string): Error {
+    const stderr = this.stderr.trim();
+    return new Error(stderr ? `${message}\n${stderr}` : message);
+  }
+
+  private onEvent(active: AgyTurn, event: AgyStreamEvent): void {
+    if (event.error) {
+      active.finish(this.diagnostic(event.error));
+      return;
+    }
+    let text = event.text;
+    if (!text && event.response?.startsWith(active.result.text)) text = event.response.slice(active.result.text.length);
+    if (text) {
+      active.result.text += text;
+      active.callbacks.onDelta?.(text);
+    }
+    if (event.thinking) {
+      active.result.thinking += event.thinking;
+      active.callbacks.onThinking?.(event.thinking);
+    }
+    if (event.tool) {
+      const activity = { ...event.tool, id: randomUUID(), timestamp: Date.now() };
+      active.result.toolEvents.push(activity);
+      active.callbacks.onToolActivity?.(activity);
+    }
+    if (event.aborted) active.result.aborted = true;
+    if (event.done) {
+      if (event.response !== undefined) active.result.text = event.response;
+      active.finish();
+    }
+  }
+
+  async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+    await this.cleanup;
+    if (this.disposed) throw new Error('Antigravity session closed');
+    if (this.active) throw new Error('An Antigravity turn is already active');
+    const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
+    if (signal?.aborted) return { ...result, aborted: true };
+    const firstTurn = !this.child;
+    const child = this.child ?? this.launch();
+    const content = firstTurn && this.config.systemInstructions
+      ? `${this.config.systemInstructions}\n\n${prompt}` : prompt;
+    const abort = () => { void this.interrupt(); };
+    return new Promise<TurnResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.active?.finish(this.diagnostic('Antigravity turn timed out'));
+        void this.closeChild();
+      }, TURN_TIMEOUT);
+      this.active = {
+        result, callbacks,
+        finish: (error) => {
+          this.active = undefined;
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', abort);
+          if (error) reject(error);
+          else resolve(result);
+        },
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      child.stdin.write(`${JSON.stringify({ event: 'user', message: { content } })}\n`);
+    });
+  }
+
+  private closeChild(): Promise<void> {
+    const child = this.child;
+    this.child = undefined;
+    if (child) this.cleanup = killHarnessTree(child).finally(() => child.stdin.destroy());
+    return this.cleanup ?? Promise.resolve();
+  }
+
+  async interrupt(): Promise<void> {
+    if (!this.active) return;
+    this.active.result.aborted = true;
+    this.active.finish();
+    await this.closeChild();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    try {
+      await this.interrupt();
+      await this.closeChild();
+    } finally {
+      this.onDispose();
+    }
+  }
+}
+
+export class AntigravityAdapter implements HarnessAdapter {
+  readonly id = 'antigravity';
+  readonly name = 'Google Antigravity';
+  readonly shortName = 'Antigravity';
+  private readonly sessions = new Set<AgySession>();
+
+  async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
+    const binaryPath = findAgy();
+    const base = { id: this.id, name: this.name, shortName: this.shortName, binaryPath, checkedAt: Date.now() } as const;
+    if (!binaryPath) return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: PREVIEW_MODELS };
+
+    const command = { file: binaryPath, args: [] };
+    const timeout = options?.timeoutMs ?? 15_000;
+    const [versionResult, modelResult] = await Promise.allSettled([
+      runHarnessCommand(command, ['--version'], timeout), runHarnessCommand(command, ['models'], timeout),
+    ]);
+    const version = versionResult.status === 'fulfilled' ? versionResult.value.trim() : undefined;
+    const models = modelResult.status === 'fulfilled' ? parseAgyModelsOutput(modelResult.value) : [];
+    if (!models.length) {
+      const error = modelResult.status === 'rejected' ? String(modelResult.reason) : 'Antigravity returned no model identifiers';
+      return { ...base, version, availability: 'error', error, models: PREVIEW_MODELS };
+    }
+    return { ...base, version, availability: 'ready', models };
+  }
+
+  async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
+    const file = findAgy();
+    if (!file) throw new Error('Antigravity executable not found');
+    const session = new AgySession(file, config, () => this.sessions.delete(session));
+    this.sessions.add(session);
+    return session;
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.sessions].map(session => session.dispose()));
+  }
+}
