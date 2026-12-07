@@ -11,11 +11,12 @@ let orchestrator: ParliamentOrchestrator | null = null;
 
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1080,
+    width: 1460,
+    height: 920,
+    minWidth: 1100,
     minHeight: 700,
-    backgroundColor: '#020617',
+    backgroundColor: '#090A0D',
+    autoHideMenuBar: true,
     title: 'Agent Parliaments',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

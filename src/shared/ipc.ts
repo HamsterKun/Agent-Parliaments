@@ -1,9 +1,11 @@
 import type {
   CreateParliamentInput,
+  DispatchPromptInput,
   HarnessId,
   HarnessStatus,
   ParliamentSession,
   ParliamentStreamEvent,
+  UpdateParliamentInput,
 } from './types';
 
 export const IPC_CHANNELS = {
@@ -12,6 +14,8 @@ export const IPC_CHANNELS = {
   SESSION_LIST: 'parliaments:session:list',
   SESSION_GET: 'parliaments:session:get',
   SESSION_CREATE: 'parliaments:session:create',
+  SESSION_UPDATE: 'parliaments:session:update',
+  SESSION_DISPATCH_PROMPT: 'parliaments:session:dispatch-prompt',
   SESSION_START: 'parliaments:session:start',
   SESSION_PAUSE: 'parliaments:session:pause',
   SESSION_RESUME: 'parliaments:session:resume',
@@ -29,6 +33,8 @@ export interface ParliamentsApi {
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
   createSession(input: CreateParliamentInput): Promise<ParliamentSession>;
+  updateSession(sessionId: string, patch: UpdateParliamentInput): Promise<ParliamentSession>;
+  dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession>;
   startSession(sessionId: string): Promise<ParliamentSession>;
   pauseSession(sessionId: string): Promise<ParliamentSession>;
   resumeSession(sessionId: string): Promise<ParliamentSession>;

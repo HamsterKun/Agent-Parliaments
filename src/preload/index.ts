@@ -2,8 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS, type ParliamentsApi } from '../shared/ipc';
 import type {
   CreateParliamentInput,
+  DispatchPromptInput,
   HarnessId,
   ParliamentStreamEvent,
+  UpdateParliamentInput,
 } from '../shared/types';
 
 const api: ParliamentsApi = {
@@ -15,6 +17,10 @@ const api: ParliamentsApi = {
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET, sessionId),
   createSession: (input: CreateParliamentInput) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_CREATE, input),
+  updateSession: (sessionId: string, patch: UpdateParliamentInput) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_UPDATE, sessionId, patch),
+  dispatchPrompt: (sessionId: string, input: DispatchPromptInput) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_DISPATCH_PROMPT, sessionId, input),
   startSession: (sessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_START, sessionId),
   pauseSession: (sessionId: string) =>

@@ -1,50 +1,31 @@
 import React from 'react';
-import {
-  Crown,
-  Plus,
-  RefreshCw,
-  Server,
-  Trash2,
-  CheckCircle2,
-  PauseCircle,
-  PlayCircle,
-  AlertCircle,
-  StopCircle,
-  Sparkles,
-} from 'lucide-react';
-import type { HarnessId, HarnessStatus, ParliamentPhase, ParliamentSession } from '@shared/types';
+import { Plus, RefreshCw, Trash2, SlidersHorizontal } from 'lucide-react';
+import type { ParliamentSession } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
+import { AVAILABILITY_DOT, HARNESS_VISUAL, PHASE_VISUAL } from '../theme';
 
-const PHASE_META: Record<
-  ParliamentPhase,
-  { label: string; color: string; icon: React.ReactNode }
-> = {
-  idle: { label: '待启动', color: 'text-slate-400 bg-slate-800/80', icon: <PlayCircle className="w-3 h-3" /> },
-  briefing: { label: '立项中', color: 'text-sky-300 bg-sky-950/80', icon: <Sparkles className="w-3 h-3 animate-pulse" /> },
-  blind_draft: { label: '盲写提案', color: 'text-indigo-300 bg-indigo-950/80', icon: <Sparkles className="w-3 h-3 animate-pulse" /> },
-  critique_refine: { label: '交叉打磨', color: 'text-violet-300 bg-violet-950/80', icon: <Sparkles className="w-3 h-3 animate-pulse" /> },
-  consensus_gate: { label: '共识表决', color: 'text-amber-300 bg-amber-950/80', icon: <Crown className="w-3 h-3 animate-pulse" /> },
-  finalizing: { label: '终审交付', color: 'text-emerald-300 bg-emerald-950/80', icon: <CheckCircle2 className="w-3 h-3 animate-pulse" /> },
-  completed: { label: '已交付', color: 'text-emerald-300 bg-emerald-950/80 border border-emerald-700/40', icon: <CheckCircle2 className="w-3 h-3" /> },
-  paused: { label: '已暂停', color: 'text-amber-300 bg-amber-950/80', icon: <PauseCircle className="w-3 h-3" /> },
-  stopped: { label: '已停止', color: 'text-slate-300 bg-slate-800/80', icon: <StopCircle className="w-3 h-3" /> },
-  error: { label: '异常', color: 'text-rose-300 bg-rose-950/80', icon: <AlertCircle className="w-3 h-3" /> },
-};
-
-const HARNESS_DOT: Record<HarnessStatus['availability'], string> = {
-  ready: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]',
-  missing: 'bg-amber-400',
-  coming_soon: 'bg-slate-600',
-  error: 'bg-rose-500',
-};
-
-export const HARNESS_BADGE_STYLE: Record<HarnessId, string> = {
-  antigravity: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  codex: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  claude: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
-  deepseek: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
-  mock: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
-};
+const ParliamentSeal: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M12 3L4 8.5V10H20V8.5L12 3Z"
+      stroke="#E2B96F"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M6.5 10V17.5M10.2 10V17.5M13.8 10V17.5M17.5 10V17.5"
+      stroke="#E2B96F"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+    <path
+      d="M4 20H20"
+      stroke="#E2B96F"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+  </svg>
+);
 
 export const Sidebar: React.FC = () => {
   const {
@@ -59,22 +40,29 @@ export const Sidebar: React.FC = () => {
     setHarnessDrawerOpen,
   } = useParliamentStore();
 
-  const renderSessionCard = (session: ParliamentSession) => {
+  const readyCount = harnesses.filter((h) => h.availability === 'ready').length;
+
+  const renderSessionItem = (session: ParliamentSession) => {
     const active = session.id === activeSessionId;
-    const meta = PHASE_META[session.phase];
+    const phase = PHASE_VISUAL[session.phase];
     return (
       <div
         key={session.id}
         onClick={() => void selectSession(session.id)}
-        className={`group relative rounded-xl p-3 cursor-pointer transition-all border ${
+        className={`group relative rounded-xl px-3 py-2.5 cursor-pointer transition-all ${
           active
-            ? 'bg-indigo-950/40 border-indigo-500/50 shadow-sm'
-            : 'bg-slate-900/40 border-slate-800/70 hover:bg-slate-900/80 hover:border-slate-700'
+            ? 'bg-white/[0.065] text-[#F5F6F8] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
+            : 'text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200'
         }`}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="font-medium text-sm text-slate-100 line-clamp-1">
-            {session.title}
+        {active && (
+          <span className="absolute left-0 top-2.5 bottom-2.5 w-[2px] rounded-full bg-[#E2B96F]" />
+        )}
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${phase.dot}`} />
+            <span className="text-[13px] font-medium truncate">{session.title}</span>
           </div>
           <button
             type="button"
@@ -83,21 +71,18 @@ export const Sidebar: React.FC = () => {
               void deleteSession(session.id);
             }}
             title="删除讨论组"
-            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 transition-opacity"
+            className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-rose-500/15 text-zinc-500 hover:text-rose-300 transition-all cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <p className="text-xs text-slate-400 line-clamp-1 mt-1">{session.topic}</p>
-
-        <div className="flex items-center justify-between mt-2.5 text-[11px]">
-          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${meta.color}`}>
-            {meta.icon}
-            {meta.label}
+        <div className="mt-1 pl-3.5 flex items-center justify-between text-[11px] text-zinc-500">
+          <span className="truncate max-w-[130px]">
+            {session.topic ? session.topic : '等待下发议题'}
           </span>
-          <span className="text-slate-500">
-            {session.members.length} 席 · R{session.currentRound}/{session.maxRounds}
+          <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+            {session.members.length}席 · {phase.label}
           </span>
         </div>
       </div>
@@ -105,89 +90,90 @@ export const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-72 shrink-0 border-r border-slate-800/90 bg-slate-950/95 flex flex-col h-full">
-      {/* Brand */}
-      <div className="p-4 border-b border-slate-800/80">
+    <aside className="w-64 shrink-0 border-r border-white/[0.06] bg-[#0D0F14] flex flex-col h-full select-none">
+      {/* Brand Header */}
+      <div className="px-4 pt-4 pb-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-            <Crown className="w-4 h-4 text-white" />
+          <div className="w-8 h-8 rounded-xl bg-[#E2B96F]/[0.08] border border-[#E2B96F]/25 flex items-center justify-center">
+            <ParliamentSeal className="w-4 h-4" />
           </div>
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight text-slate-100">
+          <div className="min-w-0">
+            <h1 className="text-[13.5px] font-semibold tracking-tight text-[#F3F4F6]">
               Agent Parliaments
             </h1>
-            <p className="text-[11px] text-slate-400">多引擎圆桌议会</p>
+            <p className="text-[10.5px] text-zinc-500 tracking-wide">MULTI-HARNESS COUNCIL</p>
           </div>
         </div>
 
         <button
           type="button"
           onClick={() => setCreateModalOpen(true)}
-          className="mt-3.5 w-full flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white text-xs font-medium py-2.5 px-3 transition-colors shadow-sm shadow-indigo-600/25 cursor-pointer"
+          className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#ECEEF2] hover:bg-white active:scale-[0.99] text-[#090A0D] text-xs font-semibold py-2.5 px-3 transition-all shadow-sm cursor-pointer"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
           新建讨论组
         </button>
       </div>
 
-      {/* Harness Status Strip */}
-      <div className="px-4 py-3 border-b border-slate-800/80">
-        <div className="flex items-center justify-between mb-2">
+      {/* Sessions */}
+      <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1">
+        <div className="px-2 pb-1.5 flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-zinc-500">
+          <span>议会列表</span>
+          <span className="font-mono text-zinc-600">{sessions.length}</span>
+        </div>
+
+        {sessions.length === 0 ? (
+          <div className="mx-1 mt-2 rounded-xl border border-dashed border-white/[0.08] px-3 py-5 text-center text-xs text-zinc-500 leading-relaxed">
+            暂无讨论组
+            <br />
+            <span className="text-[11px] text-zinc-600">点击上方按钮起个标题即可进入</span>
+          </div>
+        ) : (
+          sessions.map(renderSessionItem)
+        )}
+      </div>
+
+      {/* Bottom Local Engines Dock */}
+      <div className="p-3 border-t border-white/[0.06] bg-[#0B0C10]">
+        <div className="flex items-center justify-between mb-2 px-1">
           <button
             type="button"
             onClick={() => setHarnessDrawerOpen(true)}
-            className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400 hover:text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
           >
-            <Server className="w-3.5 h-3.5" />
-            本地 Harness 引擎
+            <SlidersHorizontal className="w-3 h-3 text-[#E2B96F]/80" />
+            <span>本地引擎</span>
+            <span className="font-mono text-[10px] text-zinc-500">
+              {readyCount}/{harnesses.length}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => void refreshHarnesses()}
             disabled={harnessesLoading}
-            title="重新探测本地 Harness 与模型列表"
-            className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+            title="刷新本机 Harness 与模型清单"
+            className="p-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] disabled:opacity-40 transition-colors cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${harnessesLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3 h-3 ${harnessesLoading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => setHarnessDrawerOpen(true)}
+          className="w-full flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.05] transition-colors cursor-pointer"
+        >
           {harnesses.map((h) => (
-            <button
+            <span
               key={h.id}
-              type="button"
-              onClick={() => setHarnessDrawerOpen(true)}
-              className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/80 text-left transition-colors cursor-pointer"
+              title={`${h.name}: ${h.availability === 'ready' ? `${h.models.length} 模型就绪` : h.availability}`}
+              className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-400"
             >
-              <span className={`w-2 h-2 rounded-full shrink-0 ${HARNESS_DOT[h.availability]}`} />
-              <div className="min-w-0">
-                <div className="text-xs text-slate-200 truncate">{h.shortName}</div>
-                <div className="text-[10px] text-slate-500 truncate">
-                  {h.availability === 'ready'
-                    ? `${h.models.length} 模型`
-                    : h.availability === 'coming_soon'
-                      ? '规划中'
-                      : '未就绪'}
-                </div>
-              </div>
-            </button>
+              <span className={`w-1.5 h-1.5 rounded-full ${AVAILABILITY_DOT[h.availability]}`} />
+              {HARNESS_VISUAL[h.id].code}
+            </span>
           ))}
-        </div>
-      </div>
-
-      {/* Session List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
-        <div className="px-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-          讨论组 ({sessions.length})
-        </div>
-        {sessions.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500 mt-2">
-            还没有讨论组。点击上方「新建讨论组」召集你的 Agent 议会。
-          </div>
-        ) : (
-          sessions.map(renderSessionCard)
-        )}
+        </button>
       </div>
     </aside>
   );

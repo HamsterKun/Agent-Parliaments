@@ -125,13 +125,30 @@ export interface ParliamentSession {
 
 export interface CreateParliamentInput {
   title: string;
-  topic: string;
+  topic?: string;
   acceptanceCriteria?: string;
   workspaceDir?: string;
   maxRounds?: number;
-  members: Omit<MemberConfig, 'id'>[];
-  moderatorIndex: number;
+  members?: Omit<MemberConfig, 'id'>[];
+  moderatorIndex?: number;
   autoStart?: boolean;
+}
+
+export interface UpdateParliamentInput {
+  title?: string;
+  topic?: string;
+  acceptanceCriteria?: string;
+  workspaceDir?: string;
+  maxRounds?: number;
+  members?: Array<Omit<MemberConfig, 'id'> & { id?: string }>;
+  moderatorId?: string;
+}
+
+export interface DispatchPromptInput {
+  message: string;
+  acceptanceCriteria?: string;
+  workspaceDir?: string;
+  maxRounds?: number;
 }
 
 export type ParliamentStreamEvent =

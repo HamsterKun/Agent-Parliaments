@@ -2,8 +2,10 @@ import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import type {
   CreateParliamentInput,
+  DispatchPromptInput,
   HarnessId,
   ParliamentStreamEvent,
+  UpdateParliamentInput,
 } from '../../shared/types';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
@@ -31,6 +33,20 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.SESSION_CREATE, async (_event, input: CreateParliamentInput) => {
     return orchestrator.createSession(input);
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SESSION_UPDATE,
+    async (_event, sessionId: string, patch: UpdateParliamentInput) => {
+      return orchestrator.updateSession(sessionId, patch);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SESSION_DISPATCH_PROMPT,
+    async (_event, sessionId: string, input: DispatchPromptInput) => {
+      return orchestrator.dispatchPrompt(sessionId, input);
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.SESSION_START, async (_event, sessionId: string) => {
     return orchestrator.startSession(sessionId);

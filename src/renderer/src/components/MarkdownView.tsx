@@ -21,7 +21,7 @@ const safeMarked = new Marked({
       const safeHref = /^https?:\/\//i.test(href || '') ? href : '#';
       const label = this.parser.parseInline(tokens);
       const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
-      return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noreferrer"${titleAttr} class="text-indigo-400 underline hover:text-indigo-300">${label}</a>`;
+      return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noreferrer"${titleAttr} class="text-[#E2B96F] underline underline-offset-2 hover:text-[#F0CF90]">${label}</a>`;
     },
   },
 });

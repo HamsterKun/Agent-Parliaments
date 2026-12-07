@@ -3,8 +3,8 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  CreateParliamentInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase, ParliamentSession,
-  ParliamentStreamEvent,
+  CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
+  ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
 } from '../../shared/types';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
@@ -69,30 +69,185 @@ export class ParliamentOrchestrator {
 
   async createSession(input: CreateParliamentInput): Promise<ParliamentSession> {
     const title = input.title.trim();
-    const topic = input.topic.trim();
-    if (!title || !topic) throw new Error('A parliament needs a title and topic');
-    if (input.members.length < 2 || !input.members[input.moderatorIndex]) {
-      throw new Error('A parliament needs a moderator and at least one voting member');
-    }
+    const topic = (input.topic ?? '').trim();
+    if (!title) throw new Error('请填写讨论组标题');
+    const rawMembers = input.members ?? [];
     const maxRounds = input.maxRounds ?? 5;
     if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) throw new Error('maxRounds must be a positive integer');
-    const members = input.members.map((member, index): MemberConfig => ({
-      ...member, id: randomUUID(), isModerator: index === input.moderatorIndex,
+    if (input.autoStart) {
+      if (!topic) throw new Error('自动开议需要填写议题内容');
+      if (rawMembers.length < 2) throw new Error('请至少配置 2 位议会成员（含 1 位主持 Agent）');
+    }
+    const modIndex =
+      rawMembers.length > 0
+        ? Math.min(Math.max(input.moderatorIndex ?? 0, 0), rawMembers.length - 1)
+        : -1;
+    const members = rawMembers.map((member, index): MemberConfig => ({
+      ...member,
+      id: randomUUID(),
+      isModerator: index === modIndex,
     }));
     const now = Date.now();
     const session: ParliamentSession = {
-      id: randomUUID(), title, topic, members, moderatorId: members[input.moderatorIndex].id,
+      id: randomUUID(),
+      title,
+      topic,
+      members,
+      moderatorId: modIndex >= 0 ? members[modIndex].id : '',
       acceptanceCriteria: input.acceptanceCriteria?.trim() ?? '',
       workspaceDir: path.resolve(input.workspaceDir?.trim() || this.defaultWorkspaceDir),
-      phase: 'idle', currentRound: 0, maxRounds, messages: [], votes: {}, deliverable: null,
-      deliverableHistory: [], createdAt: now, updatedAt: now,
+      phase: 'idle',
+      currentRound: 0,
+      maxRounds,
+      messages: [],
+      votes: {},
+      deliverable: null,
+      deliverableHistory: [],
+      createdAt: now,
+      updatedAt: now,
     };
     this.sync(session);
     return input.autoStart ? this.startSession(session.id) : structuredClone(session);
   }
 
+  async updateSession(sessionId: string, patch: UpdateParliamentInput): Promise<ParliamentSession> {
+    const session = this.requireSession(sessionId);
+    const activeRun = this.runs.get(sessionId);
+    const isRunning = Boolean(activeRun && !activeRun.pause && !activeRun.abort.signal.aborted);
+
+    if (patch.title !== undefined) {
+      const nextTitle = patch.title.trim();
+      if (!nextTitle) throw new Error('讨论组标题不能为空');
+      session.title = nextTitle;
+    }
+    if (patch.topic !== undefined) {
+      session.topic = patch.topic.trim();
+    }
+    if (patch.acceptanceCriteria !== undefined) {
+      session.acceptanceCriteria = patch.acceptanceCriteria.trim();
+    }
+    if (patch.workspaceDir !== undefined && patch.workspaceDir.trim()) {
+      session.workspaceDir = path.resolve(patch.workspaceDir.trim());
+    }
+    if (patch.maxRounds !== undefined) {
+      if (!Number.isSafeInteger(patch.maxRounds) || patch.maxRounds < 1) {
+        throw new Error('最大轮次必须为正整数');
+      }
+      session.maxRounds = patch.maxRounds;
+    }
+    if (patch.members !== undefined) {
+      if (isRunning) {
+        throw new Error('讨论正在进行中，请先暂停或停止后再调整议会席位');
+      }
+      const nextMembers: MemberConfig[] = patch.members.map((m) => ({
+        id: m.id?.trim() || randomUUID(),
+        displayName: m.displayName.trim() || '未命名席位',
+        harnessId: m.harnessId,
+        modelId: m.modelId,
+        effort: m.effort,
+        role: m.role.trim() || '评审专家',
+        isModerator: Boolean(m.isModerator),
+        sandbox: m.sandbox,
+        customInstructions: m.customInstructions?.trim() || undefined,
+      }));
+
+      let resolvedModId = patch.moderatorId?.trim() || '';
+      if (!resolvedModId || !nextMembers.some((m) => m.id === resolvedModId)) {
+        resolvedModId =
+          nextMembers.find((m) => m.isModerator)?.id ??
+          (nextMembers.some((m) => m.id === session.moderatorId) ? session.moderatorId : '') ??
+          nextMembers[0]?.id ??
+          '';
+      }
+      if (!resolvedModId && nextMembers.length > 0) {
+        resolvedModId = nextMembers[0].id;
+      }
+
+      session.members = nextMembers.map((m) => ({
+        ...m,
+        isModerator: m.id === resolvedModId,
+      }));
+      session.moderatorId = resolvedModId;
+    } else if (patch.moderatorId !== undefined) {
+      if (isRunning) {
+        throw new Error('讨论正在进行中，请先暂停或停止后再更换主持 Agent');
+      }
+      if (session.members.some((m) => m.id === patch.moderatorId)) {
+        session.moderatorId = patch.moderatorId;
+        session.members = session.members.map((m) => ({
+          ...m,
+          isModerator: m.id === patch.moderatorId,
+        }));
+      }
+    }
+
+    this.sync(session);
+    return structuredClone(session);
+  }
+
+  async dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession> {
+    const session = this.requireSession(sessionId);
+    const content = input.message.trim();
+    if (!content) throw new Error('请输入议题或指令内容');
+
+    if (input.acceptanceCriteria !== undefined) {
+      session.acceptanceCriteria = input.acceptanceCriteria.trim();
+    }
+    if (input.workspaceDir?.trim()) {
+      session.workspaceDir = path.resolve(input.workspaceDir.trim());
+    }
+    if (input.maxRounds !== undefined && Number.isSafeInteger(input.maxRounds) && input.maxRounds >= 1) {
+      session.maxRounds = input.maxRounds;
+    }
+
+    // Case 1: Idle room -> set topic, append user prompt, validate roster, and start council!
+    if (session.phase === 'idle') {
+      if (session.members.length < 2) {
+        throw new Error('请先在右侧「议会席位」中至少添加 2 位成员（1 位主持 + 至少 1 位成员）后再发布任务');
+      }
+      if (!session.members.some((m) => m.id === session.moderatorId)) {
+        session.moderatorId = session.members[0].id;
+        session.members = session.members.map((m, i) => ({ ...m, isModerator: i === 0 }));
+      }
+      session.topic = content;
+      this.addMessage(session, 'user', content);
+      this.sync(session);
+      return this.startSession(session.id);
+    }
+
+    // Case 2: Completed / Stopped / Error -> start a follow-up refinement wave on the same chamber!
+    if (terminalPhases.has(session.phase)) {
+      if (session.members.length < 2) {
+        throw new Error('请先在右侧「议会席位」中至少配置 2 位成员后再继续打磨');
+      }
+      if (!session.topic) session.topic = content;
+      session.error = undefined;
+      session.stopReason = undefined;
+      session.completedAt = undefined;
+      session.votes = {};
+      if (session.currentRound >= session.maxRounds) {
+        session.maxRounds = session.currentRound + 3;
+      } else if (session.currentRound > 0) {
+        session.currentRound += 1;
+      }
+      this.addMessage(session, 'user', content);
+      this.sync(session);
+      this.launch(session);
+      return structuredClone(session);
+    }
+
+    // Case 3: Running or Paused -> standard live interjection
+    return this.interjectSession(sessionId, content);
+  }
+
   async startSession(sessionId: string): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
+    if (!session.topic.trim()) {
+      throw new Error('请先在下方聊天框输入议题或任务后再开启讨论');
+    }
+    if (session.members.length < 2 || !session.members.some((m) => m.id === session.moderatorId)) {
+      throw new Error('请先在右侧「议会席位」配置至少 2 位成员并指定主持 Agent');
+    }
     if (!this.runs.has(sessionId) && session.phase !== 'paused' && !terminalPhases.has(session.phase)) {
       this.launch(session);
     }
@@ -206,7 +361,10 @@ export class ParliamentOrchestrator {
 
     await this.checkpoint(run);
     if (session.currentRound === 0) {
-      this.addMessage(session, 'system', session.topic);
+      const hasUserBrief = session.messages.some(m => m.senderType === 'user');
+      if (!hasUserBrief) {
+        this.addMessage(session, 'system', session.topic);
+      }
       session.currentRound = 1;
     }
     if (session.currentRound === 1) {
@@ -451,9 +609,10 @@ export class ParliamentOrchestrator {
 
   private updateDeliverable(session: ParliamentSession, value: string | undefined, memberId: string): void {
     if (!value?.trim() || value === session.deliverable?.markdown) return;
+    const authorName = session.members.find((m) => m.id === memberId)?.displayName || memberId;
     const deliverable = {
       version: (session.deliverable?.version ?? 0) + 1, round: session.currentRound,
-      title: session.title, markdown: value, updatedBy: memberId, updatedAt: Date.now(),
+      title: session.title, markdown: value, updatedBy: authorName, updatedAt: Date.now(),
     };
     session.deliverable = deliverable;
     session.deliverableHistory.push(deliverable);

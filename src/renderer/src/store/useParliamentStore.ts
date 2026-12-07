@@ -1,11 +1,16 @@
 import { create } from 'zustand';
 import type {
   CreateParliamentInput,
+  DispatchPromptInput,
   HarnessId,
   HarnessStatus,
   ParliamentSession,
   ParliamentStreamEvent,
+  UpdateParliamentInput,
 } from '@shared/types';
+
+// Module-level singleton guard prevents duplicate IPC listeners under React StrictMode or Vite HMR
+let activeStreamUnsubscribe: (() => void) | null = null;
 
 interface ParliamentUIState {
   harnesses: HarnessStatus[];
@@ -16,10 +21,13 @@ interface ParliamentUIState {
   harnessDrawerOpen: boolean;
   errorBanner: string | null;
 
-  initialize: () => Promise<() => void>;
+  subscribeStream: () => () => void;
+  loadInitialData: () => Promise<void>;
   refreshHarnesses: (harnessId?: HarnessId) => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
   createSession: (input: CreateParliamentInput) => Promise<ParliamentSession>;
+  updateSession: (sessionId: string, patch: UpdateParliamentInput) => Promise<ParliamentSession>;
+  dispatchPrompt: (sessionId: string, input: DispatchPromptInput) => Promise<ParliamentSession>;
   startSession: (sessionId: string) => Promise<void>;
   pauseSession: (sessionId: string) => Promise<void>;
   resumeSession: (sessionId: string) => Promise<void>;
@@ -29,7 +37,7 @@ interface ParliamentUIState {
   deleteSession: (sessionId: string) => Promise<void>;
   setCreateModalOpen: (open: boolean) => void;
   setHarnessDrawerOpen: (open: boolean) => void;
-  clearError: () => void;
+  setError: (msg: string | null) => void;
   applyStreamEvent: (event: ParliamentStreamEvent) => void;
 }
 
@@ -62,29 +70,45 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   harnessDrawerOpen: false,
   errorBanner: null,
 
-  initialize: async () => {
-    set({ harnessesLoading: true, errorBanner: null });
-    const unsubscribe = window.parliaments.onEvent((event) => {
+  subscribeStream: () => {
+    if (activeStreamUnsubscribe) {
+      activeStreamUnsubscribe();
+      activeStreamUnsubscribe = null;
+    }
+    const unsub = window.parliaments.onEvent((event) => {
       get().applyStreamEvent(event);
     });
+    activeStreamUnsubscribe = unsub;
+    return () => {
+      if (activeStreamUnsubscribe === unsub) {
+        activeStreamUnsubscribe = null;
+      }
+      unsub();
+    };
+  },
+
+  loadInitialData: async () => {
+    set({ harnessesLoading: true, errorBanner: null });
     try {
       const [harnesses, sessions] = await Promise.all([
         window.parliaments.listHarnesses(),
         window.parliaments.listSessions(),
       ]);
-      set({
+      set((state) => ({
         harnesses,
         sessions,
-        activeSessionId: sessions[0]?.id ?? null,
+        activeSessionId:
+          state.activeSessionId && sessions.some((s) => s.id === state.activeSessionId)
+            ? state.activeSessionId
+            : (sessions[0]?.id ?? null),
         harnessesLoading: false,
-      });
+      }));
     } catch (err) {
       set({
         harnessesLoading: false,
         errorBanner: err instanceof Error ? err.message : String(err),
       });
     }
-    return unsubscribe;
   },
 
   refreshHarnesses: async (harnessId) => {
@@ -101,7 +125,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
-    set({ activeSessionId: sessionId });
+    set({ activeSessionId: sessionId, errorBanner: null });
     try {
       const latest = await window.parliaments.getSession(sessionId);
       if (latest) {
@@ -121,6 +145,32 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
       createModalOpen: false,
     }));
     return session;
+  },
+
+  updateSession: async (sessionId, patch) => {
+    set({ errorBanner: null });
+    try {
+      const session = await window.parliaments.updateSession(sessionId, patch);
+      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      return session;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ errorBanner: msg });
+      throw err;
+    }
+  },
+
+  dispatchPrompt: async (sessionId, input) => {
+    set({ errorBanner: null });
+    try {
+      const session = await window.parliaments.dispatchPrompt(sessionId, input);
+      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      return session;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ errorBanner: msg });
+      throw err;
+    }
   },
 
   startSession: async (sessionId) => {
@@ -195,7 +245,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
 
   setCreateModalOpen: (open) => set({ createModalOpen: open }),
   setHarnessDrawerOpen: (open) => set({ harnessDrawerOpen: open }),
-  clearError: () => set({ errorBanner: null }),
+  setError: (msg) => set({ errorBanner: msg }),
 
   applyStreamEvent: (event) => {
     set((state) => {

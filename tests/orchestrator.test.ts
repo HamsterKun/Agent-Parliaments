@@ -296,4 +296,33 @@ describe('ParliamentOrchestrator', () => {
     expect(fixture.calls.some(call => task(call.prompt) === 'vote')).toBe(false);
     expect(fixture.dispose).toHaveBeenCalledTimes(3);
   });
+
+  it('supports quick-create with title only, live roster updates, and chat-driven prompt launch', async () => {
+    const fixture = scripted((_config, prompt) => {
+      if (task(prompt) === 'moderate') return control('FINALIZE', { deliverableMarkdown: '# Chat-Launched Plan' });
+      return task(prompt) === 'vote' ? vote() : 'Independent draft';
+    });
+    setup(fixture.adapter);
+
+    const created = await engine.createSession({ title: 'Quick Chamber' });
+    expect(created.phase).toBe('idle');
+    expect(created.members).toHaveLength(0);
+    await expect(engine.dispatchPrompt(created.id, { message: 'Design cache layer' })).rejects.toThrow();
+
+    const updated = await engine.updateSession(created.id, {
+      members: [
+        { displayName: 'Chair', harnessId: 'mock', modelId: 'council-sim-pro', effort: 'high', role: 'Moderator', isModerator: false, sandbox: 'read-only' },
+        { displayName: 'Reviewer', harnessId: 'mock', modelId: 'council-sim-fast', effort: 'medium', role: 'Critic', isModerator: true, sandbox: 'read-only' },
+      ],
+    });
+    expect(updated.members).toHaveLength(2);
+    expect(updated.members.find((m) => m.id === updated.moderatorId)?.displayName).toBe('Reviewer');
+
+    await engine.dispatchPrompt(created.id, { message: 'Design a resilient cache layer' });
+    const done = await waitForPhase(created.id, 'completed');
+    expect(done.stopReason).toBe('consensus');
+    expect(done.topic).toBe('Design a resilient cache layer');
+    expect(done.messages[0]).toMatchObject({ senderType: 'user', content: 'Design a resilient cache layer' });
+    expect(done.deliverable?.updatedBy).toBe('Reviewer');
+  });
 });
