@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { isDragMimeLikelySupported } from '@shared/attachments';
+import { DEFAULT_WORKFLOW_ID, type HumanGateDecision } from '@shared/workflow';
 import type {
   AttachmentStageInput,
   ChatAttachment,
@@ -39,6 +40,7 @@ import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
+import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
 
 interface ChatStreamProps {
   session: ParliamentSession;
@@ -112,17 +114,17 @@ const AttachmentCard: React.FC<{
 
   if (att.kind === 'image' && att.previewDataUrl) {
     return (
-      <div className="group/att relative shrink-0 rounded-xl overflow-hidden border border-zinc-200/90 bg-zinc-100 w-16 h-16 shadow-2xs">
+      <div className="group/att relative shrink-0 rounded-xl overflow-hidden border border-zinc-200/85 bg-zinc-100 w-16 h-16 shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
         <button
           type="button"
           onClick={() => onPreviewImage?.(att)}
           title={`${att.name} (${formatFileSize(att.size)}) — 点击查看大图`}
-          className="w-full h-full block cursor-pointer"
+          className="w-full h-full block cursor-pointer overflow-hidden"
         >
           <img
             src={att.previewDataUrl}
             alt={att.name}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover transition-transform duration-200 group-hover/att:scale-105"
           />
         </button>
         {removable && onRemove && (
@@ -144,7 +146,7 @@ const AttachmentCard: React.FC<{
 
   return (
     <div
-      className="group/att relative h-11 inline-flex items-center gap-2 max-w-[230px] rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50/90 px-2.5 transition-colors shadow-2xs"
+      className="group/att relative h-11 inline-flex items-center gap-2 max-w-[230px] rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_2px_6px_-2px_rgba(15,23,42,0.08)] px-2.5 transition-shadow"
     >
       <button
         type="button"
@@ -209,21 +211,23 @@ const MessageRow: React.FC<{
 
   if (msg.senderType === 'system') {
     return (
-      <div className="flex items-center justify-center my-4">
-        <div className="text-[11px] text-zinc-500 bg-zinc-100/90 border border-zinc-200/70 px-3.5 py-1 rounded-full">
+      <div className="flex items-center gap-3 my-5">
+        <div className="flex-1 h-px bg-zinc-100" />
+        <div className="text-[11px] font-medium text-zinc-500 bg-zinc-50/90 border border-zinc-200/65 px-3 py-0.5 rounded-full">
           {msg.content}
         </div>
+        <div className="flex-1 h-px bg-zinc-100" />
       </div>
     );
   }
 
   if (msg.senderType === 'user') {
     return (
-      <div className="flex justify-end py-1.5">
-        <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F4F5F7] border border-zinc-200/80 px-4 py-3 space-y-2">
-          <div className="text-[10.5px] font-medium text-zinc-500 flex items-center justify-between gap-4">
+      <div className="flex justify-end py-2">
+        <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F5F6F8] border border-zinc-950/[0.06] shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-4 py-3 space-y-2">
+          <div className="text-[10.5px] font-medium text-zinc-400 flex items-center justify-between gap-4">
             <span>你的指令</span>
-            {msg.round > 0 && <span className="font-mono text-zinc-400">R{msg.round}</span>}
+            {msg.round > 0 && <span className="kbd-meta text-zinc-400">R{msg.round}</span>}
           </div>
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -238,34 +242,34 @@ const MessageRow: React.FC<{
     );
   }
 
-  const phaseTag = PHASE_TAG[msg.phase];
+  const phaseTag = msg.nodeLabel ?? PHASE_TAG[msg.phase];
   const isActivelyThinking = Boolean(msg.streaming && msg.thinking && !msg.content);
 
   return (
-    <article className="group py-4 border-b border-zinc-100 last:border-b-0">
+    <article className="group py-5 border-b border-zinc-100/90 last:border-b-0">
       <div className="flex items-start gap-3.5">
         {/* Official Brand Logo Avatar */}
         <HarnessLogo
           harnessId={msg.harnessId ?? 'custom-api'}
           size="md"
-          className={`mt-0.5 ${msg.streaming ? 'ring-2 ring-zinc-900/15' : ''}`}
+          className={`mt-0.5 transition-shadow ${msg.streaming ? 'ring-2 ring-emerald-500/25' : ''}`}
         />
 
-        <div className="min-w-0 flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-2.5">
           {/* Meta Header */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span className="text-[13.5px] font-semibold text-zinc-900 tracking-tight">
+              <span className="text-[13.5px] font-semibold text-zinc-950 tracking-[-0.015em]">
                 {msg.senderName}
               </span>
               {msg.isModerator && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/80">
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-amber-50/90 text-amber-700 border border-amber-200/70">
                   <Crown className="w-2.5 h-2.5" />
                   主持
                 </span>
               )}
               {msg.modelId && (
-                <span className="text-[11px] font-mono text-zinc-400">
+                <span className="text-[11px] kbd-meta text-zinc-400">
                   {msg.modelId}
                   {msg.effort ? ` · ${EFFORT_SHORT[msg.effort]}` : ''}
                 </span>
@@ -274,14 +278,14 @@ const MessageRow: React.FC<{
 
             <div className="flex items-center gap-2 text-[11px] text-zinc-400">
               {phaseTag && (
-                <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 text-[10.5px]">
+                <span className="px-2 py-0.5 rounded-full bg-zinc-100/80 border border-zinc-200/55 text-zinc-500 text-[10.5px] font-medium">
                   {phaseTag}
                 </span>
               )}
-              <span className="font-mono text-[10.5px] text-zinc-400">R{msg.round}</span>
+              <span className="kbd-meta text-[10.5px] text-zinc-400">R{msg.round}</span>
               {msg.streaming && (
                 <span className="inline-flex items-center gap-1.5 text-zinc-700 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
                   <span className="text-[11px]">{isActivelyThinking ? '推理中' : '输出中'}</span>
                 </span>
               )}
@@ -294,7 +298,7 @@ const MessageRow: React.FC<{
               <button
                 type="button"
                 onClick={() => setThinkingOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11.5px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
               >
                 {thinkingOpen ? (
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -307,7 +311,7 @@ const MessageRow: React.FC<{
                 </span>
               </button>
               {thinkingOpen && (
-                <div className="border-l-2 border-zinc-200 pl-3.5 py-0.5 text-[12px] leading-relaxed text-zinc-500 whitespace-pre-wrap max-h-60 overflow-y-auto">
+                <div className="border-l-2 border-zinc-200/90 bg-zinc-50/75 rounded-r-lg pl-3.5 pr-3 py-2 text-[12px] leading-relaxed text-zinc-500 whitespace-pre-wrap max-h-60 overflow-y-auto">
                   {msg.thinking}
                 </div>
               )}
@@ -320,7 +324,7 @@ const MessageRow: React.FC<{
               <button
                 type="button"
                 onClick={() => setToolsOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
               >
                 <Terminal className="w-3 h-3 text-zinc-400" />
                 <span>工具调用 ({msg.toolEvents.length})</span>
@@ -331,7 +335,7 @@ const MessageRow: React.FC<{
                 )}
               </button>
               {toolsOpen && (
-                <div className="border-l-2 border-zinc-200 pl-3 py-0.5 space-y-1 max-h-40 overflow-y-auto">
+                <div className="border-l-2 border-zinc-200/90 bg-zinc-50/75 rounded-r-lg pl-3 pr-3 py-2 space-y-1 max-h-40 overflow-y-auto">
                   {msg.toolEvents.map((ev) => (
                     <div key={ev.id} className="text-[11px] font-mono text-zinc-500 flex gap-2">
                       <span className="text-zinc-700 uppercase shrink-0">[{ev.kind}]</span>
@@ -353,26 +357,28 @@ const MessageRow: React.FC<{
           {/* Vote Strip */}
           {msg.vote && (
             <div
-              className={`rounded-xl px-3.5 py-2.5 border text-xs ${
+              className={`rounded-xl px-3.5 py-3 border text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
                 msg.vote.verdict === 'approve'
-                  ? 'bg-emerald-50/80 border-emerald-200/80 text-emerald-900'
-                  : 'bg-amber-50/80 border-amber-200/80 text-amber-900'
+                  ? 'bg-emerald-50/60 border-emerald-200/75 text-emerald-950'
+                  : 'bg-amber-50/65 border-amber-200/80 text-amber-950'
               }`}
             >
-              <div className="flex items-center gap-1.5 font-medium">
+              <div className="flex items-center gap-1.5 font-semibold">
                 {msg.vote.verdict === 'approve' ? (
                   <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     共识表决 · 同意交付
                   </>
                 ) : (
                   <>
-                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     共识表决 · 要求修改（{msg.vote.blockingObjections.length} 项阻塞异议）
                   </>
                 )}
               </div>
-              {msg.vote.summary && <p className="mt-1 text-zinc-700">{msg.vote.summary}</p>}
+              {msg.vote.summary && (
+                <p className="mt-1.5 text-zinc-700 leading-relaxed">{msg.vote.summary}</p>
+              )}
               {msg.vote.blockingObjections.length > 0 && (
                 <ul className="mt-1.5 list-disc list-inside space-y-0.5 text-amber-800">
                   {msg.vote.blockingObjections.map((obj, idx) => (
@@ -384,7 +390,7 @@ const MessageRow: React.FC<{
           )}
 
           {msg.error && (
-            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+            <div className="text-xs text-rose-700 bg-rose-50/85 border border-rose-200/80 rounded-xl px-3.5 py-2.5">
               {msg.error}
             </div>
           )}
@@ -402,6 +408,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     resumeSession,
     stopSession,
     forceFinalizeSession,
+    resolveHumanGate,
   } = useParliamentStore();
 
   const [input, setInput] = useState('');
@@ -416,9 +423,17 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const [titleDraft, setTitleDraft] = useState(session.title);
   const [sending, setSending] = useState(false);
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dragCounterRef = useRef(0);
+  const shouldAutoFollowRef = useRef(true);
+  const prevStreamStateRef = useRef({
+    sessionId: session.id,
+    count: session.messages.length,
+    contentLen: session.messages[session.messages.length - 1]?.content.length ?? 0,
+    thinkingLen: session.messages[session.messages.length - 1]?.thinking.length ?? 0,
+  });
 
   useEffect(() => {
     setTitleDraft(session.title);
@@ -431,9 +446,53 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   }, [session.id]);
 
   const lastMsg = session.messages[session.messages.length - 1];
+  const lastContentLen = lastMsg?.content.length ?? 0;
+  const lastThinkingLen = lastMsg?.thinking.length ?? 0;
+
+  useLayoutEffect(() => {
+    shouldAutoFollowRef.current = true;
+    prevStreamStateRef.current = {
+      sessionId: session.id,
+      count: session.messages.length,
+      contentLen: lastContentLen,
+      thinkingLen: lastThinkingLen,
+    };
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [session.id]);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [session.messages.length, lastMsg?.content.length, lastMsg?.thinking.length]);
+    const prev = prevStreamStateRef.current;
+    const next = {
+      sessionId: session.id,
+      count: session.messages.length,
+      contentLen: lastContentLen,
+      thinkingLen: lastThinkingLen,
+    };
+    prevStreamStateRef.current = next;
+
+    if (prev.sessionId !== next.sessionId) return;
+    const hasNewMessage = next.count > prev.count;
+    const hasStreamDelta = next.contentLen !== prev.contentLen || next.thinkingLen !== prev.thinkingLen;
+    if (!hasNewMessage && !hasStreamDelta) return;
+    if (!shouldAutoFollowRef.current) return;
+
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (hasNewMessage) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [session.id, session.messages.length, lastContentLen, lastThinkingLen]);
+
+  const handleMessagesScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    shouldAutoFollowRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
 
   const isRunning = [
     'briefing',
@@ -445,6 +504,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const isTerminal =
     session.phase === 'completed' || session.phase === 'stopped' || session.phase === 'error';
   const phaseVisual = PHASE_VISUAL[session.phase];
+  const humanGate = session.phase === 'paused' ? session.pendingHumanGate : null;
+  const usesGraph = Boolean(session.workflowSnapshot && session.workflowSnapshot.id !== DEFAULT_WORKFLOW_ID);
   const rosterReady = session.members.length >= 2;
   const unconfiguredCustomApi = session.members.find(
     (m) => m.harnessId === 'custom-api' && (!m.apiConfig?.baseUrl?.trim() || !m.modelId?.trim()),
@@ -572,6 +633,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const handleSend = async () => {
     const trimmed = input.trim();
     if ((!trimmed && pendingAttachments.length === 0) || sending || stagingFiles) return;
+    shouldAutoFollowRef.current = true;
     setSending(true);
     try {
       await dispatchPrompt(session.id, {
@@ -584,6 +646,23 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
+    } catch {
+      // The store displays the error. Keep the input available for retry.
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleHumanGate = async (decision: HumanGateDecision) => {
+    if (!humanGate || sending) return;
+    setSending(true);
+    try {
+      const feedback = input.trim() || (decision === 'reject' ? '请按反馈继续完善' : undefined);
+      await resolveHumanGate(session.id, decision, feedback);
+      setInput('');
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    } catch {
+      // The store displays the error. Keep the feedback available for retry.
     } finally {
       setSending(false);
     }
@@ -602,7 +681,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       : isTerminal
         ? '追加打磨'
         : session.phase === 'paused'
-          ? '回复并继续'
+          ? humanGate ? '发送并打回' : '回复并继续'
           : '发送引导';
 
   return (
@@ -644,7 +723,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
         </div>
       )}
       {/* Subtle Clean Sheet Header */}
-      <header className="h-12 px-6 border-b border-zinc-100 flex items-center justify-between gap-4 shrink-0">
+      <header className="h-12 px-6 border-b border-zinc-100/90 bg-white/95 backdrop-blur-xs flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {editingTitle ? (
             <input
@@ -659,29 +738,37 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   setEditingTitle(false);
                 }
               }}
-              className="bg-zinc-50 border border-zinc-300 rounded-lg px-2.5 py-1 text-sm font-semibold text-zinc-900 focus:outline-none w-64"
+              className="bg-zinc-50 border border-zinc-300 rounded-lg px-2.5 py-1 text-sm font-semibold text-zinc-950 focus:outline-none focus:border-zinc-500 w-64"
             />
           ) : (
             <button
               type="button"
               onClick={() => setEditingTitle(true)}
               title="点击重命名讨论组"
-              className="text-sm font-semibold text-zinc-900 hover:text-zinc-600 transition-colors truncate cursor-pointer"
+              className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-950 hover:bg-zinc-100/80 px-1.5 -ml-1.5 py-0.5 rounded-md transition-colors truncate cursor-pointer"
             >
               {session.title}
             </button>
           )}
 
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] shrink-0 ${phaseVisual.pill}`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium shrink-0 ${phaseVisual.pill}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${phaseVisual.dot}`} />
             <span className={phaseVisual.text}>{phaseVisual.label}</span>
           </span>
+          {isRunning && session.currentNodeLabel && (
+            <span
+              title={session.currentNodeLabel}
+              className="truncate max-w-36 rounded-full bg-zinc-100/80 border border-zinc-200/60 px-2.5 py-0.5 text-[11px] text-zinc-600"
+            >
+              节点 · {session.currentNodeLabel}
+            </span>
+          )}
 
           {session.currentRound > 0 && (
-            <span className="text-[11px] font-mono text-zinc-400 shrink-0">
-              R{session.currentRound}/{session.maxRounds}
+            <span className="text-[11px] kbd-meta text-zinc-400 shrink-0">
+              R{session.currentRound}{!usesGraph && `/${session.maxRounds}`}
             </span>
           )}
         </div>
@@ -693,7 +780,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => void pauseSession(session.id)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200/80 text-xs text-zinc-700 transition-colors cursor-pointer"
+                className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
               >
                 <Pause className="w-3.5 h-3.5" />
                 暂停
@@ -701,18 +788,18 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => void forceFinalizeSession(session.id)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100/80 border border-amber-200/80 text-xs text-amber-800 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50/90 hover:bg-amber-100/80 border border-amber-200/80 text-xs font-medium text-amber-800 transition-colors cursor-pointer"
               >
                 <Flag className="w-3.5 h-3.5" />
                 提前终审
               </button>
             </>
           )}
-          {session.phase === 'paused' && (
+          {session.phase === 'paused' && !humanGate && (
             <button
               type="button"
               onClick={() => void resumeSession(session.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-white cursor-pointer"
+              className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
               继续讨论
@@ -722,7 +809,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             <button
               type="button"
               onClick={() => void stopSession(session.id, '用户手动停止讨论组')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200/80 text-xs text-rose-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 text-xs font-medium text-rose-700 transition-colors cursor-pointer"
             >
               <Square className="w-3 h-3" />
               停止
@@ -732,25 +819,29 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       </header>
 
       {/* Main Scroll Canvas */}
-      <div className="flex-1 overflow-y-auto px-6">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleMessagesScroll}
+        className="flex-1 overflow-y-auto px-6"
+      >
         <div className="max-w-3xl mx-auto py-7">
           {session.messages.length === 0 ? (
             /* Airy Empty Chamber Canvas (inspired by Codex Desktop) */
-            <div className="py-12 flex flex-col items-center text-center">
+            <div className="py-12 flex flex-col items-center text-center anim-rise-in">
               <div className="flex items-center -space-x-1.5 mb-5">
                 {session.members.map((m) => (
                   <HarnessLogo
                     key={m.id}
                     harnessId={m.harnessId}
                     size="lg"
-                    className="ring-2 ring-white"
+                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(15,23,42,0.12)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
                   />
                 ))}
                 {Array.from({ length: Math.max(0, 2 - session.members.length) }).map((_, idx) => (
                   <div
                     key={`placeholder-${idx}`}
                     title="待添加议会成员"
-                    className="w-11 h-11 rounded-2xl border-[1.5px] border-dashed border-zinc-300 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center ring-2 ring-white shrink-0 select-none"
+                    className="w-11 h-11 rounded-2xl border-[1.5px] border-dashed border-zinc-300/90 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center ring-[2.5px] ring-white shrink-0 select-none"
                   >
                     <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" aria-hidden="true">
                       <path
@@ -766,25 +857,25 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 ))}
               </div>
 
-              <h3 className="text-[24px] font-semibold tracking-tight text-zinc-900">
+              <h3 className="text-[25px] font-semibold tracking-[-0.026em] text-zinc-950">
                 我们要一起打磨什么？
               </h3>
-              <p className="text-sm text-zinc-500 max-w-lg mt-2 leading-relaxed">
+              <p className="text-[13.5px] text-zinc-500 max-w-lg mt-2.5 leading-[1.7]">
                 直接在下方聊天框布置议题或项目目标，各席位 Agent 将独立盲写、交叉评审并共识表决，全员无异议后由主持 Agent 自动交付。
               </p>
 
               {/* Seated Member Preview Pills */}
               {session.members.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 mt-5">
+                <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
                   {session.members.map((m) => (
                     <div
                       key={m.id}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-50 border border-zinc-200/80 text-xs"
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full surface-card text-xs"
                     >
                       <HarnessLogo harnessId={m.harnessId} size="xs" />
                       {m.isModerator && <Crown className="w-3 h-3 text-amber-600" />}
-                      <span className="text-zinc-800 font-medium">{m.displayName}</span>
-                      <span className="text-[11px] text-zinc-500">
+                      <span className="text-zinc-900 font-medium">{m.displayName}</span>
+                      <span className="text-[11px] kbd-meta text-zinc-400">
                         {m.modelId || '待配置模型'}
                         {m.harnessId !== 'custom-api' ? ` · ${EFFORT_SHORT[m.effort]}` : ''}
                       </span>
@@ -794,7 +885,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               )}
 
               {/* Starter Prompt Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 w-full mt-9 text-left">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full mt-9 text-left">
                 {STARTER_PROMPTS.map((item) => (
                   <button
                     key={item.title}
@@ -803,12 +894,15 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                       setInput(item.text);
                       textareaRef.current?.focus();
                     }}
-                    className="group rounded-xl p-3.5 bg-[#FAFAFB] hover:bg-zinc-100/70 border border-zinc-200/70 hover:border-zinc-300 transition-all cursor-pointer"
+                    className="group rounded-xl p-4 surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_10px_24px_-12px_rgba(15,23,42,0.14)] hover:-translate-y-0.5 transition-all duration-150 cursor-pointer"
                   >
-                    <div className="text-xs font-medium text-zinc-800 group-hover:text-zinc-950">
-                      {item.title}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12.5px] font-semibold text-zinc-800 group-hover:text-zinc-950 tracking-[-0.01em]">
+                        {item.title}
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-zinc-300 group-hover:text-zinc-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                     </div>
-                    <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">
+                    <p className="text-[11.5px] text-zinc-500 line-clamp-2 mt-1.5 leading-relaxed">
                       {item.text}
                     </p>
                   </button>
@@ -822,22 +916,24 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               ))}
 
               {session.phase === 'completed' && (
-                <div className="mt-6 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 p-4">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <div className="mt-6 rounded-2xl bg-emerald-50/55 border border-emerald-200/75 shadow-[0_1px_2px_rgba(16,185,129,0.06)] p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     议会已完成交付并自动停止
                   </div>
-                  <p className="text-xs text-emerald-900/80 mt-1.5 leading-relaxed">
+                  <p className="text-xs text-emerald-900/75 mt-1.5 leading-relaxed">
                     {session.stopReason === 'consensus'
-                      ? '全体非主持成员一致同意且无阻塞异议，主持 Agent 已锁定最终交付文档并自动停止讨论组。'
+                      ? usesGraph ? '已按流程规则通过，交付产物已锁定。' : '全体非主持成员一致同意且无阻塞异议，主持 Agent 已锁定最终交付文档并自动停止讨论组。'
                       : session.stopReason === 'max_rounds'
-                        ? '已达到最大轮次上限，主持 Agent 已归档当前最优交付版本。你可以在下方输入追问继续新一轮打磨。'
+                        ? usesGraph ? '已达到回环次数或执行步数上限，当前交付草稿已保留。' : '已达到最大轮次上限，主持 Agent 已归档当前最优交付版本。你可以在下方输入追问继续新一轮打磨。'
                         : session.stopReason === 'force_finalized'
                           ? '已按你的指令提前终审并锁定交付产物。'
-                          : session.stopReason || '讨论组已完成并归档。'}
+                          : session.stopReason === 'workflow_completed'
+                            ? '自定义议会流程已执行完毕，交付产物已锁定并自动停止。'
+                            : session.stopReason || '讨论组已完成并归档。'}
                   </p>
                   {session.finalSummary && (
-                    <p className="mt-2 pt-2 border-t border-emerald-200/70 text-xs text-zinc-600">
+                    <p className="mt-2.5 pt-2.5 border-t border-emerald-200/65 text-xs text-zinc-600 leading-relaxed">
                       {session.finalSummary}
                     </p>
                   )}
@@ -845,7 +941,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               )}
 
               {session.phase === 'error' && session.error && (
-                <div className="mt-5 rounded-2xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-700">
+                <div className="mt-5 rounded-2xl bg-rose-50/85 border border-rose-200/80 p-4 text-xs text-rose-700">
                   讨论组异常中止：{session.error}
                 </div>
               )}
@@ -858,9 +954,26 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
       {/* Floating Light Composer Dock */}
       <div className="px-6 pb-5 pt-2 shrink-0 bg-gradient-to-t from-white via-white to-white/0">
-        <div className="max-w-3xl mx-auto composer-dock rounded-2xl transition-all overflow-hidden">
+        {humanGate && (
+          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/85 bg-amber-50/85 shadow-[0_2px_8px_-2px_rgba(245,158,11,0.12)] px-4 py-3">
+            <div className="flex flex-1 min-w-40 items-start gap-2.5">
+              <Flag className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-amber-950">{humanGate.nodeLabel}</div>
+                <p className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-amber-900/90">{humanGate.prompt}</p>
+              </div>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <button type="button" disabled={sending} onClick={() => void handleHumanGate('reject')}
+                className="rounded-lg border border-amber-300/90 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/70 transition-colors cursor-pointer disabled:opacity-50">打回修改</button>
+              <button type="button" disabled={sending} onClick={() => void handleHumanGate('approve')}
+                className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_1px_2px_rgba(4,120,87,0.25)] hover:bg-emerald-800 transition-colors cursor-pointer disabled:opacity-50">同意放行</button>
+            </div>
+          </div>
+        )}
+        <div className="max-w-3xl mx-auto composer-dock rounded-2xl">
           {showCriteria && (
-            <div className="px-4 py-3 border-b border-zinc-200/70 bg-zinc-50/70 space-y-2">
+            <div className="px-4 py-3 rounded-t-2xl border-b border-zinc-200/65 bg-[#FAFAFB] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-700">
                   <Target className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
@@ -898,7 +1011,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           )}
 
           {(pendingAttachments.length > 0 || stagingFiles) && (
-            <div className="px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50/50">
+            <div className="px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-[#FAFAFB]">
               {pendingAttachments.map((att) => (
                 <AttachmentCard
                   key={att.id}
@@ -935,20 +1048,20 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 : isTerminal
                   ? '输入新的修改意见或追加附件，唤醒议会继续打磨...'
                   : session.phase === 'paused'
-                    ? '输入你的拍板决定或补充材料，发送后自动继续讨论...'
+                    ? humanGate ? '可填写拍板意见，直接发送会打回修改。' : '输入补充意见或材料，发送后继续讨论...'
                     : '随时向议会插话引导、补充约束或附加参考材料...'
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
           />
 
-          <div className="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
+          <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => void handlePickFiles()}
                 disabled={stagingFiles}
                 title="添加图片、视频或文档"
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-zinc-600 hover:text-zinc-900 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                className="chip h-7 w-7 inline-flex items-center justify-center rounded-lg disabled:opacity-40 cursor-pointer shrink-0"
               >
                 <Paperclip className="w-3.5 h-3.5" />
               </button>
@@ -957,9 +1070,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || '选择工作区目录'}
-                className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer min-w-0"
+                className="chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer min-w-0"
               >
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <FolderOpen className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
                 <span className="max-w-[160px] truncate">
                   {formatShortPath(session.workspaceDir)}
                 </span>
@@ -968,30 +1081,29 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => void handleCycleRounds()}
-                title="点击切换最大打磨轮次上限"
-                className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11.5px] font-medium tabular-nums text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
+                title={usesGraph ? '点击切换未设上限的回环连线可重复通过的次数' : '点击切换最大打磨轮次上限'}
+                className="chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums cursor-pointer shrink-0"
               >
-                <Repeat className="w-3.5 h-3.5 shrink-0" />
-                <span>上限 {session.maxRounds} 轮</span>
+                <Repeat className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+                <span>{usesGraph ? `回环上限 ${session.maxRounds} 次` : `上限 ${session.maxRounds} 轮`}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowCriteria((v) => !v)}
-                className={`h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 ${
-                  showCriteria
-                    ? 'bg-zinc-900 border-zinc-900 text-white'
-                    : 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200/80 text-zinc-600 hover:text-zinc-900'
+                className={`chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer shrink-0 ${
+                  showCriteria ? 'chip-active' : ''
                 }`}
               >
-                <Target className="w-3.5 h-3.5 shrink-0" />
+                <Target className={`w-3.5 h-3.5 shrink-0 ${showCriteria ? 'text-white/80' : 'text-zinc-400'}`} />
                 <span>验收标准</span>
               </button>
+              <WorkflowPresetPicker session={session} disabled={isRunning} />
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
               {session.phase === 'idle' && !rosterReady && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap">
                   <Sparkles className="w-3 h-3 shrink-0" />
                   请至少添加 2 位成员
                 </span>
@@ -999,7 +1111,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               {session.phase === 'idle' && rosterReady && unconfiguredCustomApi && (
                 <span
                   title={`请先在右侧完善「${unconfiguredCustomApi.displayName}」的 API 与模型`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
                   请完善 API 与模型
@@ -1014,7 +1126,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   stagingFiles ||
                   (session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi)))
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-medium transition-all cursor-pointer disabled:cursor-not-allowed"
+                className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer disabled:cursor-not-allowed"
               >
                 <span>{sending ? '发送中...' : sendLabel}</span>
                 <ArrowUp className="w-3.5 h-3.5 stroke-[2.2]" />
@@ -1027,11 +1139,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       {/* Unsupported File Alert Modal */}
       {unsupportedFiles.length > 0 && (
         <div
-          className="fixed inset-0 z-50 bg-zinc-950/35 backdrop-blur-[1.5px] flex items-center justify-center p-6"
+          className="anim-fade-in fixed inset-0 z-50 bg-zinc-950/30 backdrop-blur-[2px] flex items-center justify-center p-6"
           onClick={() => setUnsupportedFiles([])}
         >
           <div
-            className="w-full max-w-sm rounded-2xl bg-white border border-zinc-200 shadow-2xl p-5 space-y-3.5"
+            className="anim-pop-in w-full max-w-sm rounded-2xl surface-float p-5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
@@ -1039,7 +1151,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <AlertCircle className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold text-zinc-900">暂不支持导入以下文件</h3>
+                <h3 className="text-sm font-semibold text-zinc-950">暂不支持导入以下文件</h3>
                 <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
                   目前支持图片、视频及常见文档 / 代码文件（如 docx、pptx、xlsx、pdf、md、html、json 等）。
                 </p>
@@ -1058,7 +1170,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => setUnsupportedFiles([])}
-                className="px-4 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                className="btn-primary px-4 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
               >
                 我知道了
               </button>
@@ -1070,11 +1182,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       {/* Image Preview Lightbox */}
       {lightboxImage?.previewDataUrl && (
         <div
-          className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-[2px] flex items-center justify-center p-8"
+          className="anim-fade-in fixed inset-0 z-50 bg-zinc-950/75 backdrop-blur-xs flex items-center justify-center p-8"
           onClick={() => setLightboxImage(null)}
         >
           <div
-            className="relative max-w-[85vw] max-h-[85vh] flex flex-col items-center gap-3"
+            className="anim-pop-in relative max-w-[85vw] max-h-[85vh] flex flex-col items-center gap-3"
             onClick={(e) => e.stopPropagation()}
           >
             <img
@@ -1082,13 +1194,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               alt={lightboxImage.name}
               className="max-w-full max-h-[78vh] rounded-2xl shadow-2xl border border-white/15 object-contain bg-zinc-900"
             />
-            <div className="flex items-center gap-3 text-xs text-zinc-200 bg-zinc-900/85 px-3.5 py-1.5 rounded-full">
+            <div className="flex items-center gap-3 text-xs text-zinc-200 bg-zinc-900/90 border border-white/10 backdrop-blur-md px-3.5 py-1.5 rounded-full">
               <span className="truncate max-w-[360px]">{lightboxImage.name}</span>
-              <span className="font-mono text-zinc-400">{formatFileSize(lightboxImage.size)}</span>
+              <span className="kbd-meta text-zinc-400">{formatFileSize(lightboxImage.size)}</span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
-                className="p-0.5 rounded-full hover:bg-white/15 cursor-pointer"
+                className="p-0.5 rounded-full hover:bg-white/15 transition-colors cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

@@ -13,6 +13,12 @@ import type {
 } from '../shared/types';
 
 const api: ParliamentsApi = {
+  listWorkflows: () => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_LIST),
+  saveWorkflow: input => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_SAVE, input),
+  deleteWorkflow: id => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DELETE, id),
+  duplicateWorkflow: (id, name) => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DUPLICATE, id, name),
+  resolveHumanGate: (id, decision, feedback) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, id, decision, feedback),
   listHarnesses: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LIST),
   refreshHarnesses: (harnessId?: HarnessId) =>
     ipcRenderer.invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),

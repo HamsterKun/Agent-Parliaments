@@ -13,6 +13,7 @@ import type {
   UpdateParliamentInput,
 } from './types';
 import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
+import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
 
 export const IPC_CHANNELS = {
   HARNESS_LIST: 'parliaments:harness:list',
@@ -34,7 +35,12 @@ export const IPC_CHANNELS = {
   SESSION_STOP: 'parliaments:session:stop',
   SESSION_INTERJECT: 'parliaments:session:interject',
   SESSION_FORCE_FINALIZE: 'parliaments:session:force-finalize',
+  SESSION_RESOLVE_HUMAN_GATE: 'parliaments:session:resolve-human-gate',
   SESSION_DELETE: 'parliaments:session:delete',
+  WORKFLOW_LIST: 'parliaments:workflow:list',
+  WORKFLOW_SAVE: 'parliaments:workflow:save',
+  WORKFLOW_DELETE: 'parliaments:workflow:delete',
+  WORKFLOW_DUPLICATE: 'parliaments:workflow:duplicate',
   DIALOG_SELECT_DIR: 'parliaments:dialog:select-dir',
   DIALOG_SELECT_FILES: 'parliaments:dialog:select-files',
   ATTACHMENTS_STAGE: 'parliaments:attachments:stage',
@@ -43,6 +49,11 @@ export const IPC_CHANNELS = {
 } as const;
 
 export interface ParliamentsApi {
+  listWorkflows(): Promise<WorkflowPreset[]>;
+  saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
+  deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;
+  duplicateWorkflow(workflowId: string, newName?: string): Promise<WorkflowPreset>;
+  resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string): Promise<ParliamentSession>;
   listHarnesses(): Promise<HarnessStatus[]>;
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
   harnessInstallOptions(): Promise<HarnessInstallOptions>;

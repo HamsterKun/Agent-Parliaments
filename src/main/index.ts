@@ -1,10 +1,12 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, net } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, net } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
 import { HarnessInstaller } from './harnesses/harness-installer';
 import { ParliamentOrchestrator } from './orchestrator/engine';
 import { AttachmentManager } from './storage/attachments';
 import { ParliamentStore } from './storage/store';
+import { WorkflowStore } from './storage/workflow-store';
 import { broadcastStreamEvent, registerIpcHandlers } from './ipc/handlers';
 
 let mainWindow: BrowserWindow | null = null;
@@ -12,12 +14,30 @@ let registry: HarnessRegistry | null = null;
 let orchestrator: ParliamentOrchestrator | null = null;
 let installer: HarnessInstaller | null = null;
 
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const candidates = [
+    path.join(app.getAppPath(), 'resources', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    path.join(app.getAppPath(), 'resources', 'icon.png'),
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(process.resourcesPath, 'icon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) return img;
+    }
+  }
+  return undefined;
+}
+
 function createMainWindow(): void {
+  const appIcon = resolveAppIcon();
   mainWindow = new BrowserWindow({
     width: 1460,
     height: 920,
     minWidth: 1080,
     minHeight: 680,
+    icon: appIcon,
     backgroundColor: '#F4F5F7',
     titleBarStyle: 'hidden',
     titleBarOverlay: {
@@ -62,11 +82,16 @@ if (process.env.ELECTRON_RENDERER_URL) {
   app.commandLine.appendSwitch('proxy-bypass-list', '<local>;localhost;127.0.0.1;[::1]');
 }
 
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.agentparliaments.desktop');
+}
+
 app.whenReady().then(() => {
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
   const store = new ParliamentStore(dataDir);
+  const workflowStore = new WorkflowStore(dataDir);
   const attachmentManager = new AttachmentManager(dataDir);
   const harnessInstaller = new HarnessInstaller(app.getPath('userData'), (url, init) => net.fetch(url, init));
   installer = harnessInstaller;
@@ -76,9 +101,10 @@ app.whenReady().then(() => {
     store,
     (event) => broadcastStreamEvent(event),
     process.cwd(),
+    workflowStore,
   );
 
-  registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller);
+  registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller, workflowStore);
   createMainWindow();
 
   app.on('activate', () => {

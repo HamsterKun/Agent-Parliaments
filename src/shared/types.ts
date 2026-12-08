@@ -1,3 +1,5 @@
+import type { WorkflowPreset } from './workflow';
+
 export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'custom-api';
 
 export interface CustomApiConfig {
@@ -103,6 +105,8 @@ export interface AttachmentStageResult {
 }
 
 export interface ParliamentMessage {
+  nodeId?: string;
+  nodeLabel?: string;
   id: string;
   sessionId: string;
   round: number;
@@ -134,7 +138,19 @@ export interface DeliverableSnapshot {
   updatedAt: number;
 }
 
+export interface PendingHumanGate {
+  nodeId: string;
+  nodeLabel: string;
+  prompt: string;
+  requestedAt: number;
+}
+
 export interface ParliamentSession {
+  workflowId?: string;
+  workflowSnapshot?: WorkflowPreset;
+  currentNodeId?: string;
+  currentNodeLabel?: string;
+  pendingHumanGate?: PendingHumanGate | null;
   id: string;
   title: string;
   topic: string;
@@ -158,6 +174,7 @@ export interface ParliamentSession {
 }
 
 export interface CreateParliamentInput {
+  workflowId?: string;
   title: string;
   topic?: string;
   acceptanceCriteria?: string;
@@ -169,6 +186,7 @@ export interface CreateParliamentInput {
 }
 
 export interface UpdateParliamentInput {
+  workflowId?: string;
   title?: string;
   topic?: string;
   acceptanceCriteria?: string;
@@ -179,6 +197,7 @@ export interface UpdateParliamentInput {
 }
 
 export interface DispatchPromptInput {
+  workflowId?: string;
   message: string;
   attachments?: ChatAttachment[];
   acceptanceCriteria?: string;
@@ -221,6 +240,8 @@ export type ParliamentStreamEvent =
     }
   | {
       type: 'phase_changed';
+      nodeId?: string;
+      nodeLabel?: string;
       sessionId: string;
       phase: ParliamentPhase;
       round: number;

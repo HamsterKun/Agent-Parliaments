@@ -1,19 +1,21 @@
 {
   "name": "agent-parliaments",
-  "version": "0.1.0",
-  "description": "Local multi-agent harness council desktop app (Antigravity, Codex, Claude Code, DeepSeek Harness)",
+  "version": "1.0.0",
+  "description": "Local multi-agent harness council desktop app (Antigravity, Codex, Claude Code, DeepSeek Harness, WorkBuddy, Custom API)",
   "main": "./out/main/index.js",
   "author": "Agent Parliaments",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "package:win": "electron-vite build && electron-builder --win",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@xyflow/react": "^12.12.1",
     "lucide-react": "^0.511.0",
     "marked": "^15.0.12",
     "unpdf": "^3.0.0",
@@ -27,6 +29,7 @@
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.5.2",
     "electron": "^36.3.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
@@ -38,5 +41,50 @@
   "allowScripts": {
     "electron@36.9.5": true,
     "esbuild@0.25.12": true
+  },
+  "build": {
+    "appId": "com.agentparliaments.desktop",
+    "productName": "Agent Parliaments",
+    "copyright": "Copyright © 2026 Agent Parliaments",
+    "directories": {
+      "buildResources": "resources",
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "resources/icon.ico",
+      "resources/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/icon.ico",
+        "to": "icon.ico"
+      },
+      {
+        "from": "resources/icon.png",
+        "to": "icon.png"
+      }
+    ],
+    "win": {
+      "icon": "resources/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Agent-Parliaments-${version}-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Agent Parliaments",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico"
+    }
   }
 }

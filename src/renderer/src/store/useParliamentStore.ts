@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { BUILT_IN_WORKFLOW_PRESETS, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type SaveWorkflowInput, type WorkflowPreset } from '@shared/workflow';
 import type {
   ChatAttachment,
   CreateParliamentInput,
@@ -18,6 +19,9 @@ interface ParliamentUIState {
   harnessesLoading: boolean;
   sessions: ParliamentSession[];
   activeSessionId: string | null;
+  activeView: 'home' | 'session' | 'workflow-editor';
+  workflows: WorkflowPreset[];
+  editingWorkflowId: string | null;
   createModalOpen: boolean;
   harnessDrawerOpen: boolean;
   errorBanner: string | null;
@@ -27,6 +31,12 @@ interface ParliamentUIState {
   refreshHarnesses: (harnessId?: HarnessId) => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
   openHome: () => void;
+  openWorkflowEditor: (presetId?: string) => void;
+  loadWorkflows: () => Promise<void>;
+  saveWorkflow: (preset: SaveWorkflowInput) => Promise<WorkflowPreset>;
+  duplicateWorkflow: (id: string, newName?: string) => Promise<WorkflowPreset>;
+  deleteWorkflow: (id: string) => Promise<void>;
+  resolveHumanGate: (sessionId: string, decision: HumanGateDecision, feedback?: string) => Promise<void>;
   createSession: (input: CreateParliamentInput) => Promise<ParliamentSession>;
   updateSession: (sessionId: string, patch: UpdateParliamentInput) => Promise<ParliamentSession>;
   dispatchPrompt: (sessionId: string, input: DispatchPromptInput) => Promise<ParliamentSession>;
@@ -67,11 +77,28 @@ function updateSessionById(
   return sessions.map((s) => (s.id === sessionId ? updater(s) : s));
 }
 
+// Live events may arrive before the IPC reply. Keep the session already advanced by those events.
+function applySessionReply(state: ParliamentUIState, previous: ParliamentSession | undefined, update: ParliamentSession) {
+  const current = state.sessions.find(session => session.id === update.id);
+  return current === previous ? { sessions: upsertSession(state.sessions, update) } : state;
+}
+
+function upsertWorkflow(workflows: WorkflowPreset[], preset: WorkflowPreset): WorkflowPreset[] {
+  return [
+    ...workflows.filter(workflow => workflow.isBuiltIn),
+    preset,
+    ...workflows.filter(workflow => !workflow.isBuiltIn && workflow.id !== preset.id),
+  ];
+}
+
 export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   harnesses: [],
   harnessesLoading: false,
   sessions: [],
   activeSessionId: null,
+  activeView: 'home',
+  workflows: BUILT_IN_WORKFLOW_PRESETS,
+  editingWorkflowId: null,
   createModalOpen: false,
   harnessDrawerOpen: false,
   errorBanner: null,
@@ -95,20 +122,20 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
 
   loadInitialData: async () => {
     set({ harnessesLoading: true, errorBanner: null });
+    const previousSessions = get().sessions;
     try {
-      const [harnesses, sessions] = await Promise.all([
+      const [harnesses] = await Promise.all([
         window.parliaments.listHarnesses(),
-        window.parliaments.listSessions(),
+        window.parliaments.listSessions().then(sessions => set(state => {
+          const activeIds = new Set(state.sessions.map(session => session.id));
+          const deleted = new Set(previousSessions.filter(session => !activeIds.has(session.id)).map(session => session.id));
+          const live = state.sessions.filter(session => !previousSessions.includes(session));
+          const snapshot = sessions.filter(session => !deleted.has(session.id));
+          return { sessions: live.reduce(upsertSession, snapshot) };
+        })),
+        get().loadWorkflows(),
       ]);
-      set((state) => ({
-        harnesses,
-        sessions,
-        activeSessionId:
-          state.activeSessionId && sessions.some((s) => s.id === state.activeSessionId)
-            ? state.activeSessionId
-            : null,
-        harnessesLoading: false,
-      }));
+      set({ harnesses, harnessesLoading: false });
     } catch (err) {
       set({
         harnessesLoading: false,
@@ -131,37 +158,79 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
-    set({ activeSessionId: sessionId, errorBanner: null });
+    set({ activeView: 'session', activeSessionId: sessionId, errorBanner: null });
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const latest = await window.parliaments.getSession(sessionId);
-      if (latest) {
-        set((state) => ({ sessions: upsertSession(state.sessions, latest) }));
-      }
+      if (latest) set(state => applySessionReply(state, previous, latest));
     } catch {
       // keep cached copy
     }
   },
 
   openHome: () => {
-    set({ activeSessionId: null, errorBanner: null });
+    set({ activeView: 'home', activeSessionId: null, errorBanner: null });
+  },
+
+  openWorkflowEditor: (presetId) => {
+    set({ activeView: 'workflow-editor', editingWorkflowId: presetId ?? get().workflows[0]?.id ?? DEFAULT_WORKFLOW_ID, errorBanner: null });
+  },
+
+  loadWorkflows: async () => {
+    try {
+      set({ workflows: await window.parliaments.listWorkflows() });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  saveWorkflow: async (input) => {
+    const preset = await window.parliaments.saveWorkflow(input);
+    set(state => ({ workflows: upsertWorkflow(state.workflows, preset) }));
+    return preset;
+  },
+
+  duplicateWorkflow: async (id, newName) => {
+    const preset = await window.parliaments.duplicateWorkflow(id, newName);
+    set(state => ({ workflows: upsertWorkflow(state.workflows, preset) }));
+    return preset;
+  },
+
+  deleteWorkflow: async (id) => {
+    await window.parliaments.deleteWorkflow(id);
+    set(state => ({ workflows: state.workflows.filter(workflow => workflow.id !== id) }));
+  },
+
+  resolveHumanGate: async (sessionId, decision, feedback) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
+    set({ errorBanner: null });
+    try {
+      const session = await window.parliaments.resolveHumanGate(sessionId, decision, feedback);
+      set(state => applySessionReply(state, previous, session));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      throw err;
+    }
   },
 
   createSession: async (input) => {
     set({ errorBanner: null });
     const session = await window.parliaments.createSession(input);
     set((state) => ({
-      sessions: upsertSession(state.sessions, session),
+      sessions: state.sessions.some(current => current.id === session.id) ? state.sessions : upsertSession(state.sessions, session),
       activeSessionId: session.id,
+      activeView: 'session',
       createModalOpen: false,
     }));
     return session;
   },
 
   updateSession: async (sessionId, patch) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     set({ errorBanner: null });
     try {
       const session = await window.parliaments.updateSession(sessionId, patch);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
       return session;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -171,10 +240,11 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   dispatchPrompt: async (sessionId, input) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     set({ errorBanner: null });
     try {
       const session = await window.parliaments.dispatchPrompt(sessionId, input);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
       return session;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -184,54 +254,60 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   startSession: async (sessionId) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.startSession(sessionId);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
   pauseSession: async (sessionId) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.pauseSession(sessionId);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
   resumeSession: async (sessionId) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.resumeSession(sessionId);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
   stopSession: async (sessionId, reason) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.stopSession(sessionId, reason);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
   interjectSession: async (sessionId, message, attachments) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.interjectSession(sessionId, message, attachments);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
   forceFinalizeSession: async (sessionId) => {
+    const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.forceFinalizeSession(sessionId);
-      set((state) => ({ sessions: upsertSession(state.sessions, session) }));
+      set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
@@ -244,6 +320,8 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
         const remaining = state.sessions.filter((s) => s.id !== sessionId);
         return {
           sessions: remaining,
+          activeView: state.activeView === 'session' && state.activeSessionId === sessionId && !remaining.length
+            ? 'home' : state.activeView,
           activeSessionId:
             state.activeSessionId === sessionId ? (remaining[0]?.id ?? null) : state.activeSessionId,
         };
@@ -330,6 +408,8 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
               ...s,
               phase: event.phase,
               currentRound: event.round,
+              currentNodeId: event.nodeId,
+              currentNodeLabel: event.nodeLabel,
               updatedAt: Date.now(),
             })),
           };

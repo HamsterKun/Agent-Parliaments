@@ -12,8 +12,8 @@ const LOGIN_INSTRUCTIONS: Record<InstallableHarnessId, string> = {
   workbuddy: '在 WorkBuddy 终端选择登录方式，或输入 /login，再在浏览器里完成授权。',
 };
 
-const secondaryButton = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40';
-const primaryButton = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-700 disabled:opacity-40';
+const secondaryButton = 'btn-secondary inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+const primaryButton = 'btn-primary inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer disabled:cursor-not-allowed';
 
 interface Props {
   engine: { id: InstallableHarnessId; name: string };
@@ -105,25 +105,25 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
 
   return (
     <div
-      className="fixed inset-0 z-60 flex items-center justify-center bg-zinc-950/20 p-5"
+      className="anim-fade-in fixed inset-0 z-60 flex items-center justify-center bg-zinc-950/25 backdrop-blur-[2px] p-5"
       onClick={event => { event.stopPropagation(); if (!busy) onClose(); }}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="harness-install-title"
-        className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-xl"
+        className="anim-pop-in surface-float w-full max-w-md rounded-2xl p-5"
         onClick={event => event.stopPropagation()}
         onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose(); }}
       >
         <header className="mb-4 flex items-center gap-2.5">
           <HarnessLogo harnessId={engine.id} />
-          <h2 id="harness-install-title" className="flex-1 text-sm font-semibold text-zinc-900">
+          <h2 id="harness-install-title" className="flex-1 text-sm font-semibold tracking-[-0.015em] text-zinc-950">
             {mode === 'install' ? '安装' : '登录'} {engine.name}
           </h2>
           <button
             type="button" aria-label="关闭" disabled={busy} onClick={onClose}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40"
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -141,10 +141,10 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
                 value={directory}
                 disabled={busy}
                 onChange={event => setDirectory(event.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 py-2 text-xs text-zinc-900 outline-none focus:border-zinc-400"
+                className="min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 py-2 text-xs font-mono text-zinc-900 outline-none focus:border-zinc-400"
               />
               <button type="button" className={secondaryButton} disabled={busy} onClick={() => void chooseDirectory()}>
-                <FolderOpen className="h-3.5 w-3.5" /> 浏览
+                <FolderOpen className="h-3.5 w-3.5 text-zinc-500" /> 浏览
               </button>
             </div>
             {(engine.id === 'deepseek' || engine.id === 'workbuddy') && (
@@ -159,17 +159,30 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
           <div className="mt-4 space-y-2" role="status" aria-live="polite">
             <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
               <span className="inline-flex items-center gap-1.5">
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin text-zinc-500" />
                 {cancelling ? '正在取消安装…' : progress?.detail ?? '正在准备安装…'}
               </span>
               {pct !== undefined
-                ? <span>{pct}%</span>
-                : progress?.downloadedBytes !== undefined && <span>{Math.round(progress.downloadedBytes / 1_000_000)} MB</span>}
+                ? <span className="kbd-meta text-zinc-700 font-medium">{pct}%</span>
+                : progress?.downloadedBytes !== undefined && <span className="kbd-meta text-zinc-700 font-medium">{Math.round(progress.downloadedBytes / 1_000_000)} MB</span>}
             </div>
-            {pct !== undefined && <progress value={pct} max={100} className="h-1.5 w-full accent-zinc-900" />}
+            {pct !== undefined && (
+              <div
+                role="progressbar"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-1.5 w-full rounded-full bg-zinc-100 overflow-hidden"
+              >
+                <div
+                  className="h-full rounded-full bg-zinc-900 transition-all duration-200"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
-        {error && <p role="alert" className="mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-rose-50 p-2 text-xs text-rose-800">{error}</p>}
+        {error && <p role="alert" className="mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-rose-200/80 bg-rose-50/85 p-2.5 text-xs text-rose-800">{error}</p>}
 
         <footer className="mt-5 flex flex-wrap justify-end gap-2">
           {mode === 'install' ? (

@@ -1,5 +1,6 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { IPC_CHANNELS } from '../../shared/ipc';
+import type { HumanGateDecision, SaveWorkflowInput } from '../../shared/workflow';
 import type { InstallableHarnessId } from '../../shared/harness-install';
 import type {
   AttachmentStageInput,
@@ -16,13 +17,22 @@ import type { HarnessInstaller } from '../harnesses/harness-installer';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
 import { ATTACHMENT_DIALOG_FILTERS, type AttachmentManager } from '../storage/attachments';
+import type { WorkflowStore } from '../storage/workflow-store';
 
 export function registerIpcHandlers(
   registry: HarnessRegistry,
   orchestrator: ParliamentOrchestrator,
   attachments: AttachmentManager,
   installer: HarnessInstaller,
+  workflowStore: WorkflowStore,
 ): void {
+  ipcMain.handle(IPC_CHANNELS.WORKFLOW_LIST, () => workflowStore.listPresets());
+  ipcMain.handle(IPC_CHANNELS.WORKFLOW_SAVE, (_event, input: SaveWorkflowInput) => workflowStore.savePreset(input));
+  ipcMain.handle(IPC_CHANNELS.WORKFLOW_DELETE, (_event, id: string) => ({ deleted: workflowStore.deletePreset(id) }));
+  ipcMain.handle(IPC_CHANNELS.WORKFLOW_DUPLICATE, (_event, id: string, name?: string) => workflowStore.duplicatePreset(id, name));
+  ipcMain.handle(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, (_event, id: string, decision: HumanGateDecision, feedback?: string) =>
+    orchestrator.resolveHumanGate(id, decision, feedback));
+
   ipcMain.handle(IPC_CHANNELS.HARNESS_LIST, async () => {
     return registry.listStatuses();
   });
