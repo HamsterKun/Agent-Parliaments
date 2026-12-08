@@ -1,8 +1,9 @@
 import type { HarnessId, HarnessStatus } from '../../shared/types';
 import { AntigravityAdapter } from './agy-adapter';
+import { ClaudeAdapter } from './claude-adapter';
 import { CodexAdapter } from './codex-adapter';
 import { CustomApiAdapter } from './custom-api-adapter';
-import { ClaudeStubAdapter, DeepSeekStubAdapter } from './stub-adapters';
+import { DeepSeekAdapter } from './deepseek-adapter';
 import type { HarnessAdapter } from './types';
 
 export class HarnessRegistry {
@@ -11,7 +12,11 @@ export class HarnessRegistry {
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
 
   constructor(adapters: HarnessAdapter[] = [
-    new AntigravityAdapter(), new CodexAdapter(), new ClaudeStubAdapter(), new DeepSeekStubAdapter(), new CustomApiAdapter(),
+    new AntigravityAdapter(),
+    new CodexAdapter(),
+    new ClaudeAdapter(),
+    new DeepSeekAdapter(),
+    new CustomApiAdapter(),
   ]) {
     this.adapters = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }

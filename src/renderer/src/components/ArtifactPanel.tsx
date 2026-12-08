@@ -396,16 +396,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
   const handleSeedPair = async () => {
     if (!canEditMembers) return;
-    const agy = readyHarnesses.find((h) => h.id === 'antigravity');
-    const codex = readyHarnesses.find((h) => h.id === 'codex');
+    const readyClis = readyHarnesses.filter((h) => h.id !== 'custom-api');
     const customApi = readyHarnesses.find((h) => h.id === 'custom-api');
-    const first = agy ?? codex ?? customApi ?? harnesses[0];
-    const second =
-      codex && codex.id !== first?.id
-        ? codex
-        : agy && agy.id !== first?.id
-          ? agy
-          : codex ?? agy ?? customApi ?? harnesses[0];
+    const first = readyClis[0] ?? customApi ?? harnesses[0];
+    const second = readyClis[1] ?? readyClis[0] ?? customApi ?? harnesses[0];
     if (!first || !second) return;
     const m1 = defaultModelFor(first);
     const m2 = defaultModelFor(second);
