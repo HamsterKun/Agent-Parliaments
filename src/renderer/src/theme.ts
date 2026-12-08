@@ -32,6 +32,12 @@ export const HARNESS_VISUAL: Record<HarnessId, HarnessVisual> = {
     dot: 'bg-[#4D6BFE]',
     pill: 'bg-[#EEF3FF] text-[#3551D6] border-[#D3E0FF]',
   },
+  workbuddy: {
+    label: 'WorkBuddy',
+    code: 'WB',
+    dot: 'bg-violet-500',
+    pill: 'bg-violet-50 text-violet-700 border-violet-200/80',
+  },
   'custom-api': {
     label: '自定义 API',
     code: 'API',

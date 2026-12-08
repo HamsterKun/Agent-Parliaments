@@ -1,8 +1,10 @@
-import React from 'react';
-import { X, RefreshCw, Terminal } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, LogIn, X, RefreshCw, Terminal } from 'lucide-react';
+import type { HarnessInstallOptions, InstallableHarnessId } from '@shared/harness-install';
 import { useParliamentStore } from '../store/useParliamentStore';
 import { AVAILABILITY_DOT } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
+import { HarnessInstallDialog } from './HarnessInstallDialog';
 
 const STATUS_TEXT = {
   ready: '已就绪',
@@ -19,6 +21,21 @@ export const HarnessDrawer: React.FC = () => {
     setHarnessDrawerOpen,
     refreshHarnesses,
   } = useParliamentStore();
+
+  const [options, setOptions] = useState<HarnessInstallOptions>();
+  const [optionsError, setOptionsError] = useState('');
+  const [dialog, setDialog] = useState<{ id: InstallableHarnessId; name: string; mode: 'install' | 'login' }>();
+
+  useEffect(() => {
+    if (!harnessDrawerOpen) return;
+    let current = true;
+    setOptionsError('');
+    void window.parliaments.harnessInstallOptions().then(
+      result => { if (current) setOptions(result); },
+      error => { if (current) setOptionsError(String(error)); },
+    );
+    return () => { current = false; };
+  }, [harnessDrawerOpen]);
 
   if (!harnessDrawerOpen) return null;
 
@@ -59,18 +76,24 @@ export const HarnessDrawer: React.FC = () => {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#FAFAFB]">
+          {optionsError && <p role="alert" className="text-xs text-rose-700">{optionsError}</p>}
           {harnesses.map((h) => {
+            const installId = h.id === 'custom-api' ? undefined : h.id;
             const isConnected = h.availability === 'ready';
             const isCustomApi = h.id === 'custom-api';
+            const embeddedWorkBuddy = h.id === 'workbuddy' && h.binaryPath?.endsWith('codebuddy-lite-wb.mjs');
+            const canInstall = options?.supported && h.id !== 'custom-api' && (!h.binaryPath || embeddedWorkBuddy);
+            const canLogin = options?.supported && h.id !== 'custom-api' && h.binaryPath && !embeddedWorkBuddy;
+            const installHint = (options || optionsError) && !canInstall && !isConnected ? h.installHint : undefined;
             const hasDetails =
               isConnected && (Boolean(h.binaryPath) || Boolean(h.description) || h.models.length > 0);
-            const hasWarning = !isConnected && (Boolean(h.error) || Boolean(h.installHint));
+            const hasWarning = Boolean(h.error || installHint);
 
             return (
               <div
                 key={h.id}
                 className={`bg-white border border-zinc-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
-                  hasDetails || hasWarning
+                  hasDetails || hasWarning || canInstall || canLogin
                     ? 'rounded-xl p-3.5 space-y-2.5'
                     : 'rounded-full px-3.5 py-2'
                 }`}
@@ -118,10 +141,21 @@ export const HarnessDrawer: React.FC = () => {
                   </div>
                 )}
 
-                {h.installHint && !isConnected && (
+                {installHint && (
                   <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-2 font-mono break-all">
-                    {h.installHint}
+                    {installHint}
                   </div>
+                )}
+
+                {installId && (canInstall || canLogin) && (
+                  <button
+                    type="button"
+                    onClick={() => setDialog({ id: installId, name: h.name, mode: canLogin ? 'login' : 'install' })}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                  >
+                    {canLogin ? <LogIn className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />}
+                    {canLogin ? '登录 / 重新登录' : '安装 CLI'}
+                  </button>
                 )}
 
                 {isConnected && h.models.length > 0 && (
@@ -142,6 +176,20 @@ export const HarnessDrawer: React.FC = () => {
           })}
         </div>
       </div>
+      {dialog && options && (
+        <HarnessInstallDialog
+          key={dialog.id}
+          engine={dialog}
+          defaultDirectory={options.directory}
+          initialMode={dialog.mode}
+          onInstalled={(statuses, directory) => {
+            useParliamentStore.setState({ harnesses: statuses });
+            setOptions({ ...options, directory });
+          }}
+          onRefresh={() => refreshHarnesses(dialog.id)}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
     </div>
   );
 };

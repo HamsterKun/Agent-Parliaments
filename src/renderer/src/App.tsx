@@ -142,6 +142,7 @@ export const App: React.FC = () => {
                 <HarnessLogo harnessId="codex" size="lg" className="ring-2 ring-white" />
                 <HarnessLogo harnessId="claude" size="lg" className="ring-2 ring-white" />
                 <HarnessLogo harnessId="deepseek" size="lg" className="ring-2 ring-white" />
+                <HarnessLogo harnessId="workbuddy" size="lg" className="ring-2 ring-white" />
               </div>
 
               <h2 className="text-[26px] font-semibold tracking-tight text-zinc-900">

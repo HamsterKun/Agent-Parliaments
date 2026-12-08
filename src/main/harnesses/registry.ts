@@ -4,25 +4,34 @@ import { ClaudeAdapter } from './claude-adapter';
 import { CodexAdapter } from './codex-adapter';
 import { CustomApiAdapter } from './custom-api-adapter';
 import { DeepSeekAdapter } from './deepseek-adapter';
+import type { ManagedHarness } from './harness-distributions';
+import type { InstallableHarnessId } from '../../shared/harness-install';
 import type { HarnessAdapter } from './types';
+import { WorkBuddyAdapter } from './workbuddy-adapter';
 
 export class HarnessRegistry {
   private readonly adapters: Map<HarnessId, HarnessAdapter>;
   private readonly statuses = new Map<HarnessId, HarnessStatus>();
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
 
-  constructor(adapters: HarnessAdapter[] = [
-    new AntigravityAdapter(),
-    new CodexAdapter(),
-    new ClaudeAdapter(),
-    new DeepSeekAdapter(),
-    new CustomApiAdapter(),
-  ]) {
-    this.adapters = new Map(adapters.map(adapter => [adapter.id, adapter]));
+  constructor(adapters?: HarnessAdapter[], managed?: (id: InstallableHarnessId) => ManagedHarness | undefined) {
+    const available = adapters ?? [
+      new AntigravityAdapter(() => managed?.('antigravity')),
+      new CodexAdapter(() => managed?.('codex')),
+      new ClaudeAdapter(() => managed?.('claude')),
+      new DeepSeekAdapter(() => managed?.('deepseek')),
+      new WorkBuddyAdapter(() => managed?.('workbuddy')),
+      new CustomApiAdapter(),
+    ];
+    this.adapters = new Map(available.map(adapter => [adapter.id, adapter]));
   }
 
   listStatuses(): Promise<HarnessStatus[]> {
     return Promise.all([...this.adapters.values()].map(adapter => this.probe(adapter, false)));
+  }
+
+  getStatus(id: HarnessId): Promise<HarnessStatus> {
+    return this.probe(this.getAdapter(id), false);
   }
 
   refresh(harnessId?: HarnessId): Promise<HarnessStatus[]> {
@@ -39,7 +48,11 @@ export class HarnessRegistry {
   private async probe(adapter: HarnessAdapter, forceRefresh: boolean): Promise<HarnessStatus> {
     const { id, name, shortName } = adapter;
     const inflight = this.probes.get(id);
-    if (inflight) return inflight;
+    if (inflight) {
+      if (!forceRefresh) return inflight;
+      await inflight;
+      return this.probe(adapter, true);
+    }
     const cached = this.statuses.get(id);
     if (!forceRefresh && cached) return cached;
     const probe = Promise.resolve().then(() => adapter.probe({ forceRefresh })).catch((error): HarnessStatus => ({

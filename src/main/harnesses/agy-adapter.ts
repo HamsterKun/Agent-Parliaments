@@ -6,6 +6,7 @@ import type { EffortLevel, HarnessStatus, ModelInfo, ToolActivity } from '../../
 import {
   asEffort, asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, runHarnessCommand, spawnHarness,
 } from './codex-adapter';
+import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 const INSTALL_HINT = 'PowerShell: irm https://antigravity.google/cli/install.ps1 | iex (安装后运行 agy 登录)';
@@ -338,8 +339,10 @@ export class AntigravityAdapter implements HarnessAdapter {
   private readonly sessions = new Set<AgySession>();
   private variantSlugs = new Map<string, Partial<Record<EffortLevel, string>>>();
 
+  constructor(private readonly managed?: ManagedHarnessLookup) {}
+
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
-    const binaryPath = findAgy();
+    const binaryPath = this.managed?.()?.binaryPath ?? findAgy();
     const base = { id: this.id, name: this.name, shortName: this.shortName, binaryPath, checkedAt: Date.now() } as const;
     if (!binaryPath) return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
 
@@ -366,7 +369,7 @@ export class AntigravityAdapter implements HarnessAdapter {
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
-    const file = findAgy();
+    const file = this.managed?.()?.binaryPath ?? findAgy();
     if (!file) throw new Error('Antigravity executable not found');
     const launchModelId = this.resolveLaunchModelId(config.modelId, config.effort);
     const session = new AgySession(file, config, launchModelId, () => this.sessions.delete(session));

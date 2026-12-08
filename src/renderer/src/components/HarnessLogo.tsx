@@ -1,3 +1,4 @@
+import { Bot } from 'lucide-react';
 import React, { useId } from 'react';
 import type { HarnessId } from '@shared/types';
 
@@ -99,6 +100,7 @@ const CONTAINER_STYLE: Record<HarnessId, string> = {
   antigravity: 'bg-white border-zinc-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.05)]',
   claude: 'bg-[#FFF8F5] border-[#F2DDD4] shadow-[0_1px_2px_rgba(217,119,87,0.08)]',
   deepseek: 'bg-[#F5F8FF] border-[#DBE6FF] shadow-[0_1px_2px_rgba(77,107,254,0.08)]',
+  workbuddy: 'bg-violet-50 text-violet-700 border-violet-200/80',
   'custom-api': 'bg-teal-50/80 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.08)]',
 };
 
@@ -117,6 +119,8 @@ export const HarnessLogo: React.FC<HarnessLogoProps> = ({
       <ClaudeMark className={iconCls} />
     ) : harnessId === 'deepseek' ? (
       <DeepSeekMark className={iconCls} />
+    ) : harnessId === 'workbuddy' ? (
+      <Bot className={iconCls} aria-hidden="true" />
     ) : (
       <CustomApiMark className={iconCls} />
     );

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC_CHANNELS, type ParliamentsApi } from '../shared/ipc';
+import type { HarnessInstallProgress } from '../shared/harness-install';
 import type {
   AttachmentStageInput,
   ChatAttachment,
@@ -15,6 +16,15 @@ const api: ParliamentsApi = {
   listHarnesses: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LIST),
   refreshHarnesses: (harnessId?: HarnessId) =>
     ipcRenderer.invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),
+  harnessInstallOptions: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
+  installHarness: (id, directory) => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
+  cancelHarnessInstall: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
+  openHarnessLogin: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LOGIN, id),
+  onHarnessInstallProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: HarnessInstallProgress) => listener(progress);
+    ipcRenderer.on(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler);
+    return () => { ipcRenderer.off(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler); };
+  },
   listCustomApiModels: (config: CustomApiConfig) =>
     ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, config),
   listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_LIST),
@@ -40,7 +50,7 @@ const api: ParliamentsApi = {
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_FORCE_FINALIZE, sessionId),
   deleteSession: (sessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
-  selectDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR),
+  selectDirectory: defaultPath => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
   selectFiles: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES),
   stageAttachments: (items: AttachmentStageInput[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENTS_STAGE, items),

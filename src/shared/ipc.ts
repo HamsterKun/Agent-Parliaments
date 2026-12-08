@@ -12,10 +12,16 @@ import type {
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from './types';
+import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
 
 export const IPC_CHANNELS = {
   HARNESS_LIST: 'parliaments:harness:list',
   HARNESS_REFRESH: 'parliaments:harness:refresh',
+  HARNESS_INSTALL_OPTIONS: 'parliaments:harness:install-options',
+  HARNESS_INSTALL: 'parliaments:harness:install',
+  HARNESS_CANCEL_INSTALL: 'parliaments:harness:cancel-install',
+  HARNESS_INSTALL_PROGRESS: 'parliaments:harness:install-progress',
+  HARNESS_LOGIN: 'parliaments:harness:login',
   CUSTOM_API_LIST_MODELS: 'parliaments:custom-api:list-models',
   SESSION_LIST: 'parliaments:session:list',
   SESSION_GET: 'parliaments:session:get',
@@ -39,6 +45,11 @@ export const IPC_CHANNELS = {
 export interface ParliamentsApi {
   listHarnesses(): Promise<HarnessStatus[]>;
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
+  harnessInstallOptions(): Promise<HarnessInstallOptions>;
+  installHarness(id: InstallableHarnessId, directory: string): Promise<HarnessStatus[]>;
+  cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
+  openHarnessLogin(id: InstallableHarnessId): Promise<void>;
+  onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
   listCustomApiModels(config: CustomApiConfig): Promise<ModelInfo[]>;
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
@@ -56,7 +67,7 @@ export interface ParliamentsApi {
   ): Promise<ParliamentSession>;
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
-  selectDirectory(): Promise<string | null>;
+  selectDirectory(defaultPath?: string): Promise<string | null>;
   selectFiles(): Promise<AttachmentStageResult>;
   stageAttachments(items: AttachmentStageInput[]): Promise<AttachmentStageResult>;
   getFilePath(file: File): string;

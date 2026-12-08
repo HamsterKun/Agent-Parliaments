@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import type { ChatAttachment, EffortLevel, HarnessStatus, ModelInfo, SandboxMode, ToolActivity } from '../../shared/types';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
+import type { ManagedHarnessLookup } from './harness-distributions';
 
 const runFile = promisify(execFile);
 const STARTUP_TIMEOUT = 15_000;
@@ -15,6 +16,7 @@ const childClosures = new WeakMap<ChildProcess, Promise<void>>();
 export interface HarnessCommand {
   file: string;
   args: string[];
+  env?: NodeJS.ProcessEnv;
 }
 
 export function existingExecutable(file: string | undefined): string | undefined {
@@ -42,7 +44,7 @@ export function findOnPath(name: string, includeShims = false): string | undefin
 }
 
 export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number): Promise<string> {
-  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true })
+  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env })
     .then(({ stdout }) => stdout);
 }
 
@@ -50,7 +52,7 @@ export function spawnHarness(command: HarnessCommand, args: string[], cwd?: stri
   const child = spawn(command.file, [...command.args, ...args], {
     cwd, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32',
     env: process.versions.electron && command.file === process.execPath
-      ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : undefined,
+      ? { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : command.env,
   });
   childClosures.set(child, new Promise(resolve => child.once('close', resolve)));
   return child;
@@ -431,7 +433,11 @@ export class CodexAdapter implements HarnessAdapter {
   private binary?: Promise<string | undefined>;
   private readonly connections = new Set<CodexConnection>();
 
+  constructor(private readonly managed?: ManagedHarnessLookup) {}
+
   private findBinary(timeout = STARTUP_TIMEOUT, refresh = false): Promise<string | undefined> {
+    const installation = this.managed?.();
+    if (installation) return Promise.resolve(installation.binaryPath);
     if (refresh || !this.binary) this.binary = findCodex(timeout);
     return this.binary;
   }

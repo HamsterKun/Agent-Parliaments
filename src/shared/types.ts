@@ -1,4 +1,4 @@
-export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'custom-api';
+export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'custom-api';
 
 export interface CustomApiConfig {
   baseUrl: string;

@@ -1,6 +1,7 @@
 import path from 'node:path';
-import { app, BrowserWindow, Menu } from 'electron';
+import { app, BrowserWindow, Menu, net } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
+import { HarnessInstaller } from './harnesses/harness-installer';
 import { ParliamentOrchestrator } from './orchestrator/engine';
 import { AttachmentManager } from './storage/attachments';
 import { ParliamentStore } from './storage/store';
@@ -9,6 +10,7 @@ import { broadcastStreamEvent, registerIpcHandlers } from './ipc/handlers';
 let mainWindow: BrowserWindow | null = null;
 let registry: HarnessRegistry | null = null;
 let orchestrator: ParliamentOrchestrator | null = null;
+let installer: HarnessInstaller | null = null;
 
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
@@ -66,7 +68,9 @@ app.whenReady().then(() => {
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
   const store = new ParliamentStore(dataDir);
   const attachmentManager = new AttachmentManager(dataDir);
-  registry = new HarnessRegistry();
+  const harnessInstaller = new HarnessInstaller(app.getPath('userData'), (url, init) => net.fetch(url, init));
+  installer = harnessInstaller;
+  registry = new HarnessRegistry(undefined, id => harnessInstaller.get(id));
   orchestrator = new ParliamentOrchestrator(
     registry,
     store,
@@ -74,7 +78,7 @@ app.whenReady().then(() => {
     process.cwd(),
   );
 
-  registerIpcHandlers(registry, orchestrator, attachmentManager);
+  registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller);
   createMainWindow();
 
   app.on('activate', () => {
@@ -89,7 +93,7 @@ app.on('before-quit', (event) => {
   if (cleaningUp) return;
   cleaningUp = true;
   event.preventDefault();
-  Promise.allSettled([orchestrator?.disposeAll(), registry?.disposeAll()]).finally(() => {
+  Promise.allSettled([orchestrator?.disposeAll(), registry?.disposeAll(), installer?.dispose()]).finally(() => {
     app.exit(0);
   });
 });

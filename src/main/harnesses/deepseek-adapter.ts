@@ -15,6 +15,7 @@ import {
   spawnHarness,
   type HarnessCommand,
 } from './codex-adapter';
+import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
@@ -65,7 +66,8 @@ function resolveDshShim(file: string | undefined): string | undefined {
   );
 }
 
-export function dshCommand(binaryPath: string): HarnessCommand {
+export function dshCommand(binaryPath: string, nodePath?: string): HarnessCommand {
+  if (nodePath) return harnessCommandFor({ binaryPath, nodePath });
   if (/\.[cm]?js$/i.test(binaryPath)) {
     return { file: process.execPath, args: [binaryPath] };
   }
@@ -544,7 +546,7 @@ class DeepSeekSession implements HarnessAgentSession {
   private disposed = false;
 
   constructor(
-    private readonly binaryPath: string,
+    private readonly command: HarnessCommand,
     private readonly config: HarnessSessionConfig,
     private readonly provider: string | undefined,
     private readonly llmPiAiBlock: string | undefined,
@@ -594,7 +596,7 @@ class DeepSeekSession implements HarnessAgentSession {
     // Pass '-' so dsh headless reads the full prompt from stdin (avoids Windows 8KB argv limit).
     args.push('-');
 
-    const child = spawnHarness(dshCommand(this.binaryPath), args, this.config.cwd);
+    const child = spawnHarness(this.command, args, this.config.cwd);
     this.activeChild = child;
 
     let rawStderr = '';
@@ -740,7 +742,11 @@ export class DeepSeekAdapter implements HarnessAdapter {
   private modelProviders = new Map<string, string>();
   private llmPiAiBlock?: string;
 
+  constructor(private readonly managed?: ManagedHarnessLookup) {}
+
   private findBinary(timeout = STARTUP_TIMEOUT, refresh = false): Promise<string | undefined> {
+    const installation = this.managed?.();
+    if (installation) return Promise.resolve(installation.binaryPath);
     if (refresh || !this.binary) this.binary = findDsh(timeout);
     return this.binary;
   }
@@ -759,7 +765,7 @@ export class DeepSeekAdapter implements HarnessAdapter {
       return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
     }
 
-    const cmd = dshCommand(binaryPath);
+    const cmd = dshCommand(binaryPath, this.managed?.()?.nodePath);
     let version: string | undefined;
     try {
       const raw = await runHarnessCommand(cmd, ['--version'], timeout);
@@ -798,7 +804,7 @@ export class DeepSeekAdapter implements HarnessAdapter {
     }
     const provider = this.modelProviders.get(config.modelId);
     const session = new DeepSeekSession(
-      binary,
+      dshCommand(binary, this.managed?.()?.nodePath),
       config,
       provider,
       this.llmPiAiBlock,
