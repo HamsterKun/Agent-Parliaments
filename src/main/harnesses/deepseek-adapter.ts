@@ -2,10 +2,14 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import type { EffortLevel, HarnessStatus, ModelInfo } from '../../shared/types';
+import { createInterface } from 'node:readline';
+import type { EffortLevel, HarnessStatus, ModelInfo, ToolActivity } from '../../shared/types';
 import {
+  asEffort,
+  asRecord,
   existingExecutable,
   findOnPath,
+  firstString,
   killHarnessTree,
   runHarnessCommand,
   spawnHarness,
@@ -19,9 +23,10 @@ import type {
   TurnResult,
 } from './types';
 
-const INSTALL_HINT =
-  'npm install -g @deepseek-ai/dsh (安装后配置 DEEPSEEK_API_KEY 或运行 dsh web 完成登录)';
+const STARTUP_TIMEOUT = 15_000;
 const TURN_TIMEOUT = 5 * 60_000;
+const INSTALL_HINT =
+  '请安装 DeepSeek Harness 桌面端，或运行 npm install -g @deepseek-ai/dsh 后点击刷新';
 
 interface DshModelEntry {
   model: ModelInfo;
@@ -30,32 +35,23 @@ interface DshModelEntry {
 
 const DEFAULT_DSH_MODELS: DshModelEntry[] = [
   {
+    provider: 'deepseek-account',
     model: {
-      id: 'default',
-      displayName: 'Profile 默认模型',
+      id: 'deepseek-flash',
+      displayName: 'DeepSeek Flash',
       efforts: ['low', 'medium', 'high'],
       defaultEffort: 'medium',
-      description: '使用当前 $DSH_HOME headless profile 默认配置的模型',
+      description: 'DeepSeek Account built-in model',
     },
   },
   {
-    provider: 'deepseek-official',
+    provider: 'deepseek-account',
     model: {
-      id: 'deepseek-reasoner',
-      displayName: 'DeepSeek Reasoner',
+      id: 'deepseek-pro',
+      displayName: 'DeepSeek Pro',
       efforts: ['low', 'medium', 'high'],
       defaultEffort: 'high',
-      description: 'DeepSeek official reasoning model',
-    },
-  },
-  {
-    provider: 'deepseek-official',
-    model: {
-      id: 'deepseek-chat',
-      displayName: 'DeepSeek Chat',
-      efforts: ['low', 'medium', 'high'],
-      defaultEffort: 'medium',
-      description: 'DeepSeek official general-purpose model',
+      description: 'DeepSeek Account flagship reasoning model',
     },
   },
 ];
@@ -79,7 +75,50 @@ export function dshCommand(binaryPath: string): HarnessCommand {
   return { file: binaryPath, args: [] };
 }
 
-function findDsh(): string | undefined {
+function dshDesktopCliFromDir(installDir: string | undefined): string | undefined {
+  if (!installDir?.trim()) return undefined;
+  return existingExecutable(path.join(installDir.trim(), 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd'));
+}
+
+async function findWindowsDshDesktop(timeout: number): Promise<string | undefined> {
+  const quickDirs = [
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness') : undefined,
+    process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'DeepSeek Harness') : undefined,
+    'D:\\DSH',
+  ];
+  for (const dir of quickDirs) {
+    const cli = dshDesktopCliFromDir(dir);
+    if (cli) return cli;
+  }
+
+  try {
+    const script = [
+      "$paths = @(",
+      "  'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',",
+      "  'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',",
+      "  'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'",
+      ");",
+      "Get-ItemProperty $paths -ErrorAction SilentlyContinue |",
+      "  Where-Object { $_.DisplayName -match 'DeepSeek.*Harness' } |",
+      "  ForEach-Object { if ($_.InstallLocation) { $_.InstallLocation } elseif ($_.DisplayIcon) { Split-Path ($_.DisplayIcon -replace ',.*$','') } }",
+    ].join(' ');
+    const output = await runHarnessCommand(
+      { file: 'powershell.exe', args: [] },
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      timeout,
+    );
+    for (const dir of output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
+      const cli = dshDesktopCliFromDir(dir.replace(/^"|"$/g, ''));
+      if (cli) return cli;
+    }
+  } catch {
+    // Registry lookup may be restricted
+  }
+
+  return undefined;
+}
+
+async function findDsh(timeout = STARTUP_TIMEOUT): Promise<string | undefined> {
   const configured = process.env.DSH_BINARY_PATH;
   if (configured) {
     const override = resolveDshShim(existingExecutable(configured) ?? findOnPath(configured, true));
@@ -88,6 +127,9 @@ function findDsh(): string | undefined {
 
   const home = homedir();
   if (process.platform === 'win32') {
+    const desktopCli = await findWindowsDshDesktop(timeout);
+    if (desktopCli) return desktopCli;
+
     const appData = process.env.APPDATA;
     const localAppData = process.env.LOCALAPPDATA;
     return (
@@ -102,47 +144,124 @@ function findDsh(): string | undefined {
 
   return (
     existingExecutable(path.join(home, '.local', 'bin', 'dsh')) ??
+    existingExecutable('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh') ??
     findOnPath('dsh')
   );
 }
 
 /**
- * Lightweight YAML scanner for DSH `$DSH_HOME` settings.yaml / cordis.patch.yml files.
- * Extracts `providers -> <providerKey> -> models -> [{ id, name }]` and `agent-default-model`.
+ * Extracts top-level `- id: llm-pi-ai` YAML entry from a Cordis patch file so
+ * headless runs inherit custom providers configured in DeepSeek Harness Desktop.
+ */
+export function extractLlmPiAiPatchBlock(yamlContent: string): string | undefined {
+  const lines = yamlContent.split(/\r?\n/);
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^-\s+id\s*:\s*['"]?llm-pi-ai['"]?\s*$/.test(lines[i])) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return undefined;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^-\s+/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const block = lines.slice(start, end).join('\n').trim();
+  return block || undefined;
+}
+
+/**
+ * Parses configured providers/models (including reasoningEfforts) and agent-default-model
+ * from DSH `$DSH_HOME` YAML config / cordis.patch.yml files.
  */
 export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
   const results = new Map<string, DshModelEntry>();
   const lines = yamlContent.split(/\r?\n/);
+  const unquote = (raw: string) => raw.trim().replace(/^['"]|['"]$/g, '').trim();
 
+  // 1. Check agent-default-model entry
+  let inDefaultModel = false;
+  let defaultProvider: string | undefined;
+  let defaultModel: string | undefined;
+  for (const rawLine of lines) {
+    const clean = rawLine.replace(/\s+#.*$/, '');
+    if (!clean.trim()) continue;
+    if (/^-\s+id\s*:\s*['"]?agent-default-model['"]?\s*$/.test(clean.trim())) {
+      inDefaultModel = true;
+      continue;
+    }
+    if (inDefaultModel && /^-\s+/.test(clean)) {
+      inDefaultModel = false;
+    }
+    if (inDefaultModel) {
+      const p = /^\s+provider\s*:\s*(.+)$/.exec(clean);
+      const m = /^\s+model\s*:\s*(.+)$/.exec(clean);
+      if (p) defaultProvider = unquote(p[1]);
+      if (m) defaultModel = unquote(m[1]);
+    }
+  }
+  if (defaultModel) {
+    const friendly =
+      defaultModel === 'deepseek-flash'
+        ? 'DeepSeek Flash'
+        : defaultModel === 'deepseek-pro'
+          ? 'DeepSeek Pro'
+          : defaultModel;
+    results.set(defaultModel, {
+      provider: defaultProvider,
+      model: {
+        id: defaultModel,
+        displayName: friendly,
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: /pro|reason|r1|r2/i.test(defaultModel) ? 'high' : 'medium',
+        description: defaultProvider ? `DSH default (${defaultProvider})` : undefined,
+      },
+    });
+  }
+
+  // 2. Parse llm-pi-ai providers -> models
   let inProviders = false;
   let providersIndent = -1;
   let currentProvider: string | undefined;
   let providerIndent = -1;
   let inModels = false;
   let modelsIndent = -1;
+  let inEfforts = false;
+  let effortsIndent = -1;
   let pendingId: string | undefined;
   let pendingName: string | undefined;
+  let pendingEfforts: EffortLevel[] = [];
 
   const flushModel = () => {
     if (!pendingId) return;
     const id = pendingId.trim();
     if (id) {
+      const efforts: EffortLevel[] = pendingEfforts.length ? pendingEfforts : ['low', 'medium', 'high'];
       results.set(id, {
         provider: currentProvider,
         model: {
           id,
           displayName: pendingName?.trim() || id,
-          efforts: ['low', 'medium', 'high'],
-          defaultEffort: /reason|r1|r2|think/i.test(id) ? 'high' : 'medium',
+          efforts,
+          defaultEffort: efforts.includes('medium')
+            ? 'medium'
+            : efforts.includes('high')
+              ? 'high'
+              : efforts[0],
           description: currentProvider ? `DSH provider: ${currentProvider}` : undefined,
         },
       });
     }
     pendingId = undefined;
     pendingName = undefined;
+    pendingEfforts = [];
+    inEfforts = false;
+    effortsIndent = -1;
   };
-
-  const unquote = (raw: string) => raw.trim().replace(/^['"]|['"]$/g, '').trim();
 
   for (const rawLine of lines) {
     const clean = rawLine.replace(/\s+#.*$/, '');
@@ -168,6 +287,11 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
 
     if (!inProviders) continue;
 
+    if (inEfforts && indent <= effortsIndent) {
+      inEfforts = false;
+      effortsIndent = -1;
+    }
+
     if (inModels && indent <= modelsIndent && !trimmed.startsWith('-')) {
       flushModel();
       inModels = false;
@@ -189,6 +313,15 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
         inModels = true;
         modelsIndent = indent;
         continue;
+      }
+    } else if (inEfforts) {
+      const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed);
+      if (kv) {
+        const val = unquote(kv[2]);
+        const level = val && val !== 'null' ? asEffort(kv[1]) ?? asEffort(val) : undefined;
+        if (level && !pendingEfforts.includes(level)) {
+          pendingEfforts.push(level);
+        }
       }
     } else {
       const listIdMatch = /^-\s+id\s*:\s*(.+)$/.exec(trimmed);
@@ -215,6 +348,11 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
         pendingName = unquote(nameMatch[1]);
         continue;
       }
+      if (/^reasoningEfforts\s*:\s*$/.test(trimmed) && pendingId) {
+        inEfforts = true;
+        effortsIndent = indent;
+        continue;
+      }
     }
   }
   flushModel();
@@ -225,21 +363,30 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
 export function discoverDshCatalog(dshHome = process.env.DSH_HOME || path.join(homedir(), '.dsh')): {
   models: ModelInfo[];
   providers: Map<string, string>;
+  llmPiAiBlock?: string;
 } {
   const entries = new Map<string, DshModelEntry>();
+  let llmPiAiBlock: string | undefined;
+
   const configFiles = [
-    path.join(dshHome, 'settings.yaml'),
-    path.join(dshHome, 'cordis.patch.yml'),
+    path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'),
     path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml'),
     path.join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'),
+    path.join(dshHome, 'cordis.patch.yml'),
+    path.join(dshHome, 'settings.yaml'),
   ];
 
   for (const file of configFiles) {
     try {
       if (!fs.existsSync(file)) continue;
       const content = fs.readFileSync(file, 'utf8');
+      if (!llmPiAiBlock) {
+        llmPiAiBlock = extractLlmPiAiPatchBlock(content);
+      }
       for (const entry of parseDshConfigModels(content)) {
-        entries.set(entry.model.id, entry);
+        if (!entries.has(entry.model.id)) {
+          entries.set(entry.model.id, entry);
+        }
       }
     } catch {
       // Ignore unreadable individual config files
@@ -260,26 +407,114 @@ export function discoverDshCatalog(dshHome = process.env.DSH_HOME || path.join(h
       providers.set(entry.model.id, entry.provider);
     }
   }
-  return { models, providers };
+  return { models, providers, llmPiAiBlock };
 }
 
-export function buildDshModelPatchYaml(modelId: string, provider?: string): string {
-  const lines = ['- id: agent-default-model', '  config:'];
-  if (provider) {
-    lines.push(`    provider: ${JSON.stringify(provider)}`);
+export function buildDshRuntimePatchYaml(options: {
+  modelId: string;
+  provider?: string;
+  llmPiAiBlock?: string;
+}): string {
+  const blocks: string[] = [
+    [
+      '- id: authorization',
+      '  disabled: false',
+      '- id: credentials',
+      '  disabled: false',
+      '- id: deepseek-account',
+      '  disabled: false',
+    ].join('\n'),
+  ];
+
+  if (options.llmPiAiBlock?.trim()) {
+    blocks.push(options.llmPiAiBlock.trim());
   }
-  lines.push(`    model: ${JSON.stringify(modelId)}`);
-  return `${lines.join('\n')}\n`;
+
+  if (options.modelId && options.modelId !== 'default') {
+    const modelLines = ['- id: agent-default-model', '  config:'];
+    if (options.provider) {
+      modelLines.push(`    provider: ${JSON.stringify(options.provider)}`);
+    }
+    modelLines.push(`    model: ${JSON.stringify(options.modelId)}`);
+    blocks.push(modelLines.join('\n'));
+  }
+
+  return `${blocks.join('\n')}\n`;
 }
 
-interface HistoryTurn {
-  role: 'user' | 'assistant';
-  content: string;
+export interface DshJsonEvent {
+  sessionId?: string;
+  text?: string;
+  thinking?: string;
+  tool?: Pick<ToolActivity, 'kind' | 'text'>;
+  finalText?: string;
+  error?: string;
+}
+
+export function parseDshJsonLine(line: string): DshJsonEvent | null {
+  let msg: Record<string, unknown>;
+  try {
+    msg = asRecord(JSON.parse(line));
+  } catch {
+    return null;
+  }
+
+  const type = firstString(msg.type)?.toLowerCase();
+  if (!type) return null;
+
+  if (type === 'session') {
+    const sessionId = firstString(msg.sessionId, msg.session_id);
+    return sessionId ? { sessionId } : null;
+  }
+
+  if (type === 'text' || type === 'text_delta') {
+    const text = firstString(msg.text, msg.delta, msg.content);
+    return text ? { text } : null;
+  }
+
+  if (type === 'thinking' || type === 'reasoning' || type === 'thinking_delta') {
+    const thinking = firstString(msg.text, msg.delta, msg.thinking);
+    return thinking ? { thinking } : null;
+  }
+
+  if (type.startsWith('tool')) {
+    const name = firstString(msg.toolName, msg.tool_name, msg.name, asRecord(msg.tool).name) ?? 'Tool';
+    const state = firstString(msg.status, msg.state, type);
+    const lower = name.toLowerCase();
+    const kind: ToolActivity['kind'] =
+      lower.includes('bash') || lower.includes('pwsh') || lower.includes('shell')
+        ? 'cmd'
+        : lower.includes('edit') || lower.includes('write') || lower.includes('patch')
+          ? 'patch'
+          : lower.includes('search') || lower.includes('grep') || lower.includes('web')
+            ? 'search'
+            : 'tool';
+    return { tool: { kind, text: state ? `${name} (${state})` : name } };
+  }
+
+  if (type === 'final' || type === 'error') {
+    const sessionId = firstString(msg.sessionId, msg.session_id);
+    const reason = asRecord(msg.reason);
+    const reasonKind = firstString(reason.kind)?.toLowerCase();
+    const errObj = asRecord(reason.error ?? msg.error);
+    if (type === 'error' || reasonKind === 'error' || Object.keys(errObj).length > 0) {
+      const error =
+        firstString(errObj.message, msg.message, typeof msg.error === 'string' ? msg.error : undefined) ??
+        'DeepSeek Harness turn failed';
+      return { sessionId, error };
+    }
+    return {
+      sessionId,
+      finalText: firstString(msg.text, msg.result),
+    };
+  }
+
+  return null;
 }
 
 class DeepSeekSession implements HarnessAgentSession {
   readonly harnessId = 'deepseek';
-  private readonly history: HistoryTurn[] = [];
+  private dshSessionId?: string;
   private activeChild?: ReturnType<typeof spawnHarness>;
   private activeAbort?: () => void;
   private disposed = false;
@@ -288,6 +523,7 @@ class DeepSeekSession implements HarnessAgentSession {
     private readonly binaryPath: string,
     private readonly config: HarnessSessionConfig,
     private readonly provider: string | undefined,
+    private readonly llmPiAiBlock: string | undefined,
     private readonly onDispose: () => void,
   ) {}
 
@@ -297,21 +533,6 @@ class DeepSeekSession implements HarnessAgentSession {
 
   get effort(): EffortLevel {
     return this.config.effort;
-  }
-
-  private composePrompt(currentPrompt: string): string {
-    const sections: string[] = [];
-    if (this.config.systemInstructions.trim()) {
-      sections.push(`# System Instructions\n${this.config.systemInstructions.trim()}`);
-    }
-    if (this.history.length > 0) {
-      const transcript = this.history
-        .map((turn) => `${turn.role === 'user' ? '## User' : '## Assistant'}\n${turn.content}`)
-        .join('\n\n');
-      sections.push(`# Prior Conversation\n${transcript}`);
-    }
-    sections.push(this.history.length > 0 ? `# Current Turn\n${currentPrompt}` : currentPrompt);
-    return sections.join('\n\n');
   }
 
   async sendTurn(
@@ -325,12 +546,26 @@ class DeepSeekSession implements HarnessAgentSession {
     const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
     if (signal?.aborted) return { ...result, aborted: true };
 
-    const args = ['--profile', 'headless'];
-    let patchFile: string | undefined;
-    if (this.modelId && this.modelId !== 'default') {
-      patchFile = path.join(tmpdir(), `parliaments-dsh-${randomUUID()}.yml`);
-      fs.writeFileSync(patchFile, buildDshModelPatchYaml(this.modelId, this.provider), 'utf8');
-      args.push('--patch', patchFile);
+    const patchFile = path.join(tmpdir(), `parliaments-dsh-${randomUUID()}.yml`);
+    fs.writeFileSync(
+      patchFile,
+      buildDshRuntimePatchYaml({
+        modelId: this.modelId,
+        provider: this.provider,
+        llmPiAiBlock: this.llmPiAiBlock,
+      }),
+      'utf8',
+    );
+
+    const args = [
+      '--profile', 'headless',
+      '--patch', patchFile,
+      '--json',
+      '--permission-mode', this.config.sandbox === 'workspace-write' ? 'workspace-write' : 'read-only',
+      '--approval-policy', 'never',
+    ];
+    if (this.dshSessionId) {
+      args.push('--session-id', this.dshSessionId);
     }
     // Pass '-' so dsh headless reads the full prompt from stdin (avoids Windows 8KB argv limit).
     args.push('-');
@@ -339,18 +574,15 @@ class DeepSeekSession implements HarnessAgentSession {
     this.activeChild = child;
 
     let rawStderr = '';
-    let inReasoning = false;
+    let jsonError: string | undefined;
     let settled = false;
     let aborted = false;
 
     const cleanupPatch = () => {
-      if (patchFile) {
-        try {
-          fs.unlinkSync(patchFile);
-        } catch {
-          // Ignore temp file cleanup error
-        }
-        patchFile = undefined;
+      try {
+        fs.unlinkSync(patchFile);
+      } catch {
+        // Ignore temp file cleanup error
       }
     };
 
@@ -371,8 +603,6 @@ class DeepSeekSession implements HarnessAgentSession {
         } else if (error) {
           reject(error);
         } else {
-          this.history.push({ role: 'user', content: prompt });
-          this.history.push({ role: 'assistant', content: result.text });
           resolve(result);
         }
       };
@@ -390,38 +620,53 @@ class DeepSeekSession implements HarnessAgentSession {
         );
       }, TURN_TIMEOUT);
 
-      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
         if (settled || aborted) return;
-        result.text += chunk;
-        callbacks.onDelta?.(chunk);
+        const event = parseDshJsonLine(line);
+        if (!event) return;
+
+        if (event.sessionId) {
+          this.dshSessionId = event.sessionId;
+        }
+        if (event.error) {
+          jsonError = event.error;
+        }
+        if (event.thinking) {
+          result.thinking += event.thinking;
+          callbacks.onThinking?.(event.thinking);
+        }
+        if (event.text) {
+          result.text += event.text;
+          callbacks.onDelta?.(event.text);
+        }
+        if (event.tool) {
+          const activity: ToolActivity = { ...event.tool, id: randomUUID(), timestamp: Date.now() };
+          result.toolEvents.push(activity);
+          callbacks.onToolActivity?.(activity);
+        }
+        if (event.finalText !== undefined && !result.text && event.finalText) {
+          result.text = event.finalText;
+          callbacks.onDelta?.(event.finalText);
+        }
       });
 
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
         if (settled || aborted) return;
         rawStderr = (rawStderr + chunk).slice(-4_096);
-        const marker = 'dsh: reasoning:';
-        const markerIdx = chunk.indexOf(marker);
-        if (markerIdx >= 0) {
-          inReasoning = true;
-          const after = chunk.slice(markerIdx + marker.length);
-          if (after) {
-            result.thinking += after;
-            callbacks.onThinking?.(after);
-          }
-        } else if (inReasoning) {
-          result.thinking += chunk;
-          callbacks.onThinking?.(chunk);
-        }
       });
 
       child.on('error', (error) => finish(error));
       child.stdin.on('error', () => {
-        // Process may close early on startup error; 'close' handler reports diagnostic stderr
+        // Process may exit early on startup error; 'close' reports the diagnostic message
       });
 
       child.on('close', (code, sig) => {
         if (aborted) {
           finish();
+          return;
+        }
+        if (jsonError) {
+          finish(new Error(jsonError));
           return;
         }
         if (code === 0) {
@@ -437,7 +682,10 @@ class DeepSeekSession implements HarnessAgentSession {
         );
       });
 
-      const fullPrompt = this.composePrompt(prompt);
+      const fullPrompt =
+        !this.dshSessionId && this.config.systemInstructions.trim()
+          ? `${this.config.systemInstructions.trim()}\n\n${prompt}`
+          : prompt;
       child.stdin.end(`${fullPrompt}\n`);
     });
   }
@@ -463,11 +711,19 @@ export class DeepSeekAdapter implements HarnessAdapter {
   readonly id = 'deepseek';
   readonly name = 'DeepSeek Harness';
   readonly shortName = 'DeepSeek';
+  private binary?: Promise<string | undefined>;
   private readonly sessions = new Set<DeepSeekSession>();
   private modelProviders = new Map<string, string>();
+  private llmPiAiBlock?: string;
 
-  async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
-    const binaryPath = findDsh();
+  private findBinary(timeout = STARTUP_TIMEOUT, refresh = false): Promise<string | undefined> {
+    if (refresh || !this.binary) this.binary = findDsh(timeout);
+    return this.binary;
+  }
+
+  async probe(options?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<HarnessStatus> {
+    const timeout = options?.timeoutMs ?? STARTUP_TIMEOUT;
+    const binaryPath = await this.findBinary(timeout, options?.forceRefresh);
     const base = {
       id: this.id,
       name: this.name,
@@ -479,7 +735,6 @@ export class DeepSeekAdapter implements HarnessAdapter {
       return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
     }
 
-    const timeout = options?.timeoutMs ?? 15_000;
     const cmd = dshCommand(binaryPath);
     let version: string | undefined;
     try {
@@ -500,6 +755,7 @@ export class DeepSeekAdapter implements HarnessAdapter {
 
     const catalog = discoverDshCatalog();
     this.modelProviders = catalog.providers;
+    this.llmPiAiBlock = catalog.llmPiAiBlock;
     return {
       ...base,
       version,
@@ -509,10 +765,21 @@ export class DeepSeekAdapter implements HarnessAdapter {
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
-    const binary = findDsh();
+    const binary = await this.findBinary();
     if (!binary) throw new Error('DeepSeek Harness (dsh) executable not found');
+    if (this.modelProviders.size === 0) {
+      const catalog = discoverDshCatalog();
+      this.modelProviders = catalog.providers;
+      this.llmPiAiBlock = catalog.llmPiAiBlock;
+    }
     const provider = this.modelProviders.get(config.modelId);
-    const session = new DeepSeekSession(binary, config, provider, () => this.sessions.delete(session));
+    const session = new DeepSeekSession(
+      binary,
+      config,
+      provider,
+      this.llmPiAiBlock,
+      () => this.sessions.delete(session),
+    );
     this.sessions.add(session);
     return session;
   }
