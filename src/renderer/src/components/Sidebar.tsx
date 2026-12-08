@@ -125,7 +125,13 @@ export const Sidebar: React.FC = () => {
           {harnesses.map((h) => (
             <div
               key={h.id}
-              title={`${h.name}: ${h.availability === 'ready' ? `${h.models.length} 模型就绪` : h.availability}`}
+              title={`${h.name}: ${
+                h.availability === 'ready'
+                  ? h.id === 'custom-api'
+                    ? 'OpenAI 兼容接口（添加席位时配置）'
+                    : `${h.models.length} 模型就绪`
+                  : h.availability
+              }`}
               className="relative"
             >
               <HarnessLogo

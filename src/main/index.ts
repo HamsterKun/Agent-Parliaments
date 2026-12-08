@@ -2,6 +2,7 @@ import path from 'node:path';
 import { app, BrowserWindow, Menu } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
 import { ParliamentOrchestrator } from './orchestrator/engine';
+import { AttachmentManager } from './storage/attachments';
 import { ParliamentStore } from './storage/store';
 import { broadcastStreamEvent, registerIpcHandlers } from './ipc/handlers';
 
@@ -35,6 +36,16 @@ function createMainWindow(): void {
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) {
+    let retries = 0;
+    mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+      if (!isMainFrame || validatedURL !== devUrl || errorCode === -3 || retries >= 5) return;
+      retries += 1;
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadURL(devUrl);
+        }
+      }, 300);
+    });
     void mainWindow.loadURL(devUrl);
   } else {
     void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
@@ -45,11 +56,16 @@ function createMainWindow(): void {
   });
 }
 
+if (process.env.ELECTRON_RENDERER_URL) {
+  app.commandLine.appendSwitch('proxy-bypass-list', '<local>;localhost;127.0.0.1;[::1]');
+}
+
 app.whenReady().then(() => {
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
   const store = new ParliamentStore(dataDir);
+  const attachmentManager = new AttachmentManager(dataDir);
   registry = new HarnessRegistry();
   orchestrator = new ParliamentOrchestrator(
     registry,
@@ -58,7 +74,7 @@ app.whenReady().then(() => {
     process.cwd(),
   );
 
-  registerIpcHandlers(registry, orchestrator);
+  registerIpcHandlers(registry, orchestrator, attachmentManager);
   createMainWindow();
 
   app.on('activate', () => {

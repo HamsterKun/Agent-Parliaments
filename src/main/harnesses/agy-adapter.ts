@@ -8,10 +8,6 @@ import {
 } from './codex-adapter';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
-const PREVIEW_MODELS: ModelInfo[] = [
-  { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-  { id: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-];
 const INSTALL_HINT = 'PowerShell: irm https://antigravity.google/cli/install.ps1 | iex (安装后运行 agy 登录)';
 const TURN_TIMEOUT = 5 * 60_000;
 
@@ -33,22 +29,65 @@ function parseEfforts(value: unknown): EffortLevel[] {
 }
 
 const slugPattern = /^[\w.]+(?:[-/:][\w.]+)+$/;
+const EFFORT_ORDER: EffortLevel[] = ['low', 'medium', 'high', 'xhigh'];
+const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh)$/i;
+const DISPLAY_EFFORT_SUFFIX_RE = /\s*\((?:low|medium|high|xhigh)\)\s*$/i;
 
-export function parseAgyModelsOutput(output: string): ModelInfo[] {
+export interface ParsedAgyCatalog {
+  models: ModelInfo[];
+  variantSlugs: Map<string, Partial<Record<EffortLevel, string>>>;
+}
+
+function sortEfforts(efforts: Iterable<EffortLevel>): EffortLevel[] {
+  const unique = new Set(efforts);
+  return EFFORT_ORDER.filter(level => unique.has(level));
+}
+
+export function parseAgyCatalog(output: string): ParsedAgyCatalog {
   const clean = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trim();
   const models = new Map<string, ModelInfo>();
+  const variantSlugs = new Map<string, Partial<Record<EffortLevel, string>>>();
+
   function add(value: unknown): void {
     const model = asRecord(value);
-    const id = firstString(model.id, model.slug, model.modelId, model.model_id, model.model, value)?.trim();
-    if (!id || /\s/.test(id)) return;
+    const rawId = firstString(model.id, model.slug, model.modelId, model.model_id, model.model, value)?.trim();
+    if (!rawId || /\s/.test(rawId)) return;
+
+    const rawDisplay = firstString(model.displayName, model.display_name, model.name);
+    const suffixMatch = EFFORT_SUFFIX_RE.exec(rawId);
+    const fixedEffort = asEffort(suffixMatch?.[1]);
+
+    if (fixedEffort && suffixMatch) {
+      const baseId = rawId.slice(0, -suffixMatch[0].length);
+      if (baseId) {
+        const cleanDisplay = rawDisplay?.replace(DISPLAY_EFFORT_SUFFIX_RE, '').trim() || baseId;
+        const slugs = variantSlugs.get(baseId) ?? {};
+        slugs[fixedEffort] = rawId;
+        variantSlugs.set(baseId, slugs);
+
+        const existing = models.get(baseId);
+        const mergedEfforts = sortEfforts([...(existing?.efforts ?? []), fixedEffort]);
+        const preferred = existing?.defaultEffort;
+        models.set(baseId, {
+          id: baseId,
+          displayName: existing?.displayName && existing.displayName !== baseId ? existing.displayName : cleanDisplay,
+          efforts: mergedEfforts,
+          defaultEffort: preferred && mergedEfforts.includes(preferred)
+            ? preferred
+            : mergedEfforts.find(effort => effort === 'medium')
+              ?? mergedEfforts.find(effort => effort === 'high')
+              ?? mergedEfforts[0],
+          description: existing?.description ?? firstString(model.description),
+        });
+        return;
+      }
+    }
+
     const supported = model.efforts ?? model.supportedReasoningEfforts ?? model.reasoningEfforts ?? model.supported_efforts;
-    // Catalog slugs with a tier suffix only accept the matching --effort.
-    const fixedEffort = asEffort(/-([a-z]+)$/i.exec(id)?.[1]);
-    const efforts: EffortLevel[] = fixedEffort ? [fixedEffort]
-      : supported === undefined ? ['low', 'medium', 'high'] : parseEfforts(supported);
+    const efforts: EffortLevel[] = supported === undefined ? ['low', 'medium', 'high'] : sortEfforts(parseEfforts(supported));
     const preferred = asEffort(model.defaultEffort ?? model.defaultReasoningEffort ?? model.default_effort);
-    models.set(id, {
-      id, displayName: firstString(model.displayName, model.display_name, model.name) ?? id, efforts,
+    models.set(rawId, {
+      id: rawId, displayName: rawDisplay ?? rawId, efforts,
       defaultEffort: preferred && efforts.includes(preferred) ? preferred : efforts.find(effort => effort === 'medium') ?? efforts[0],
       description: firstString(model.description),
     });
@@ -60,7 +99,7 @@ export function parseAgyModelsOutput(output: string): ModelInfo[] {
     const entries = asRecord(data).models ?? data;
     if (Array.isArray(entries)) entries.forEach(add);
     else if (asRecord(entries).id || asRecord(entries).slug || asRecord(entries).model) add(entries);
-    return [...models.values()];
+    return { models: [...models.values()], variantSlugs };
   } catch {
     // agy also prints a table or a list, depending on the version and terminal.
   }
@@ -90,7 +129,11 @@ export function parseAgyModelsOutput(output: string): ModelInfo[] {
     if (inline && slugPattern.test(inline[1])) add({ id: inline[1], displayName: inline[2] });
     else if (parenthetical && slugPattern.test(parenthetical[2])) add({ id: parenthetical[2], displayName: parenthetical[1] });
   }
-  return [...models.values()];
+  return { models: [...models.values()], variantSlugs };
+}
+
+export function parseAgyModelsOutput(output: string): ModelInfo[] {
+  return parseAgyCatalog(output).models;
 }
 
 export interface AgyStreamEvent {
@@ -164,14 +207,19 @@ class AgySession implements HarnessAgentSession {
   private active?: AgyTurn;
   private stderr = '';
 
-  constructor(private readonly file: string, private readonly config: HarnessSessionConfig, private readonly onDispose: () => void) {}
+  constructor(
+    private readonly file: string,
+    private readonly config: HarnessSessionConfig,
+    private readonly launchModelId: string,
+    private readonly onDispose: () => void,
+  ) {}
 
   get modelId() { return this.config.modelId; }
   get effort() { return this.config.effort; }
 
   private launch(): NonNullable<AgySession['child']> {
     const child = spawnHarness({ file: this.file, args: [] }, [
-      '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', this.modelId, '--effort', this.effort,
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', this.launchModelId, '--effort', this.effort,
     ], this.config.cwd);
     this.child = child;
     this.stderr = '';
@@ -288,11 +336,12 @@ export class AntigravityAdapter implements HarnessAdapter {
   readonly name = 'Google Antigravity';
   readonly shortName = 'Antigravity';
   private readonly sessions = new Set<AgySession>();
+  private variantSlugs = new Map<string, Partial<Record<EffortLevel, string>>>();
 
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
     const binaryPath = findAgy();
     const base = { id: this.id, name: this.name, shortName: this.shortName, binaryPath, checkedAt: Date.now() } as const;
-    if (!binaryPath) return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: PREVIEW_MODELS };
+    if (!binaryPath) return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
 
     const command = { file: binaryPath, args: [] };
     const timeout = options?.timeoutMs ?? 15_000;
@@ -300,18 +349,27 @@ export class AntigravityAdapter implements HarnessAdapter {
       runHarnessCommand(command, ['--version'], timeout), runHarnessCommand(command, ['models'], timeout),
     ]);
     const version = versionResult.status === 'fulfilled' ? versionResult.value.trim() : undefined;
-    const models = modelResult.status === 'fulfilled' ? parseAgyModelsOutput(modelResult.value) : [];
+    const catalog = modelResult.status === 'fulfilled' ? parseAgyCatalog(modelResult.value) : null;
+    const models = catalog?.models ?? [];
     if (!models.length) {
       const error = modelResult.status === 'rejected' ? String(modelResult.reason) : 'Antigravity returned no model identifiers';
-      return { ...base, version, availability: 'error', error, models: PREVIEW_MODELS };
+      return { ...base, version, availability: 'error', error, models: [] };
     }
+    this.variantSlugs = catalog!.variantSlugs;
     return { ...base, version, availability: 'ready', models };
+  }
+
+  private resolveLaunchModelId(modelId: string, effort: EffortLevel): string {
+    const variants = this.variantSlugs.get(modelId);
+    if (!variants) return modelId;
+    return variants[effort] ?? Object.values(variants)[0] ?? modelId;
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
     const file = findAgy();
     if (!file) throw new Error('Antigravity executable not found');
-    const session = new AgySession(file, config, () => this.sessions.delete(session));
+    const launchModelId = this.resolveLaunchModelId(config.modelId, config.effort);
+    const session = new AgySession(file, config, launchModelId, () => this.sessions.delete(session));
     this.sessions.add(session);
     return session;
   }

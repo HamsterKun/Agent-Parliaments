@@ -1,16 +1,58 @@
 import { CONTROL_BLOCK_FENCE, VOTE_BLOCK_FENCE } from '../../shared/protocol';
-import type { MemberConfig, ParliamentMessage, ParliamentSession } from '../../shared/types';
+import type { ChatAttachment, MemberConfig, ParliamentMessage, ParliamentSession } from '../../shared/types';
 
 type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize';
 
+export function collectSessionAttachments(session: ParliamentSession): ChatAttachment[] {
+  const seen = new Map<string, ChatAttachment>();
+  for (const message of session.messages) {
+    if (message.senderType !== 'user' || !message.attachments?.length) continue;
+    for (const att of message.attachments) {
+      if (!seen.has(att.id)) {
+        seen.set(att.id, att);
+      }
+    }
+  }
+  return [...seen.values()];
+}
+
+function formatAttachmentsSection(attachments: ChatAttachment[]): string {
+  if (!attachments.length) return '';
+  const blocks = attachments.map((att, index) => {
+    const sizeKb = Math.max(1, Math.round(att.size / 1024));
+    const header = [
+      `## Attachment ${index + 1}: ${att.name}`,
+      `- Kind: ${att.kind} (${att.mimeType}, ~${sizeKb} KB)`,
+      `- Local path: ${att.path}`,
+    ];
+    if (att.extractedText) {
+      header.push(
+        att.truncated ? '- Note: extracted text below is truncated; inspect local path for full file.' : '',
+        '```text',
+        att.extractedText,
+        '```',
+      );
+    } else if (att.kind === 'image') {
+      header.push('- Note: image file provided; inspect attached image or read local path.');
+    } else if (att.kind === 'video') {
+      header.push('- Note: video file provided at local path; inspect directly if your runtime supports video.');
+    }
+    return header.filter(Boolean).join('\n');
+  });
+  return `# Attachments\n${blocks.join('\n\n')}`;
+}
+
 function brief(session: ParliamentSession, task: Task): string {
-  const interjections = session.messages.filter(message => message.senderType === 'user')
+  const interjections = session.messages
+    .filter(message => message.senderType === 'user' && message.content.trim())
     .map(message => message.content);
+  const attachments = formatAttachmentsSection(collectSessionAttachments(session));
   return [
     `Parliament task: ${task}\nRound: ${session.currentRound}`,
     `# Topic\n${session.topic}`,
     `# Acceptance criteria\n${session.acceptanceCriteria || '(none supplied)'}`,
     interjections.length ? `# User interjections (oldest first)\n${interjections.join('\n\n')}` : '',
+    attachments,
   ].filter(Boolean).join('\n\n');
 }
 

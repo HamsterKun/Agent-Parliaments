@@ -26,9 +26,7 @@ export class ClaudeStubAdapter extends StubAdapter {
   readonly name = 'Claude Code';
   readonly shortName = 'Claude';
   protected readonly command = 'claude';
-  protected readonly models: ModelInfo[] = [
-    { id: 'claude-opus-5-5', displayName: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-  ];
+  protected readonly models: ModelInfo[] = [];
 }
 
 export class DeepSeekStubAdapter extends StubAdapter {
@@ -36,7 +34,5 @@ export class DeepSeekStubAdapter extends StubAdapter {
   readonly name = 'DeepSeek Harness';
   readonly shortName = 'DeepSeek';
   protected readonly command = 'dsh';
-  protected readonly models: ModelInfo[] = [
-    { id: 'deepseek-r2', displayName: 'DeepSeek R2', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-  ];
+  protected readonly models: ModelInfo[] = [];
 }

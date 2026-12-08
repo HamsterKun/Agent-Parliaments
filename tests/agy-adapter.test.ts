@@ -72,8 +72,15 @@ describe('Antigravity adapter', () => {
     ]);
     expect(parseAgyModelsOutput('│ Display Name │ Model ID │ Effort │\n│ Neon │ gemini-4-neon │ low, high │'))
       .toMatchObject([{ id: 'gemini-4-neon', displayName: 'Neon', efforts: ['low', 'high'] }]);
-    expect(parseAgyModelsOutput('gemini-4-neon-xhigh  Gemini 4 Neon (XHigh)'))
-      .toMatchObject([{ id: 'gemini-4-neon-xhigh', efforts: ['xhigh'], defaultEffort: 'xhigh' }]);
+    expect(parseAgyModelsOutput([
+      'gemini-4-neon-high\tGemini 4 Neon (High)',
+      'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+      'gemini-4-neon-low\tGemini 4 Neon (Low)',
+      'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+    ].join('\n'))).toMatchObject([
+      { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' },
+      { id: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)', efforts: ['low', 'medium', 'high'] },
+    ]);
     expect(parseAgyModelsOutput('Available models:\n- gemini-3.8-flash — Flash\n* Neon (gemini-4-neon)\nAPI credentials required'))
       .toMatchObject([{ id: 'gemini-3.8-flash', displayName: 'Flash' }, { id: 'gemini-4-neon', displayName: 'Neon' }]);
     expect(parseAgyModelsOutput('Please sign in first.')).toEqual([]);
@@ -91,20 +98,31 @@ describe('Antigravity adapter', () => {
     expect(parseAgyStreamLine('{"event":"done","response":"final answer"}')).toMatchObject({ done: true, response: 'final answer' });
   });
 
-  it('shows preview models when missing and uses the installed CLI catalog when present', async () => {
+  it('returns no candidate models when missing and uses the installed CLI catalog when present', async () => {
     vi.mocked(existingExecutable).mockReturnValue(undefined);
     vi.mocked(findOnPath).mockReturnValue(undefined);
     await expect(adapter.probe()).resolves.toMatchObject({
-      availability: 'missing', installHint: expect.stringContaining('install.ps1'), models: [
-        { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high'] }, { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] },
-      ],
+      availability: 'missing', installHint: expect.stringContaining('install.ps1'), models: [],
     });
     vi.mocked(existingExecutable).mockReturnValue(process.execPath);
-    vi.mocked(runHarnessCommand).mockResolvedValueOnce('agy 1.2.3\n').mockResolvedValueOnce('  gemini-live-pro\n');
+    vi.mocked(runHarnessCommand)
+      .mockResolvedValueOnce('agy 1.5.25\n')
+      .mockResolvedValueOnce('gemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n');
     await expect(adapter.probe()).resolves.toMatchObject({
-      availability: 'ready', version: 'agy 1.2.3', models: [{ id: 'gemini-live-pro' }],
+      availability: 'ready',
+      version: 'agy 1.5.25',
+      models: [{ id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', efforts: ['low', 'xhigh'] }],
     });
     expect(vi.mocked(runHarnessCommand).mock.calls.map(([, args]) => args)).toEqual([['--version'], ['models']]);
+    const handle = await adapter.createSession({
+      sessionKey: 's', memberId: 'm', memberName: 'Antigravity', modelId: 'gemini-4-neon', effort: 'xhigh',
+      cwd: process.cwd(), sandbox: 'read-only', systemInstructions: '',
+    });
+    await handle.sendTurn('ping');
+    expect(spawnHarness).toHaveBeenCalledWith({ file: process.execPath, args: [] }, [
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', 'gemini-4-neon-xhigh', '--effort', 'xhigh',
+    ], process.cwd());
+    await handle.dispose();
   });
 
   it('keeps stdin open and injects system instructions on only the first turn', async () => {

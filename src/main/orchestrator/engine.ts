@@ -3,14 +3,16 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
+  ChatAttachment, CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
   ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
 } from '../../shared/types';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
 import { parseMemberVote, parseModeratorDecision } from './parser';
-import { blindDraftPrompt, critiquePrompt, finalizePrompt, moderatorPrompt, systemInstructions, votePrompt } from './prompts';
+import {
+  blindDraftPrompt, collectSessionAttachments, critiquePrompt, finalizePrompt, moderatorPrompt, systemInstructions, votePrompt,
+} from './prompts';
 
 interface Pause {
   from: ParliamentPhase;
@@ -23,6 +25,7 @@ interface Run {
   session: ParliamentSession;
   abort: AbortController;
   agents: Map<string, Promise<HarnessAgentSession>>;
+  sentAttachments: Map<string, Set<string>>;
   work: Promise<void>;
   userRevision: number;
   pause?: Pause;
@@ -148,6 +151,12 @@ export class ParliamentOrchestrator {
         role: m.role.trim() || '评审专家',
         isModerator: Boolean(m.isModerator),
         sandbox: m.sandbox,
+        apiConfig: m.apiConfig
+          ? {
+              baseUrl: m.apiConfig.baseUrl.trim(),
+              apiKey: m.apiConfig.apiKey.trim(),
+            }
+          : undefined,
         customInstructions: m.customInstructions?.trim() || undefined,
       }));
 
@@ -188,7 +197,8 @@ export class ParliamentOrchestrator {
   async dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     const content = input.message.trim();
-    if (!content) throw new Error('请输入议题或指令内容');
+    const attachments = input.attachments?.length ? input.attachments : undefined;
+    if (!content && !attachments?.length) throw new Error('请输入议题或添加附件后再发送');
 
     if (input.acceptanceCriteria !== undefined) {
       session.acceptanceCriteria = input.acceptanceCriteria.trim();
@@ -200,17 +210,21 @@ export class ParliamentOrchestrator {
       session.maxRounds = input.maxRounds;
     }
 
+    const effectiveTopic =
+      content || `分析附件：${attachments!.map((att) => att.name).join('、')}`;
+
     // Case 1: Idle room -> set topic, append user prompt, validate roster, and start council!
     if (session.phase === 'idle') {
       if (session.members.length < 2) {
         throw new Error('请先在右侧「议会席位」中至少添加 2 位成员（1 位主持 + 至少 1 位成员）后再发布任务');
       }
+      this.validateMembersForRun(session);
       if (!session.members.some((m) => m.id === session.moderatorId)) {
         session.moderatorId = session.members[0].id;
         session.members = session.members.map((m, i) => ({ ...m, isModerator: i === 0 }));
       }
-      session.topic = content;
-      this.addMessage(session, 'user', content);
+      session.topic = effectiveTopic;
+      this.addMessage(session, 'user', content, attachments);
       this.sync(session);
       return this.startSession(session.id);
     }
@@ -220,7 +234,8 @@ export class ParliamentOrchestrator {
       if (session.members.length < 2) {
         throw new Error('请先在右侧「议会席位」中至少配置 2 位成员后再继续打磨');
       }
-      if (!session.topic) session.topic = content;
+      this.validateMembersForRun(session);
+      if (!session.topic) session.topic = effectiveTopic;
       session.error = undefined;
       session.stopReason = undefined;
       session.completedAt = undefined;
@@ -230,14 +245,14 @@ export class ParliamentOrchestrator {
       } else if (session.currentRound > 0) {
         session.currentRound += 1;
       }
-      this.addMessage(session, 'user', content);
+      this.addMessage(session, 'user', content, attachments);
       this.sync(session);
       this.launch(session);
       return structuredClone(session);
     }
 
     // Case 3: Running or Paused -> standard live interjection
-    return this.interjectSession(sessionId, content);
+    return this.interjectSession(sessionId, content, attachments);
   }
 
   async startSession(sessionId: string): Promise<ParliamentSession> {
@@ -248,6 +263,7 @@ export class ParliamentOrchestrator {
     if (session.members.length < 2 || !session.members.some((m) => m.id === session.moderatorId)) {
       throw new Error('请先在右侧「议会席位」配置至少 2 位成员并指定主持 Agent');
     }
+    this.validateMembersForRun(session);
     if (!this.runs.has(sessionId) && session.phase !== 'paused' && !terminalPhases.has(session.phase)) {
       this.launch(session);
     }
@@ -279,14 +295,19 @@ export class ParliamentOrchestrator {
     return this.endEarly(sessionId, true, 'force_finalized');
   }
 
-  async interjectSession(sessionId: string, message: string): Promise<ParliamentSession> {
+  async interjectSession(
+    sessionId: string,
+    message: string,
+    attachments?: ChatAttachment[],
+  ): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     const content = message.trim();
-    if (!content) throw new Error('An interjection cannot be empty');
+    const list = attachments?.length ? attachments : undefined;
+    if (!content && !list?.length) throw new Error('An interjection cannot be empty');
     const run = this.runs.get(sessionId);
     if (terminalPhases.has(session.phase) || run?.abort.signal.aborted) return structuredClone(session);
     if (run) run.userRevision++;
-    this.addMessage(session, 'user', content);
+    this.addMessage(session, 'user', content, list);
     if (run?.pause?.waitingForUser) this.resume(run);
     else if (!run && session.phase === 'paused') this.launch(session);
     return structuredClone(session);
@@ -312,7 +333,9 @@ export class ParliamentOrchestrator {
       message.error = 'Turn interrupted by a previous shutdown';
       message.completedAt = Date.now();
     }
-    const run: Run = { session, abort: new AbortController(), agents: new Map(), userRevision: 0, work: Promise.resolve() };
+    const run: Run = {
+      session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+    };
     setMaxListeners(0, run.abort.signal);
     this.runs.set(session.id, run);
     run.work = Promise.resolve().then(() => this.run(run)).catch(async error => {
@@ -474,13 +497,27 @@ export class ParliamentOrchestrator {
     return votes.every(vote => vote.verdict === 'approve' && vote.blockingObjections.length === 0);
   }
 
+  private validateMembersForRun(session: ParliamentSession): void {
+    for (const member of session.members) {
+      if (member.harnessId === 'custom-api') {
+        if (!member.apiConfig?.baseUrl?.trim()) {
+          throw new Error(`请先在右侧为席位「${member.displayName}」填写自定义 API 地址`);
+        }
+        if (!member.modelId?.trim()) {
+          throw new Error(`请先在右侧为席位「${member.displayName}」选择或填写模型名称`);
+        }
+      }
+    }
+  }
+
   private getAgent(run: Run, member: MemberConfig): Promise<HarnessAgentSession> {
     let pending = run.agents.get(member.id);
     if (!pending) {
       const { session } = run;
       pending = this.registry.getAdapter(member.harnessId).createSession({
         sessionKey: session.id, memberId: member.id, memberName: member.displayName, modelId: member.modelId,
-        effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, systemInstructions: systemInstructions(member),
+        effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, apiConfig: member.apiConfig,
+        systemInstructions: systemInstructions(member),
       });
       run.agents.set(member.id, pending);
     }
@@ -503,6 +540,9 @@ export class ParliamentOrchestrator {
 
     let agent: Promise<HarnessAgentSession> | undefined;
     const streaming = () => message.streaming && !signal.aborted;
+    const allAttachments = collectSessionAttachments(session);
+    const sentSet = run.sentAttachments.get(member.id) ?? new Set<string>();
+    const unsentAttachments = allAttachments.filter(att => !sentSet.has(att.id));
     try {
       signal.throwIfAborted();
       agent = this.getAgent(run, member);
@@ -524,9 +564,11 @@ export class ParliamentOrchestrator {
             message.toolEvents.push(activity);
             this.publish(session, { type: 'tool_activity', sessionId: session.id, messageId: message.id, activity });
           },
-        }, signal);
+        }, signal, unsentAttachments);
       });
       const result = await withAbort(operation, signal);
+      for (const att of unsentAttachments) sentSet.add(att.id);
+      run.sentAttachments.set(member.id, sentSet);
       message.content = result.text || message.content;
       message.thinking = result.thinking || message.thinking;
       if (result.toolEvents.length) message.toolEvents = result.toolEvents;
@@ -535,7 +577,10 @@ export class ParliamentOrchestrator {
       message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
       if (!signal.aborted && agent) {
         await Promise.allSettled([agent.then(handle => handle.dispose())]);
-        if (run.agents.get(member.id) === agent) run.agents.delete(member.id);
+        if (run.agents.get(member.id) === agent) {
+          run.agents.delete(member.id);
+          run.sentAttachments.delete(member.id);
+        }
       }
     } finally {
       message.streaming = false;
@@ -587,12 +632,17 @@ export class ParliamentOrchestrator {
     return structuredClone(session);
   }
 
-  private addMessage(session: ParliamentSession, senderType: 'system' | 'user', content: string): void {
+  private addMessage(
+    session: ParliamentSession,
+    senderType: 'system' | 'user',
+    content: string,
+    attachments?: ChatAttachment[],
+  ): void {
     const now = Date.now();
     const message: ParliamentMessage = {
       id: randomUUID(), sessionId: session.id, phase: session.phase, round: session.currentRound,
       senderType, senderName: senderType === 'user' ? 'User' : 'Parliament', content, thinking: '',
-      toolEvents: [], streaming: false, createdAt: now, completedAt: now,
+      toolEvents: [], attachments: attachments?.length ? attachments : undefined, streaming: false, createdAt: now, completedAt: now,
     };
     session.messages.push(message);
     this.save(session);

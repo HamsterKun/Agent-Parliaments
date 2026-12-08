@@ -1,4 +1,9 @@
-export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'mock';
+export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'custom-api';
+
+export interface CustomApiConfig {
+  baseUrl: string;
+  apiKey: string;
+}
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -18,6 +23,7 @@ export interface HarnessStatus {
   id: HarnessId;
   name: string;
   shortName: string;
+  description?: string;
   availability: HarnessAvailability;
   binaryPath?: string;
   version?: string;
@@ -36,6 +42,7 @@ export interface MemberConfig {
   role: string;
   isModerator: boolean;
   sandbox: SandboxMode;
+  apiConfig?: CustomApiConfig;
   customInstructions?: string;
 }
 
@@ -69,6 +76,27 @@ export interface ToolActivity {
   timestamp: number;
 }
 
+export type AttachmentKind = 'image' | 'video' | 'document';
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  path: string;
+  mimeType: string;
+  kind: AttachmentKind;
+  size: number;
+  previewDataUrl?: string;
+  extractedText?: string;
+  truncated?: boolean;
+}
+
+export interface AttachmentStageInput {
+  filePath?: string;
+  name?: string;
+  mimeType?: string;
+  dataBase64?: string;
+}
+
 export interface ParliamentMessage {
   id: string;
   sessionId: string;
@@ -84,6 +112,7 @@ export interface ParliamentMessage {
   content: string;
   thinking: string;
   toolEvents: ToolActivity[];
+  attachments?: ChatAttachment[];
   vote?: MemberVote;
   streaming?: boolean;
   error?: string;
@@ -146,6 +175,7 @@ export interface UpdateParliamentInput {
 
 export interface DispatchPromptInput {
   message: string;
+  attachments?: ChatAttachment[];
   acceptanceCriteria?: string;
   workspaceDir?: string;
   maxRounds?: number;

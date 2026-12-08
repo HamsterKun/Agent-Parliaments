@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  ChatAttachment,
   CreateParliamentInput,
   DispatchPromptInput,
   HarnessId,
@@ -33,7 +34,11 @@ interface ParliamentUIState {
   pauseSession: (sessionId: string) => Promise<void>;
   resumeSession: (sessionId: string) => Promise<void>;
   stopSession: (sessionId: string, reason?: string) => Promise<void>;
-  interjectSession: (sessionId: string, message: string) => Promise<void>;
+  interjectSession: (
+    sessionId: string,
+    message: string,
+    attachments?: ChatAttachment[],
+  ) => Promise<void>;
   forceFinalizeSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   setCreateModalOpen: (open: boolean) => void;
@@ -214,9 +219,9 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     }
   },
 
-  interjectSession: async (sessionId, message) => {
+  interjectSession: async (sessionId, message, attachments) => {
     try {
-      const session = await window.parliaments.interjectSession(sessionId, message);
+      const session = await window.parliaments.interjectSession(sessionId, message, attachments);
       set((state) => ({ sessions: upsertSession(state.sessions, session) }));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });

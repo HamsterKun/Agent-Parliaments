@@ -1,4 +1,6 @@
 import type {
+  ChatAttachment,
+  CustomApiConfig,
   EffortLevel,
   HarnessId,
   HarnessStatus,
@@ -14,6 +16,7 @@ export interface HarnessSessionConfig {
   effort: EffortLevel;
   cwd: string;
   sandbox: SandboxMode;
+  apiConfig?: CustomApiConfig;
   systemInstructions: string;
 }
 
@@ -34,7 +37,12 @@ export interface HarnessAgentSession {
   readonly harnessId: HarnessId;
   readonly modelId: string;
   readonly effort: EffortLevel;
-  sendTurn(prompt: string, callbacks?: TurnCallbacks, signal?: AbortSignal): Promise<TurnResult>;
+  sendTurn(
+    prompt: string,
+    callbacks?: TurnCallbacks,
+    signal?: AbortSignal,
+    attachments?: ChatAttachment[],
+  ): Promise<TurnResult>;
   interrupt(): Promise<void>;
   dispose(): Promise<void>;
 }

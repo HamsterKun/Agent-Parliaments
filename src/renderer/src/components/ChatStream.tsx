@@ -5,18 +5,33 @@ import {
   ChevronDown,
   ChevronRight,
   Crown,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Film,
   Flag,
   FolderOpen,
+  Image as ImageIcon,
+  Paperclip,
   Pause,
   Play,
+  Presentation,
   Repeat,
   ShieldAlert,
   Sparkles,
   Square,
   Target,
   Terminal,
+  Upload,
+  X,
 } from 'lucide-react';
-import type { ParliamentMessage, ParliamentPhase, ParliamentSession } from '@shared/types';
+import type {
+  AttachmentStageInput,
+  ChatAttachment,
+  ParliamentMessage,
+  ParliamentPhase,
+  ParliamentSession,
+} from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
@@ -48,7 +63,133 @@ const STARTER_PROMPTS = [
   },
 ];
 
-const MessageRow: React.FC<{ msg: ParliamentMessage }> = ({ msg }) => {
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getFileExt(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot >= 0 ? name.slice(dot + 1).toUpperCase() : 'FILE';
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      resolve(result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function docIconForExt(ext: string) {
+  if (ext === 'PPTX' || ext === 'PPT') return <Presentation className="w-4 h-4 text-orange-500" />;
+  if (ext === 'XLSX' || ext === 'XLS' || ext === 'CSV') {
+    return <FileSpreadsheet className="w-4 h-4 text-emerald-600" />;
+  }
+  if (['JSON', 'JSONL', 'HTML', 'HTM', 'XML', 'YAML', 'YML', 'TS', 'TSX', 'JS', 'JSX', 'PY'].includes(ext)) {
+    return <FileCode2 className="w-4 h-4 text-sky-600" />;
+  }
+  if (ext === 'PDF') return <FileText className="w-4 h-4 text-rose-600" />;
+  if (ext === 'DOCX' || ext === 'DOC') return <FileText className="w-4 h-4 text-blue-600" />;
+  return <FileText className="w-4 h-4 text-zinc-500" />;
+}
+
+const AttachmentCard: React.FC<{
+  att: ChatAttachment;
+  removable?: boolean;
+  onRemove?: () => void;
+  onPreviewImage?: (att: ChatAttachment) => void;
+}> = ({ att, removable, onRemove, onPreviewImage }) => {
+  const ext = getFileExt(att.name);
+
+  if (att.kind === 'image' && att.previewDataUrl) {
+    return (
+      <div className="group/att relative shrink-0 rounded-xl overflow-hidden border border-zinc-200/90 bg-zinc-100 w-16 h-16 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => onPreviewImage?.(att)}
+          title={`${att.name} (${formatFileSize(att.size)}) — 点击查看大图`}
+          className="w-full h-full block cursor-pointer"
+        >
+          <img
+            src={att.previewDataUrl}
+            alt={att.name}
+            className="w-full h-full object-cover"
+          />
+        </button>
+        {removable && onRemove && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove();
+            }}
+            title="移除附件"
+            className="absolute top-1 right-1 w-4 h-4 rounded-full bg-zinc-900/75 hover:bg-zinc-900 text-white flex items-center justify-center opacity-0 group-hover/att:opacity-100 transition-opacity cursor-pointer"
+          >
+            <X className="w-2.5 h-2.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="group/att relative inline-flex items-center gap-2 max-w-[220px] rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50/90 px-2.5 py-1.5 transition-colors shadow-2xs"
+    >
+      <button
+        type="button"
+        onClick={() => void window.parliaments.openPath(att.path)}
+        title={`${att.name}\n${att.path}\n点击使用系统默认程序打开`}
+        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+      >
+        <div className="w-7 h-7 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0">
+          {att.kind === 'video' ? (
+            <Film className="w-4 h-4 text-violet-600" />
+          ) : att.kind === 'image' ? (
+            <ImageIcon className="w-4 h-4 text-blue-600" />
+          ) : (
+            docIconForExt(ext)
+          )}
+        </div>
+        <div className="min-w-0">
+          <div className="text-[11.5px] font-medium text-zinc-800 truncate">{att.name}</div>
+          <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+            <span>{ext}</span>
+            <span>·</span>
+            <span>{formatFileSize(att.size)}</span>
+            {att.extractedText && <span className="text-emerald-600 font-sans">已解析</span>}
+          </div>
+        </div>
+      </button>
+
+      {removable && onRemove && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          title="移除附件"
+          className="p-0.5 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/70 transition-colors cursor-pointer shrink-0"
+        >
+          <X className="w-3 h-3" />
+        </button>
+      )}
+    </div>
+  );
+};
+
+const MessageRow: React.FC<{
+  msg: ParliamentMessage;
+  onPreviewImage: (att: ChatAttachment) => void;
+}> = ({ msg, onPreviewImage }) => {
   const [thinkingOpen, setThinkingOpen] = useState(Boolean(msg.streaming && !msg.content));
   const [toolsOpen, setToolsOpen] = useState(false);
 
@@ -74,12 +215,19 @@ const MessageRow: React.FC<{ msg: ParliamentMessage }> = ({ msg }) => {
   if (msg.senderType === 'user') {
     return (
       <div className="flex justify-end py-1.5">
-        <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F4F5F7] border border-zinc-200/80 px-4 py-3">
-          <div className="text-[10.5px] font-medium text-zinc-500 mb-1 flex items-center justify-between gap-4">
+        <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F4F5F7] border border-zinc-200/80 px-4 py-3 space-y-2">
+          <div className="text-[10.5px] font-medium text-zinc-500 flex items-center justify-between gap-4">
             <span>你的指令</span>
             {msg.round > 0 && <span className="font-mono text-zinc-400">R{msg.round}</span>}
           </div>
-          <MarkdownView content={msg.content} />
+          {msg.attachments && msg.attachments.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {msg.attachments.map((att) => (
+                <AttachmentCard key={att.id} att={att} onPreviewImage={onPreviewImage} />
+              ))}
+            </div>
+          )}
+          {msg.content.trim() && <MarkdownView content={msg.content} />}
         </div>
       </div>
     );
@@ -93,7 +241,7 @@ const MessageRow: React.FC<{ msg: ParliamentMessage }> = ({ msg }) => {
       <div className="flex items-start gap-3.5">
         {/* Official Brand Logo Avatar */}
         <HarnessLogo
-          harnessId={msg.harnessId ?? 'mock'}
+          harnessId={msg.harnessId ?? 'custom-api'}
           size="md"
           className={`mt-0.5 ${msg.streaming ? 'ring-2 ring-zinc-900/15' : ''}`}
         />
@@ -252,6 +400,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   } = useParliamentStore();
 
   const [input, setInput] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [stagingFiles, setStagingFiles] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null);
   const [showCriteria, setShowCriteria] = useState(Boolean(session.acceptanceCriteria));
   const [criteriaDraft, setCriteriaDraft] = useState(session.acceptanceCriteria);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -260,12 +412,17 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const dragCounterRef = useRef(0);
 
   useEffect(() => {
     setTitleDraft(session.title);
     setCriteriaDraft(session.acceptanceCriteria);
     setShowCriteria(Boolean(session.acceptanceCriteria));
   }, [session.id, session.title, session.acceptanceCriteria]);
+
+  useEffect(() => {
+    setPendingAttachments([]);
+  }, [session.id]);
 
   const lastMsg = session.messages[session.messages.length - 1];
   useEffect(() => {
@@ -283,6 +440,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     session.phase === 'completed' || session.phase === 'stopped' || session.phase === 'error';
   const phaseVisual = PHASE_VISUAL[session.phase];
   const rosterReady = session.members.length >= 2;
+  const unconfiguredCustomApi = session.members.find(
+    (m) => m.harnessId === 'custom-api' && (!m.apiConfig?.baseUrl?.trim() || !m.modelId?.trim()),
+  );
 
   const handleTitleCommit = async () => {
     setEditingTitle(false);
@@ -307,16 +467,99 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     await updateSession(session.id, { maxRounds: next });
   };
 
+  const handlePickFiles = async () => {
+    if (stagingFiles) return;
+    setStagingFiles(true);
+    try {
+      const picked = await window.parliaments.selectFiles();
+      if (picked.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...picked]);
+      }
+    } finally {
+      setStagingFiles(false);
+    }
+  };
+
+  const stageDomFiles = async (files: File[]) => {
+    if (!files.length || stagingFiles) return;
+    setStagingFiles(true);
+    try {
+      const inputs: AttachmentStageInput[] = [];
+      for (const file of files) {
+        const localPath = window.parliaments.getFilePath(file);
+        if (localPath) {
+          inputs.push({ filePath: localPath, name: file.name, mimeType: file.type });
+        } else {
+          const dataBase64 = await fileToBase64(file);
+          const fallbackExt = file.type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'bin';
+          inputs.push({
+            name: file.name || `pasted-${Date.now()}.${fallbackExt}`,
+            mimeType: file.type,
+            dataBase64,
+          });
+        }
+      }
+      const staged = await window.parliaments.stageAttachments(inputs);
+      if (staged.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...staged]);
+      }
+    } finally {
+      setStagingFiles(false);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files ?? []);
+    if (files.length > 0) {
+      e.preventDefault();
+      void stageDomFiles(files);
+    }
+  };
+
+  const handleDragEnter = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragCounterRef.current += 1;
+    setDragActive(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    dragCounterRef.current = 0;
+    setDragActive(false);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void stageDomFiles(files);
+    }
+  };
+
   const handleSend = async () => {
     const trimmed = input.trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && pendingAttachments.length === 0) || sending || stagingFiles) return;
     setSending(true);
     try {
       await dispatchPrompt(session.id, {
         message: trimmed,
+        attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
         acceptanceCriteria: showCriteria ? criteriaDraft : undefined,
       });
       setInput('');
+      setPendingAttachments([]);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
@@ -342,7 +585,24 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           : '发送引导';
 
   return (
-    <section className="flex-1 min-w-0 flex flex-col h-full bg-white">
+    <section
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative flex-1 min-w-0 flex flex-col h-full bg-white"
+    >
+      {dragActive && (
+        <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-zinc-400 bg-white/90 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <div className="w-12 h-12 rounded-2xl bg-zinc-100 border border-zinc-200 flex items-center justify-center text-zinc-700">
+            <Upload className="w-5 h-5" />
+          </div>
+          <div className="text-sm font-semibold text-zinc-900">松开即可添加附件</div>
+          <div className="text-xs text-zinc-500">
+            支持图片、视频及 docx / pptx / xlsx / pdf / md / html / json 等文档
+          </div>
+        </div>
+      )}
       {/* Subtle Clean Sheet Header */}
       <header className="h-12 px-6 border-b border-zinc-100 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -437,23 +697,34 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           {session.messages.length === 0 ? (
             /* Airy Empty Chamber Canvas (inspired by Codex Desktop) */
             <div className="py-12 flex flex-col items-center text-center">
-              {session.members.length > 0 ? (
-                <div className="flex items-center -space-x-1.5 mb-5">
-                  {session.members.map((m) => (
-                    <HarnessLogo
-                      key={m.id}
-                      harnessId={m.harnessId}
-                      size="lg"
-                      className="ring-2 ring-white"
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 mb-5">
-                  <Sparkles className="w-3 h-3" />
-                  请先在右侧「议会席位」添加至少 2 位成员
-                </div>
-              )}
+              <div className="flex items-center -space-x-1.5 mb-5">
+                {session.members.map((m) => (
+                  <HarnessLogo
+                    key={m.id}
+                    harnessId={m.harnessId}
+                    size="lg"
+                    className="ring-2 ring-white"
+                  />
+                ))}
+                {Array.from({ length: Math.max(0, 2 - session.members.length) }).map((_, idx) => (
+                  <div
+                    key={`placeholder-${idx}`}
+                    title="待添加议会成员"
+                    className="w-11 h-11 rounded-2xl border-[1.5px] border-dashed border-zinc-300 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center ring-2 ring-white shrink-0 select-none"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" aria-hidden="true">
+                      <path
+                        d="M9.5 9.25a2.75 2.75 0 0 1 5.25 1.1c0 1.65-2.25 2.15-2.25 3.65"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="12.5" cy="17.5" r="1.05" fill="currentColor" />
+                    </svg>
+                  </div>
+                ))}
+              </div>
 
               <h3 className="text-[24px] font-semibold tracking-tight text-zinc-900">
                 我们要一起打磨什么？
@@ -474,7 +745,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                       {m.isModerator && <Crown className="w-3 h-3 text-amber-600" />}
                       <span className="text-zinc-800 font-medium">{m.displayName}</span>
                       <span className="font-mono text-[10.5px] text-zinc-400">
-                        {m.modelId} · {EFFORT_SHORT[m.effort]}
+                        {m.modelId || '待配置模型'}
+                        {m.harnessId !== 'custom-api' ? ` · ${EFFORT_SHORT[m.effort]}` : ''}
                       </span>
                     </div>
                   ))}
@@ -506,7 +778,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           ) : (
             <div>
               {session.messages.map((msg) => (
-                <MessageRow key={msg.id} msg={msg} />
+                <MessageRow key={msg.id} msg={msg} onPreviewImage={setLightboxImage} />
               ))}
 
               {session.phase === 'completed' && (
@@ -565,6 +837,27 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           )}
 
+          {(pendingAttachments.length > 0 || stagingFiles) && (
+            <div className="px-3.5 pt-3 pb-1 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50/50">
+              {pendingAttachments.map((att) => (
+                <AttachmentCard
+                  key={att.id}
+                  att={att}
+                  removable
+                  onPreviewImage={setLightboxImage}
+                  onRemove={() =>
+                    setPendingAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                  }
+                />
+              ))}
+              {stagingFiles && (
+                <span className="text-[11px] text-zinc-400 animate-pulse px-1">
+                  正在读取并解析附件...
+                </span>
+              )}
+            </div>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={session.messages.length === 0 ? 3 : 2}
@@ -575,28 +868,39 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             placeholder={
               session.phase === 'idle'
-                ? '随心输入议题或项目目标（Enter 发布并开议，Shift+Enter 换行）...'
+                ? '输入议题或拖入/粘贴图片、视频、文档（Enter 发布并开议，Shift+Enter 换行）...'
                 : isTerminal
-                  ? '输入新的修改意见或追加需求，唤醒议会继续打磨...'
+                  ? '输入新的修改意见或追加附件，唤醒议会继续打磨...'
                   : session.phase === 'paused'
-                    ? '输入你的拍板决定或补充信息，发送后自动继续讨论...'
-                    : '随时向议会插话引导、补充约束或纠正方向...'
+                    ? '输入你的拍板决定或补充材料，发送后自动继续讨论...'
+                    : '随时向议会插话引导、补充约束或附加参考材料...'
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
           />
 
-          <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => void handlePickFiles()}
+                disabled={stagingFiles}
+                title="添加图片、视频或文档 (docx / pptx / pdf / md / html / json 等)"
+                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-zinc-600 hover:text-zinc-900 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || '选择工作区目录'}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer min-w-0"
               >
-                <FolderOpen className="w-3 h-3 text-zinc-400" />
-                <span className="font-mono max-w-[170px] truncate">
+                <FolderOpen className="w-3 h-3 text-zinc-400 shrink-0" />
+                <span className="font-mono max-w-[130px] truncate">
                   {formatShortPath(session.workspaceDir)}
                 </span>
               </button>
@@ -605,7 +909,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handleCycleRounds()}
                 title="点击切换最大打磨轮次上限"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
               >
                 <Repeat className="w-3 h-3 text-zinc-400" />
                 <span className="font-mono">上限 {session.maxRounds} 轮</span>
@@ -614,7 +918,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => setShowCriteria((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer shrink-0 ${
                   showCriteria
                     ? 'bg-zinc-900 border-zinc-900 text-white'
                     : 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200/80 text-zinc-600 hover:text-zinc-900'
@@ -625,14 +929,31 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               </button>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 shrink-0">
               {session.phase === 'idle' && !rosterReady && (
-                <span className="text-[11px] text-amber-600">先在右侧配置 ≥2 席</span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 whitespace-nowrap">
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  请至少添加 2 位成员
+                </span>
+              )}
+              {session.phase === 'idle' && rosterReady && unconfiguredCustomApi && (
+                <span
+                  title={`请先在右侧完善「${unconfiguredCustomApi.displayName}」的 API 与模型`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  请完善 API 与模型
+                </span>
               )}
               <button
                 type="button"
                 onClick={() => void handleSend()}
-                disabled={!input.trim() || sending || (session.phase === 'idle' && !rosterReady)}
+                disabled={
+                  (!input.trim() && pendingAttachments.length === 0) ||
+                  sending ||
+                  stagingFiles ||
+                  (session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi)))
+                }
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-medium transition-all cursor-pointer disabled:cursor-not-allowed"
               >
                 <span>{sending ? '发送中...' : sendLabel}</span>
@@ -642,6 +963,36 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           </div>
         </div>
       </div>
+
+      {/* Image Preview Lightbox */}
+      {lightboxImage?.previewDataUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-[2px] flex items-center justify-center p-8"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="relative max-w-[85vw] max-h-[85vh] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={lightboxImage.previewDataUrl}
+              alt={lightboxImage.name}
+              className="max-w-full max-h-[78vh] rounded-2xl shadow-2xl border border-white/15 object-contain bg-zinc-900"
+            />
+            <div className="flex items-center gap-3 text-xs text-zinc-200 bg-zinc-900/85 px-3.5 py-1.5 rounded-full">
+              <span className="truncate max-w-[360px]">{lightboxImage.name}</span>
+              <span className="font-mono text-zinc-400">{formatFileSize(lightboxImage.size)}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="p-0.5 rounded-full hover:bg-white/15 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

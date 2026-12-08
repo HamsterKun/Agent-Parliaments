@@ -1,18 +1,24 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import type {
+  AttachmentStageInput,
+  ChatAttachment,
   CreateParliamentInput,
+  CustomApiConfig,
   DispatchPromptInput,
   HarnessId,
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from '../../shared/types';
+import { fetchCustomApiModels } from '../harnesses/custom-api-adapter';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
+import { ATTACHMENT_DIALOG_FILTERS, type AttachmentManager } from '../storage/attachments';
 
 export function registerIpcHandlers(
   registry: HarnessRegistry,
   orchestrator: ParliamentOrchestrator,
+  attachments: AttachmentManager,
 ): void {
   ipcMain.handle(IPC_CHANNELS.HARNESS_LIST, async () => {
     return registry.listStatuses();
@@ -20,6 +26,10 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.HARNESS_REFRESH, async (_event, harnessId?: HarnessId) => {
     return registry.refresh(harnessId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, async (_event, config: CustomApiConfig) => {
+    return fetchCustomApiModels(config);
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_LIST, async () => {
@@ -69,8 +79,8 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.SESSION_INTERJECT,
-    async (_event, sessionId: string, message: string) => {
-      return orchestrator.interjectSession(sessionId, message);
+    async (_event, sessionId: string, message: string, fileList?: ChatAttachment[]) => {
+      return orchestrator.interjectSession(sessionId, message, fileList);
     },
   );
 
@@ -90,6 +100,32 @@ export function registerIpcHandlers(
       : await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
+  });
+
+  ipcMain.handle(IPC_CHANNELS.DIALOG_SELECT_FILES, async () => {
+    const win = BrowserWindow.getFocusedWindow();
+    const options: Electron.OpenDialogOptions = {
+      properties: ['openFile', 'multiSelections'],
+      filters: ATTACHMENT_DIALOG_FILTERS,
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return [];
+    return attachments.stageMany(result.filePaths.map((filePath) => ({ filePath })));
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.ATTACHMENTS_STAGE,
+    async (_event, items: AttachmentStageInput[]) => {
+      return attachments.stageMany(items ?? []);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_PATH, async (_event, filePath: string) => {
+    if (filePath?.trim()) {
+      await shell.openPath(filePath);
+    }
   });
 }
 

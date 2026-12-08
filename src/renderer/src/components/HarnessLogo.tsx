@@ -81,17 +81,16 @@ const DeepSeekMark: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
-/** Simulator geometric prism mark */
-const SimulatorMark: React.FC<{ className?: string }> = ({ className }) => (
+/** Custom OpenAI-compatible API endpoint mark */
+const CustomApiMark: React.FC<{ className?: string }> = ({ className }) => (
   <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
     <path
-      d="M12 3.2L20 7.8V16.2L12 20.8L4 16.2V7.8L12 3.2Z"
-      stroke="#7C3AED"
-      strokeWidth="1.75"
+      d="M8.5 7.5L4 12L8.5 16.5M15.5 7.5L20 12L15.5 16.5M13.5 5.5L10.5 18.5"
+      stroke="#0D9488"
+      strokeWidth="1.9"
+      strokeLinecap="round"
       strokeLinejoin="round"
-      fill="rgba(124, 58, 237, 0.08)"
     />
-    <path d="M12 3.2V12M12 12L20 7.8M12 12L4 7.8" stroke="#7C3AED" strokeWidth="1.4" />
   </svg>
 );
 
@@ -100,7 +99,7 @@ const CONTAINER_STYLE: Record<HarnessId, string> = {
   antigravity: 'bg-white border-zinc-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.05)]',
   claude: 'bg-[#FFF8F5] border-[#F2DDD4] shadow-[0_1px_2px_rgba(217,119,87,0.08)]',
   deepseek: 'bg-[#F5F8FF] border-[#DBE6FF] shadow-[0_1px_2px_rgba(77,107,254,0.08)]',
-  mock: 'bg-violet-50/80 border-violet-200/80 shadow-[0_1px_2px_rgba(124,58,237,0.08)]',
+  'custom-api': 'bg-teal-50/80 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.08)]',
 };
 
 export const HarnessLogo: React.FC<HarnessLogoProps> = ({
@@ -119,7 +118,7 @@ export const HarnessLogo: React.FC<HarnessLogoProps> = ({
     ) : harnessId === 'deepseek' ? (
       <DeepSeekMark className={iconCls} />
     ) : (
-      <SimulatorMark className={iconCls} />
+      <CustomApiMark className={iconCls} />
     );
 
   return (

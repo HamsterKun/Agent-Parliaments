@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -7,18 +7,25 @@ import {
   ClipboardCheck,
   Copy,
   Crown,
+  Eye,
+  EyeOff,
   FileText,
+  KeyRound,
+  Link2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
 import type {
+  CustomApiConfig,
   EffortLevel,
   HarnessId,
   HarnessStatus,
   MemberConfig,
+  ModelInfo,
   ParliamentSession,
   SandboxMode,
 } from '@shared/types';
@@ -34,19 +41,287 @@ interface ArtifactPanelProps {
 function defaultModelFor(harness: HarnessStatus | undefined): {
   modelId: string;
   effort: EffortLevel;
+  apiConfig?: CustomApiConfig;
 } {
+  if (harness?.id === 'custom-api') {
+    return {
+      modelId: '',
+      effort: 'medium',
+      apiConfig: { baseUrl: '', apiKey: '' },
+    };
+  }
   const first = harness?.models[0];
   return {
     modelId: first?.id ?? 'default',
     effort: first?.defaultEffort ?? first?.efforts[first.efforts.length - 1] ?? 'high',
+    apiConfig: undefined,
   };
 }
+
+function formatApiHost(rawUrl: string | undefined): string {
+  if (!rawUrl?.trim()) return '';
+  try {
+    return new URL(rawUrl.trim()).host;
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+interface MemberTextInputProps {
+  value: string;
+  fallbackValue: string;
+  placeholder?: string;
+  onCommit: (next: string) => void;
+}
+
+const MemberTextInput: React.FC<MemberTextInputProps> = ({
+  value,
+  fallbackValue,
+  placeholder,
+  onCommit,
+}) => {
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => {
+    setDraft((prev) => (prev.trim() === value ? prev : value));
+  }, [value]);
+
+  return (
+    <input
+      type="text"
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        if (next.trim()) {
+          onCommit(next);
+        }
+      }}
+      onBlur={() => {
+        const trimmed = draft.trim();
+        if (!trimmed) {
+          setDraft(fallbackValue);
+          if (fallbackValue !== value) {
+            onCommit(fallbackValue);
+          }
+        } else if (trimmed !== value) {
+          setDraft(trimmed);
+          onCommit(trimmed);
+        }
+      }}
+      className="w-full rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
+    />
+  );
+};
+
+interface CustomApiEditorProps {
+  member: MemberConfig;
+  fetchedModels: ModelInfo[];
+  onModelsFetched: (models: ModelInfo[]) => void;
+  onChange: (patch: Partial<MemberConfig>) => Promise<void>;
+}
+
+const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
+  member,
+  fetchedModels,
+  onModelsFetched,
+  onChange,
+}) => {
+  const [baseUrl, setBaseUrl] = useState(member.apiConfig?.baseUrl ?? '');
+  const [apiKey, setApiKey] = useState(member.apiConfig?.apiKey ?? '');
+  const [modelId, setModelId] = useState(member.modelId ?? '');
+  const [showKey, setShowKey] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [modelFilter, setModelFilter] = useState('');
+
+  useEffect(() => {
+    setBaseUrl(member.apiConfig?.baseUrl ?? '');
+    setApiKey(member.apiConfig?.apiKey ?? '');
+    setModelId(member.modelId ?? '');
+    setFetchError(null);
+    setModelFilter('');
+  }, [member.id]);
+
+  const persistApi = async (nextUrl = baseUrl, nextKey = apiKey, nextModel = modelId) => {
+    await onChange({
+      apiConfig: { baseUrl: nextUrl.trim(), apiKey: nextKey.trim() },
+      modelId: nextModel.trim(),
+    });
+  };
+
+  const handleFetchModels = async () => {
+    const trimmedUrl = baseUrl.trim();
+    if (!trimmedUrl) {
+      setFetchError('请先填写 API 地址 (Base URL)');
+      return;
+    }
+    setLoadingModels(true);
+    setFetchError(null);
+    try {
+      await persistApi(trimmedUrl, apiKey, modelId);
+      const models = await window.parliaments.listCustomApiModels({
+        baseUrl: trimmedUrl,
+        apiKey: apiKey.trim(),
+      });
+      onModelsFetched(models);
+      if (!modelId.trim() && models[0]) {
+        setModelId(models[0].id);
+        await persistApi(trimmedUrl, apiKey, models[0].id);
+      }
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  const filteredModels = useMemo(() => {
+    const q = modelFilter.trim().toLowerCase();
+    if (!q) return fetchedModels;
+    return fetchedModels.filter(
+      (m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q),
+    );
+  }, [fetchedModels, modelFilter]);
+
+  const needsSetup = !baseUrl.trim() || !modelId.trim();
+
+  return (
+    <div className="space-y-2.5 rounded-xl bg-white border border-teal-200/80 p-2.5">
+      {needsSetup && (
+        <div className="text-[11px] text-teal-800 bg-teal-50/80 border border-teal-200/70 rounded-lg px-2.5 py-1.5 leading-relaxed">
+          请填入 OpenAI 兼容的 API 地址与 API Key，点击「获取模型」拉取列表，或直接输入模型 ID。
+        </div>
+      )}
+
+      <div>
+        <label className="flex items-center gap-1 text-[10.5px] font-medium text-zinc-500 mb-1">
+          <Link2 className="w-3 h-3 text-zinc-400" />
+          API 地址 (Base URL)
+        </label>
+        <input
+          type="text"
+          value={baseUrl}
+          onChange={(e) => {
+            const val = e.target.value;
+            setBaseUrl(val);
+            void persistApi(val, apiKey, modelId);
+          }}
+          placeholder="https://api.openai.com/v1"
+          className="w-full rounded-lg bg-zinc-50/60 border border-zinc-200 px-2.5 py-1.5 text-xs font-mono text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
+        />
+      </div>
+
+      <div>
+        <label className="flex items-center gap-1 text-[10.5px] font-medium text-zinc-500 mb-1">
+          <KeyRound className="w-3 h-3 text-zinc-400" />
+          API Key
+        </label>
+        <div className="relative">
+          <input
+            type={showKey ? 'text' : 'password'}
+            value={apiKey}
+            onChange={(e) => {
+              const val = e.target.value;
+              setApiKey(val);
+              void persistApi(baseUrl, val, modelId);
+            }}
+            placeholder="sk-...（本地接口可留空）"
+            className="w-full rounded-lg bg-zinc-50/60 border border-zinc-200 pl-2.5 pr-8 py-1.5 text-xs font-mono text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
+          />
+          <button
+            type="button"
+            onClick={() => setShowKey((v) => !v)}
+            title={showKey ? '隐藏 API Key' : '显示 API Key'}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-400 hover:text-zinc-700 cursor-pointer"
+          >
+            {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[10.5px] font-medium text-zinc-500">模型</label>
+          <button
+            type="button"
+            onClick={() => void handleFetchModels()}
+            disabled={loadingModels || !baseUrl.trim()}
+            className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100/80 border border-teal-200/80 text-teal-800 disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${loadingModels ? 'animate-spin' : ''}`} />
+            {loadingModels
+              ? '拉取中...'
+              : fetchedModels.length > 0
+                ? `刷新模型 (${fetchedModels.length})`
+                : '获取模型'}
+          </button>
+        </div>
+
+        {fetchError && (
+          <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1.5 leading-relaxed break-all">
+            {fetchError}
+          </div>
+        )}
+
+        {fetchedModels.length > 0 && (
+          <div className="space-y-1.5">
+            {fetchedModels.length > 10 && (
+              <input
+                type="text"
+                value={modelFilter}
+                onChange={(e) => setModelFilter(e.target.value)}
+                placeholder={`筛选已获取的 ${fetchedModels.length} 个模型...`}
+                className="w-full rounded-lg bg-zinc-50 border border-zinc-200 px-2.5 py-1 text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
+              />
+            )}
+            <select
+              value={filteredModels.some((m) => m.id === modelId) ? modelId : ''}
+              onChange={(e) => {
+                const picked = e.target.value;
+                if (!picked) return;
+                setModelId(picked);
+                void persistApi(baseUrl, apiKey, picked);
+              }}
+              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs font-mono text-zinc-900 focus:outline-none focus:border-zinc-400"
+            >
+              <option value="">
+                {filteredModels.length > 0
+                  ? `— 从接口返回的 ${filteredModels.length} 个模型中选择 —`
+                  : '无匹配模型，可在下方手动输入'}
+              </option>
+              {filteredModels.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.displayName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <input
+          type="text"
+          value={modelId}
+          onChange={(e) => {
+            const val = e.target.value;
+            setModelId(val);
+            void persistApi(baseUrl, apiKey, val);
+          }}
+          placeholder="输入或选择模型 ID（如 gpt-4o / deepseek-chat）"
+          className="w-full rounded-lg bg-zinc-50/60 border border-zinc-200 px-2.5 py-1.5 text-xs font-mono text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
+        />
+      </div>
+    </div>
+  );
+};
 
 export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   const { harnesses, updateSession } = useParliamentStore();
 
   const [tab, setTab] = useState<'members' | 'deliverable'>('members');
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  const [customModelsByMember, setCustomModelsByMember] = useState<Record<string, ModelInfo[]>>({});
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -101,7 +376,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     const def = defaultModelFor(picked);
     const isFirst = session.members.length === 0;
     const newMember: Omit<MemberConfig, 'id'> = {
-      displayName: `${picked.shortName} ${isFirst ? '主持席' : `席位 #${session.members.length + 1}`}`,
+      displayName: picked.shortName,
       harnessId: picked.id,
       modelId: def.modelId,
       effort: def.effort,
@@ -110,6 +385,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
         : ROLE_PRESETS[(session.members.length % (ROLE_PRESETS.length - 1)) + 1],
       isModerator: isFirst,
       sandbox: 'read-only',
+      apiConfig: def.apiConfig,
     };
     const updated = await updateSession(session.id, {
       members: [...session.members, newMember],
@@ -122,36 +398,38 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     if (!canEditMembers) return;
     const agy = readyHarnesses.find((h) => h.id === 'antigravity');
     const codex = readyHarnesses.find((h) => h.id === 'codex');
-    const mock = readyHarnesses.find((h) => h.id === 'mock');
-    const first = agy ?? codex ?? mock ?? harnesses[0];
+    const customApi = readyHarnesses.find((h) => h.id === 'custom-api');
+    const first = agy ?? codex ?? customApi ?? harnesses[0];
     const second =
       codex && codex.id !== first?.id
         ? codex
         : agy && agy.id !== first?.id
           ? agy
-          : codex ?? mock ?? harnesses[0];
+          : codex ?? agy ?? customApi ?? harnesses[0];
     if (!first || !second) return;
     const m1 = defaultModelFor(first);
     const m2 = defaultModelFor(second);
     await updateSession(session.id, {
       members: [
         {
-          displayName: `${first.shortName} 主持席`,
+          displayName: first.shortName,
           harnessId: first.id,
           modelId: m1.modelId,
           effort: m1.effort,
           role: '主持与架构统筹',
           isModerator: true,
           sandbox: 'read-only',
+          apiConfig: m1.apiConfig,
         },
         {
-          displayName: `${second.shortName} 评审席`,
+          displayName: second.shortName,
           harnessId: second.id,
           modelId: m2.modelId,
           effort: m2.effort,
           role: '毒舌红队审稿',
           isModerator: false,
           sandbox: 'read-only',
+          apiConfig: m2.apiConfig,
         },
       ],
     });
@@ -310,6 +588,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 const expanded = expandedMemberId === member.id && canEditMembers;
                 const liveState = streamingByMember.get(member.id);
                 const vote = session.votes[member.id];
+                const isCustomApi = member.harnessId === 'custom-api';
+                const customApiIncomplete =
+                  isCustomApi && (!member.apiConfig?.baseUrl?.trim() || !member.modelId?.trim());
+                const apiHost = isCustomApi ? formatApiHost(member.apiConfig?.baseUrl) : '';
 
                 return (
                   <div
@@ -317,9 +599,11 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                     className={`rounded-xl bg-white transition-all border shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
                       liveState
                         ? 'border-zinc-900/35 ring-2 ring-zinc-900/[0.06]'
-                        : member.isModerator
-                          ? 'border-amber-300/80'
-                          : 'border-zinc-200/80 hover:border-zinc-300'
+                        : customApiIncomplete
+                          ? 'border-amber-300/90'
+                          : member.isModerator
+                            ? 'border-amber-300/80'
+                            : 'border-zinc-200/80 hover:border-zinc-300'
                     }`}
                   >
                     {/* Summary Row */}
@@ -346,10 +630,30 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 truncate">
                           <span>{visual.label}</span>
                           <span className="text-zinc-300">·</span>
-                          <span className="truncate text-zinc-700">{member.modelId}</span>
-                          <span className="px-1 rounded bg-zinc-100 text-[9.5px] text-zinc-600 shrink-0">
-                            {EFFORT_SHORT[member.effort]}
-                          </span>
+                          {customApiIncomplete ? (
+                            <button
+                              type="button"
+                              onClick={() => canEditMembers && setExpandedMemberId(member.id)}
+                              className="text-amber-700 hover:text-amber-900 underline underline-offset-2 font-sans cursor-pointer"
+                            >
+                              点击填写 API 与模型
+                            </button>
+                          ) : (
+                            <>
+                              <span className="truncate text-zinc-700">
+                                {member.modelId || '未选模型'}
+                              </span>
+                              {!isCustomApi ? (
+                                <span className="px-1 rounded bg-zinc-100 text-[9.5px] text-zinc-600 shrink-0">
+                                  {EFFORT_SHORT[member.effort]}
+                                </span>
+                              ) : apiHost ? (
+                                <span className="px-1 rounded bg-teal-50 text-[9.5px] text-teal-700 shrink-0 truncate max-w-[110px]">
+                                  {apiHost}
+                                </span>
+                              ) : null}
+                            </>
+                          )}
                         </div>
 
                         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
@@ -433,17 +737,18 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                             席位名称
                           </label>
-                          <input
-                            type="text"
+                          <MemberTextInput
+                            key={`${member.id}-name`}
                             value={member.displayName}
-                            onChange={(e) =>
-                              void handleUpdateMember(member.id, { displayName: e.target.value })
+                            fallbackValue={harness?.shortName ?? visual.label}
+                            placeholder={harness?.shortName ?? visual.label}
+                            onCommit={(displayName) =>
+                              void handleUpdateMember(member.id, { displayName })
                             }
-                            className="w-full rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
                           />
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className={isCustomApi ? 'space-y-2.5' : 'grid grid-cols-2 gap-2'}>
                           <div>
                             <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                               Harness 引擎
@@ -452,11 +757,23 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               value={member.harnessId}
                               onChange={(e) => {
                                 const nextId = e.target.value as HarnessId;
-                                const def = defaultModelFor(getHarness(nextId));
+                                const nextHarness = getHarness(nextId);
+                                const def = defaultModelFor(nextHarness);
+                                const isDefaultName =
+                                  !member.displayName.trim() ||
+                                  member.displayName.trim() === (harness?.shortName ?? visual.label);
                                 void handleUpdateMember(member.id, {
                                   harnessId: nextId,
+                                  displayName:
+                                    isDefaultName && nextHarness
+                                      ? nextHarness.shortName
+                                      : member.displayName,
                                   modelId: def.modelId,
                                   effort: def.effort,
+                                  apiConfig:
+                                    nextId === 'custom-api'
+                                      ? member.apiConfig ?? def.apiConfig
+                                      : undefined,
                                 });
                               }}
                               className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
@@ -474,73 +791,91 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             </select>
                           </div>
 
-                          <div>
-                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
-                              模型
-                            </label>
-                            <select
-                              value={member.modelId}
-                              onChange={(e) => {
-                                const nextModelId = e.target.value;
-                                const nextModel = harness?.models.find((x) => x.id === nextModelId);
-                                void handleUpdateMember(member.id, {
-                                  modelId: nextModelId,
-                                  effort:
-                                    nextModel?.defaultEffort ??
-                                    nextModel?.efforts[nextModel.efforts.length - 1] ??
-                                    member.effort,
-                                });
-                              }}
-                              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-                            >
-                              {(harness?.models ?? []).map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                  {opt.displayName}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                          {!isCustomApi && (
+                            <div>
+                              <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                                模型
+                              </label>
+                              <select
+                                value={member.modelId}
+                                onChange={(e) => {
+                                  const nextModelId = e.target.value;
+                                  const nextModel = harness?.models.find(
+                                    (x) => x.id === nextModelId,
+                                  );
+                                  void handleUpdateMember(member.id, {
+                                    modelId: nextModelId,
+                                    effort:
+                                      nextModel?.defaultEffort ??
+                                      nextModel?.efforts[nextModel.efforts.length - 1] ??
+                                      member.effort,
+                                  });
+                                }}
+                                className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
+                              >
+                                {(harness?.models ?? []).map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.displayName}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                         </div>
 
-                        <div>
-                          <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
-                            思考档位
-                          </label>
-                          <div className="grid grid-cols-4 gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
-                            {(['low', 'medium', 'high', 'xhigh'] as EffortLevel[]).map((ef) => {
-                              const supported = efforts.includes(ef);
-                              const active = member.effort === ef;
-                              return (
-                                <button
-                                  key={ef}
-                                  type="button"
-                                  disabled={!supported}
-                                  onClick={() => void handleUpdateMember(member.id, { effort: ef })}
-                                  className={`py-1 rounded-md text-[10.5px] font-mono transition-colors cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
-                                    active
-                                      ? 'bg-white text-zinc-900 font-semibold shadow-2xs'
-                                      : 'text-zinc-500 hover:text-zinc-800'
-                                  }`}
-                                >
-                                  {EFFORT_SHORT[ef]}
-                                </button>
-                              );
-                            })}
+                        {isCustomApi ? (
+                          <CustomApiEditor
+                            member={member}
+                            fetchedModels={customModelsByMember[member.id] ?? []}
+                            onModelsFetched={(models) =>
+                              setCustomModelsByMember((prev) => ({
+                                ...prev,
+                                [member.id]: models,
+                              }))
+                            }
+                            onChange={(patch) => handleUpdateMember(member.id, patch)}
+                          />
+                        ) : (
+                          <div>
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                              思考档位
+                            </label>
+                            <div className="grid grid-cols-4 gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
+                              {(['low', 'medium', 'high', 'xhigh'] as EffortLevel[]).map((ef) => {
+                                const supported = efforts.includes(ef);
+                                const active = member.effort === ef;
+                                return (
+                                  <button
+                                    key={ef}
+                                    type="button"
+                                    disabled={!supported}
+                                    onClick={() =>
+                                      void handleUpdateMember(member.id, { effort: ef })
+                                    }
+                                    className={`py-1 rounded-md text-[10.5px] font-mono transition-colors cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
+                                      active
+                                        ? 'bg-white text-zinc-900 font-semibold shadow-2xs'
+                                        : 'text-zinc-500 hover:text-zinc-800'
+                                    }`}
+                                  >
+                                    {EFFORT_SHORT[ef]}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
+                        )}
 
                         <div>
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                             角色职责
                           </label>
-                          <input
-                            type="text"
+                          <MemberTextInput
+                            key={`${member.id}-role`}
                             value={member.role}
-                            onChange={(e) =>
-                              void handleUpdateMember(member.id, { role: e.target.value })
-                            }
+                            fallbackValue="评审专家"
                             placeholder="如：系统架构师 / 红队审稿"
-                            className="w-full rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
+                            onCommit={(role) => void handleUpdateMember(member.id, { role })}
                           />
                           <div className="flex flex-wrap gap-1 mt-1.5">
                             {ROLE_PRESETS.map((preset) => (
@@ -557,29 +892,33 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-1">
-                          <div className="inline-flex bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/70">
-                            {(
-                              [
-                                { id: 'read-only', label: '只读' },
-                                { id: 'workspace-write', label: '可写' },
-                              ] as { id: SandboxMode; label: string }[]
-                            ).map((sb) => (
-                              <button
-                                key={sb.id}
-                                type="button"
-                                onClick={() =>
-                                  void handleUpdateMember(member.id, { sandbox: sb.id })
-                                }
-                                className={`px-2.5 py-1 rounded-md text-[10.5px] transition-colors cursor-pointer ${
-                                  member.sandbox === sb.id
-                                    ? 'bg-white text-zinc-900 font-medium shadow-2xs'
-                                    : 'text-zinc-500 hover:text-zinc-800'
-                                }`}
-                              >
-                                {sb.label}
-                              </button>
-                            ))}
-                          </div>
+                          {!isCustomApi ? (
+                            <div className="inline-flex bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/70">
+                              {(
+                                [
+                                  { id: 'read-only', label: '只读' },
+                                  { id: 'workspace-write', label: '可写' },
+                                ] as { id: SandboxMode; label: string }[]
+                              ).map((sb) => (
+                                <button
+                                  key={sb.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void handleUpdateMember(member.id, { sandbox: sb.id })
+                                  }
+                                  className={`px-2.5 py-1 rounded-md text-[10.5px] transition-colors cursor-pointer ${
+                                    member.sandbox === sb.id
+                                      ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                                      : 'text-zinc-500 hover:text-zinc-800'
+                                  }`}
+                                >
+                                  {sb.label}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[10.5px] text-zinc-400">OpenAI 兼容接口</span>
+                          )}
 
                           <div className="flex items-center gap-1.5">
                             <button
