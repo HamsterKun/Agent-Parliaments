@@ -538,7 +538,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             (Object.keys(session.votes).length > 0 || session.phase === 'completed') && (
               <div className="rounded-xl px-3.5 py-2.5 bg-white border border-zinc-200/80 flex items-center justify-between text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
                 <span className="text-zinc-500">全员共识进度</span>
-                <span className="font-mono text-[11px] font-medium text-emerald-700">
+                <span className="tabular-nums text-[11px] font-medium text-emerald-700">
                   {approvedCount} / {nonModerators.length} 同意交付
                 </span>
               </div>
@@ -627,24 +627,24 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           )}
                         </div>
 
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 truncate">
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500 truncate">
                           <span>{visual.label}</span>
                           <span className="text-zinc-300">·</span>
                           {customApiIncomplete ? (
                             <button
                               type="button"
                               onClick={() => canEditMembers && setExpandedMemberId(member.id)}
-                              className="text-amber-700 hover:text-amber-900 underline underline-offset-2 font-sans cursor-pointer"
+                              className="text-amber-700 hover:text-amber-900 underline underline-offset-2 cursor-pointer"
                             >
                               点击填写 API 与模型
                             </button>
                           ) : (
                             <>
-                              <span className="truncate text-zinc-700">
+                              <span className="truncate font-medium text-zinc-700">
                                 {member.modelId || '未选模型'}
                               </span>
                               {!isCustomApi ? (
-                                <span className="px-1 rounded bg-zinc-100 text-[9.5px] text-zinc-600 shrink-0">
+                                <span className="px-1 rounded bg-zinc-100 text-[9.5px] font-medium text-zinc-600 shrink-0">
                                   {EFFORT_SHORT[member.effort]}
                                 </span>
                               ) : apiHost ? (

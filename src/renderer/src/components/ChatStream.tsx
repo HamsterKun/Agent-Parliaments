@@ -302,7 +302,7 @@ const MessageRow: React.FC<{
                   <ChevronRight className="w-3.5 h-3.5" />
                 )}
                 <span>{isActivelyThinking ? '正在思考' : '思考过程'}</span>
-                <span className="font-mono text-[10.5px] text-zinc-400">
+                <span className="tabular-nums text-[10.5px] text-zinc-400">
                   ({msg.thinking.length} 字)
                 </span>
               </button>
@@ -784,7 +784,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                       <HarnessLogo harnessId={m.harnessId} size="xs" />
                       {m.isModerator && <Crown className="w-3 h-3 text-amber-600" />}
                       <span className="text-zinc-800 font-medium">{m.displayName}</span>
-                      <span className="font-mono text-[10.5px] text-zinc-400">
+                      <span className="text-[11px] text-zinc-500">
                         {m.modelId || '待配置模型'}
                         {m.harnessId !== 'custom-api' ? ` · ${EFFORT_SHORT[m.effort]}` : ''}
                       </span>
@@ -947,8 +947,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handlePickFiles()}
                 disabled={stagingFiles}
-                title="添加图片、视频或文档 (docx / pptx / pdf / md / html / json 等)"
-                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-zinc-600 hover:text-zinc-900 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                title="添加图片、视频或文档"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-zinc-600 hover:text-zinc-900 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
               >
                 <Paperclip className="w-3.5 h-3.5" />
               </button>
@@ -957,10 +957,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || '选择工作区目录'}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer min-w-0"
+                className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer min-w-0"
               >
-                <FolderOpen className="w-3 h-3 text-zinc-400 shrink-0" />
-                <span className="font-mono max-w-[160px] truncate">
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="max-w-[160px] truncate">
                   {formatShortPath(session.workspaceDir)}
                 </span>
               </button>
@@ -969,22 +969,22 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handleCycleRounds()}
                 title="点击切换最大打磨轮次上限"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
+                className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11.5px] font-medium tabular-nums text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
               >
-                <Repeat className="w-3 h-3 text-zinc-400" />
-                <span className="font-mono">上限 {session.maxRounds} 轮</span>
+                <Repeat className="w-3.5 h-3.5 shrink-0" />
+                <span>上限 {session.maxRounds} 轮</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowCriteria((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer shrink-0 ${
+                className={`h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 ${
                   showCriteria
                     ? 'bg-zinc-900 border-zinc-900 text-white'
                     : 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200/80 text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <Target className="w-3 h-3" />
+                <Target className="w-3.5 h-3.5 shrink-0" />
                 <span>验收标准</span>
               </button>
             </div>

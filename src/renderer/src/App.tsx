@@ -89,7 +89,7 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => setHarnessDrawerOpen(true)}
             title="本地 Harness 引擎状态"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-black/[0.05] transition-colors cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>引擎</span>
@@ -101,8 +101,8 @@ export const App: React.FC = () => {
               title={inspectorOpen ? '收起右侧议会栏' : '展开右侧议会栏'}
               className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                 inspectorOpen
-                  ? 'text-zinc-800 bg-black/[0.06]'
-                  : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05]'
+                  ? 'text-zinc-900 bg-black/[0.06]'
+                  : 'text-zinc-600 hover:text-zinc-900 hover:bg-black/[0.05]'
               }`}
             >
               <PanelRight className="w-3.5 h-3.5" />

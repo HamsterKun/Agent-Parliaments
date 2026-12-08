@@ -129,7 +129,7 @@ export const HarnessDrawer: React.FC = () => {
                     {h.models.map((m) => (
                       <span
                         key={m.id}
-                        className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-zinc-50 border border-zinc-200/80 text-zinc-700"
+                        className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-zinc-50 border border-zinc-200/80 text-zinc-700"
                         title={`Efforts: ${m.efforts.join(', ')}`}
                       >
                         {m.displayName}
