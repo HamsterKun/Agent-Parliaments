@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isDragMimeLikelySupported, isSupportedAttachmentFile } from '../src/shared/attachments';
 import {
   AttachmentManager,
   detectAttachmentMeta,
@@ -82,6 +83,14 @@ describe('AttachmentManager and document extractors', () => {
     expect(detectAttachmentMeta('notes.md')).toEqual({ kind: 'document', mimeType: 'text/markdown' });
     expect(detectAttachmentMeta('page.html')).toEqual({ kind: 'document', mimeType: 'text/html' });
     expect(detectAttachmentMeta('config.json')).toEqual({ kind: 'document', mimeType: 'application/json' });
+
+    expect(isSupportedAttachmentFile('spec.docx')).toBe(true);
+    expect(isSupportedAttachmentFile('pt2-sub.mp3', 'audio/mpeg')).toBe(false);
+    expect(isSupportedAttachmentFile('installer.exe')).toBe(false);
+    expect(isDragMimeLikelySupported('audio/mpeg')).toBe(false);
+    expect(isDragMimeLikelySupported('application/x-msdownload')).toBe(false);
+    expect(isDragMimeLikelySupported('image/png')).toBe(true);
+    expect(isDragMimeLikelySupported('')).toBe(true);
   });
 
   it('extracts text from docx, pptx (with notes), and xlsx archives', () => {
@@ -113,12 +122,17 @@ describe('AttachmentManager and document extractors', () => {
     writeFileSync(videoFile, Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]));
     const fakePng = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
 
-    const staged = await manager.stageMany([
+    const mp3File = path.join(dir, 'pt2-sub.mp3');
+    writeFileSync(mp3File, Buffer.from([0x49, 0x44, 0x33, 0x03]));
+
+    const { attachments: staged, unsupported } = await manager.stageMany([
       { filePath: jsonFile },
       { filePath: videoFile },
+      { filePath: mp3File },
       { name: 'clipboard.png', mimeType: 'image/png', dataBase64: `data:image/png;base64,${fakePng}` },
     ]);
 
+    expect(unsupported).toEqual(['pt2-sub.mp3']);
     expect(staged).toHaveLength(3);
     expect(staged[0]).toMatchObject({
       name: 'schema.json',

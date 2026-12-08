@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUp,
+  Ban,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -25,6 +27,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { isDragMimeLikelySupported } from '@shared/attachments';
 import type {
   AttachmentStageInput,
   ChatAttachment,
@@ -141,26 +144,28 @@ const AttachmentCard: React.FC<{
 
   return (
     <div
-      className="group/att relative inline-flex items-center gap-2 max-w-[220px] rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50/90 px-2.5 py-1.5 transition-colors shadow-2xs"
+      className="group/att relative h-11 inline-flex items-center gap-2 max-w-[230px] rounded-xl border border-zinc-200/90 bg-white hover:bg-zinc-50/90 px-2.5 transition-colors shadow-2xs"
     >
       <button
         type="button"
         onClick={() => void window.parliaments.openPath(att.path)}
         title={`${att.name}\n${att.path}\n点击使用系统默认程序打开`}
-        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+        className="flex items-center gap-2 min-w-0 h-full text-left cursor-pointer"
       >
-        <div className="w-7 h-7 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0">
+        <div className="w-7 h-7 rounded-lg bg-zinc-100 inline-flex items-center justify-center shrink-0">
           {att.kind === 'video' ? (
-            <Film className="w-4 h-4 text-violet-600" />
+            <Film className="w-4 h-4 text-violet-600 block" />
           ) : att.kind === 'image' ? (
-            <ImageIcon className="w-4 h-4 text-blue-600" />
+            <ImageIcon className="w-4 h-4 text-blue-600 block" />
           ) : (
             docIconForExt(ext)
           )}
         </div>
-        <div className="min-w-0">
-          <div className="text-[11.5px] font-medium text-zinc-800 truncate">{att.name}</div>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+        <div className="min-w-0 flex flex-col justify-center gap-0.5 leading-none">
+          <div className="text-[11.5px] font-medium text-zinc-800 truncate leading-tight">
+            {att.name}
+          </div>
+          <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 leading-tight">
             <span>{ext}</span>
             <span>·</span>
             <span>{formatFileSize(att.size)}</span>
@@ -177,7 +182,7 @@ const AttachmentCard: React.FC<{
             onRemove();
           }}
           title="移除附件"
-          className="p-0.5 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/70 transition-colors cursor-pointer shrink-0"
+          className="w-5 h-5 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/70 transition-colors cursor-pointer shrink-0"
         >
           <X className="w-3 h-3" />
         </button>
@@ -402,7 +407,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const [input, setInput] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [stagingFiles, setStagingFiles] = useState(false);
-  const [dragActive, setDragActive] = useState(false);
+  const [dragState, setDragState] = useState<'none' | 'valid' | 'invalid'>('none');
+  const [unsupportedFiles, setUnsupportedFiles] = useState<string[]>([]);
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null);
   const [showCriteria, setShowCriteria] = useState(Boolean(session.acceptanceCriteria));
   const [criteriaDraft, setCriteriaDraft] = useState(session.acceptanceCriteria);
@@ -471,9 +477,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     if (stagingFiles) return;
     setStagingFiles(true);
     try {
-      const picked = await window.parliaments.selectFiles();
-      if (picked.length > 0) {
-        setPendingAttachments((prev) => [...prev, ...picked]);
+      const result = await window.parliaments.selectFiles();
+      if (result.attachments.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...result.attachments]);
+      }
+      if (result.unsupported.length > 0) {
+        setUnsupportedFiles(result.unsupported);
       }
     } finally {
       setStagingFiles(false);
@@ -499,13 +508,23 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           });
         }
       }
-      const staged = await window.parliaments.stageAttachments(inputs);
-      if (staged.length > 0) {
-        setPendingAttachments((prev) => [...prev, ...staged]);
+      const result = await window.parliaments.stageAttachments(inputs);
+      if (result.attachments.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...result.attachments]);
+      }
+      if (result.unsupported.length > 0) {
+        setUnsupportedFiles(result.unsupported);
       }
     } finally {
       setStagingFiles(false);
     }
+  };
+
+  const inspectDragValidity = (dataTransfer: DataTransfer): 'valid' | 'invalid' => {
+    const fileItems = Array.from(dataTransfer.items ?? []).filter((item) => item.kind === 'file');
+    if (fileItems.length === 0) return 'valid';
+    const hasUnsupported = fileItems.some((item) => !isDragMimeLikelySupported(item.type));
+    return hasUnsupported ? 'invalid' : 'valid';
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -520,13 +539,15 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     dragCounterRef.current += 1;
-    setDragActive(true);
+    setDragState(inspectDragValidity(e.dataTransfer));
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLElement>) => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
+    const state = inspectDragValidity(e.dataTransfer);
+    setDragState(state);
+    e.dataTransfer.dropEffect = state === 'invalid' ? 'none' : 'copy';
   };
 
   const handleDragLeave = (e: React.DragEvent<HTMLElement>) => {
@@ -534,14 +555,14 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     e.preventDefault();
     dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
     if (dragCounterRef.current === 0) {
-      setDragActive(false);
+      setDragState('none');
     }
   };
 
   const handleDrop = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault();
     dragCounterRef.current = 0;
-    setDragActive(false);
+    setDragState('none');
     const files = Array.from(e.dataTransfer.files ?? []);
     if (files.length > 0) {
       void stageDomFiles(files);
@@ -592,14 +613,33 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       onDrop={handleDrop}
       className="relative flex-1 min-w-0 flex flex-col h-full bg-white"
     >
-      {dragActive && (
-        <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-zinc-400 bg-white/90 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 pointer-events-none">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-100 border border-zinc-200 flex items-center justify-center text-zinc-700">
-            <Upload className="w-5 h-5" />
+      {dragState !== 'none' && (
+        <div
+          className={`absolute inset-3 z-40 rounded-2xl border-2 border-dashed backdrop-blur-[2px] flex flex-col items-center justify-center gap-2.5 pointer-events-none transition-colors ${
+            dragState === 'invalid'
+              ? 'border-rose-400 bg-rose-50/90'
+              : 'border-zinc-400 bg-white/90'
+          }`}
+        >
+          <div
+            className={`w-12 h-12 rounded-2xl border flex items-center justify-center ${
+              dragState === 'invalid'
+                ? 'bg-rose-100/90 border-rose-200 text-rose-600'
+                : 'bg-zinc-100 border-zinc-200 text-zinc-700'
+            }`}
+          >
+            {dragState === 'invalid' ? (
+              <Ban className="w-5 h-5" />
+            ) : (
+              <Upload className="w-5 h-5" />
+            )}
           </div>
-          <div className="text-sm font-semibold text-zinc-900">松开即可添加附件</div>
-          <div className="text-xs text-zinc-500">
-            支持图片、视频及 docx / pptx / xlsx / pdf / md / html / json 等文档
+          <div
+            className={`text-sm font-semibold ${
+              dragState === 'invalid' ? 'text-rose-700' : 'text-zinc-900'
+            }`}
+          >
+            {dragState === 'invalid' ? '不支持此文件格式' : '松开即可添加附件'}
           </div>
         </div>
       )}
@@ -820,25 +860,45 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       <div className="px-6 pb-5 pt-2 shrink-0 bg-gradient-to-t from-white via-white to-white/0">
         <div className="max-w-3xl mx-auto composer-dock rounded-2xl transition-all overflow-hidden">
           {showCriteria && (
-            <div className="px-4 py-2 border-b border-zinc-100 bg-zinc-50/70 flex items-center gap-2">
-              <Target className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-              <input
-                type="text"
+            <div className="px-4 py-3 border-b border-zinc-200/70 bg-zinc-50/70 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-700">
+                  <Target className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  <span>交付验收标准</span>
+                  <span className="text-[10.5px] font-normal text-zinc-400">可选 · 支持多行</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCriteria(false)}
+                  title="收起验收标准"
+                  className="p-0.5 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <textarea
+                rows={3}
                 value={criteriaDraft}
-                onChange={(e) => setCriteriaDraft(e.target.value)}
+                onChange={(e) => {
+                  setCriteriaDraft(e.target.value);
+                  e.target.style.height = 'auto';
+                  e.target.style.height = `${Math.min(Math.max(e.target.scrollHeight, 72), 180)}px`;
+                }}
                 onBlur={() => {
                   if (criteriaDraft !== session.acceptanceCriteria) {
                     void updateSession(session.id, { acceptanceCriteria: criteriaDraft });
                   }
                 }}
-                placeholder="交付验收标准（可选，例如：输出完整接口契约、风险清单与分阶段落地计划）"
-                className="flex-1 bg-transparent text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none"
+                placeholder={
+                  '例如：\n1. 输出完整接口契约与核心数据结构\n2. 明确关键风险清单与故障回退方案\n3. 给出可落地的分阶段实施计划'
+                }
+                className="w-full resize-none rounded-xl bg-white border border-zinc-200/80 px-3 py-2 text-xs leading-relaxed text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400"
               />
             </div>
           )}
 
           {(pendingAttachments.length > 0 || stagingFiles) && (
-            <div className="px-3.5 pt-3 pb-1 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50/50">
+            <div className="px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50/50">
               {pendingAttachments.map((att) => (
                 <AttachmentCard
                   key={att.id}
@@ -900,7 +960,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-[11px] text-zinc-600 hover:text-zinc-900 transition-colors cursor-pointer min-w-0"
               >
                 <FolderOpen className="w-3 h-3 text-zinc-400 shrink-0" />
-                <span className="font-mono max-w-[130px] truncate">
+                <span className="font-mono max-w-[160px] truncate">
                   {formatShortPath(session.workspaceDir)}
                 </span>
               </button>
@@ -963,6 +1023,49 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           </div>
         </div>
       </div>
+
+      {/* Unsupported File Alert Modal */}
+      {unsupportedFiles.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 bg-zinc-950/35 backdrop-blur-[1.5px] flex items-center justify-center p-6"
+          onClick={() => setUnsupportedFiles([])}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white border border-zinc-200 shadow-2xl p-5 space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-zinc-900">暂不支持导入以下文件</h3>
+                <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                  目前支持图片、视频及常见文档 / 代码文件（如 docx、pptx、xlsx、pdf、md、html、json 等）。
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-rose-50/60 border border-rose-200/70 px-3 py-2 max-h-36 overflow-y-auto space-y-1">
+              {unsupportedFiles.map((name, idx) => (
+                <div key={`${name}-${idx}`} className="text-xs font-mono text-rose-800 truncate">
+                  • {name}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setUnsupportedFiles([])}
+                className="px-4 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+              >
+                我知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Image Preview Lightbox */}
       {lightboxImage?.previewDataUrl && (

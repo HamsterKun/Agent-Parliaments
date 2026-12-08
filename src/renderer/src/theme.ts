@@ -140,8 +140,7 @@ export const ROLE_PRESETS = [
 
 export function formatShortPath(fullPath: string): string {
   if (!fullPath) return '选择目录';
-  const normalized = fullPath.replace(/\\/g, '/');
+  const normalized = fullPath.replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = normalized.split('/').filter(Boolean);
-  if (parts.length <= 2) return normalized;
-  return `…/${parts.slice(-2).join('/')}`;
+  return parts[parts.length - 1] || normalized;
 }

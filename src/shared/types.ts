@@ -97,6 +97,11 @@ export interface AttachmentStageInput {
   dataBase64?: string;
 }
 
+export interface AttachmentStageResult {
+  attachments: ChatAttachment[];
+  unsupported: string[];
+}
+
 export interface ParliamentMessage {
   id: string;
   sessionId: string;

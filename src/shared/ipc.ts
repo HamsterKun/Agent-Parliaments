@@ -1,5 +1,6 @@
 import type {
   AttachmentStageInput,
+  AttachmentStageResult,
   ChatAttachment,
   CreateParliamentInput,
   CustomApiConfig,
@@ -56,8 +57,8 @@ export interface ParliamentsApi {
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
   selectDirectory(): Promise<string | null>;
-  selectFiles(): Promise<ChatAttachment[]>;
-  stageAttachments(items: AttachmentStageInput[]): Promise<ChatAttachment[]>;
+  selectFiles(): Promise<AttachmentStageResult>;
+  stageAttachments(items: AttachmentStageInput[]): Promise<AttachmentStageResult>;
   getFilePath(file: File): string;
   openPath(filePath: string): Promise<void>;
   onEvent(listener: (event: ParliamentStreamEvent) => void): () => void;

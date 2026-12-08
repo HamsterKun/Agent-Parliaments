@@ -111,7 +111,9 @@ export function registerIpcHandlers(
     const result = win
       ? await dialog.showOpenDialog(win, options)
       : await dialog.showOpenDialog(options);
-    if (result.canceled || result.filePaths.length === 0) return [];
+    if (result.canceled || result.filePaths.length === 0) {
+      return { attachments: [], unsupported: [] };
+    }
     return attachments.stageMany(result.filePaths.map((filePath) => ({ filePath })));
   });
 

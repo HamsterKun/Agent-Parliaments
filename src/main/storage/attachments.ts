@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import type { AttachmentKind, AttachmentStageInput, ChatAttachment } from '../../shared/types';
+import { isSupportedAttachmentFile } from '../../shared/attachments';
+import type {
+  AttachmentKind,
+  AttachmentStageInput,
+  AttachmentStageResult,
+  ChatAttachment,
+} from '../../shared/types';
 
 const MAX_IMAGE_PREVIEW_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_READ_BYTES = 8 * 1024 * 1024;
@@ -57,25 +63,6 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 export const ATTACHMENT_DIALOG_FILTERS = [
-  {
-    name: '全部支持的文件 (图片 / 视频 / 文档)',
-    extensions: [
-      'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg',
-      'mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v',
-      'docx', 'pptx', 'xlsx', 'pdf', 'md', 'markdown', 'html', 'htm', 'json', 'jsonl',
-      'txt', 'csv', 'tsv', 'xml', 'yaml', 'yml', 'toml', 'log',
-      'ts', 'tsx', 'js', 'jsx', 'py', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'css', 'sql',
-    ],
-  },
-  { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'] },
-  { name: '视频', extensions: ['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'] },
-  {
-    name: '文档与代码',
-    extensions: [
-      'docx', 'pptx', 'xlsx', 'pdf', 'md', 'markdown', 'html', 'htm', 'json', 'jsonl',
-      'txt', 'csv', 'tsv', 'xml', 'yaml', 'yml', 'toml', 'log',
-    ],
-  },
   { name: '所有文件', extensions: ['*'] },
 ];
 
@@ -321,13 +308,20 @@ export class AttachmentManager {
     fs.mkdirSync(this.attachmentsDir, { recursive: true });
   }
 
-  async stageMany(inputs: AttachmentStageInput[]): Promise<ChatAttachment[]> {
-    const results: ChatAttachment[] = [];
+  async stageMany(inputs: AttachmentStageInput[]): Promise<AttachmentStageResult> {
+    const attachments: ChatAttachment[] = [];
+    const unsupported: string[] = [];
     for (const input of inputs) {
+      const candidateName =
+        input.name?.trim() || (input.filePath?.trim() ? path.basename(input.filePath.trim()) : '');
+      if (candidateName && !isSupportedAttachmentFile(candidateName, input.mimeType)) {
+        unsupported.push(candidateName);
+        continue;
+      }
       const staged = await this.stageOne(input);
-      if (staged) results.push(staged);
+      if (staged) attachments.push(staged);
     }
-    return results;
+    return { attachments, unsupported };
   }
 
   async stageOne(input: AttachmentStageInput): Promise<ChatAttachment | null> {
