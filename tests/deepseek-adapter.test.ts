@@ -105,6 +105,9 @@ describe('DeepSeek Harness (dsh) adapter', () => {
         models:
           - id: claude-fable-5
             name: Claude Fable 5
+            input:
+              - text
+              - image
             reasoningEfforts:
               off: null
               low: low

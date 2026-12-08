@@ -230,6 +230,9 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
   let providerIndent = -1;
   let inModels = false;
   let modelsIndent = -1;
+  let modelItemIndent = -1;
+  let inNestedSubkey = false;
+  let nestedSubkeyIndent = -1;
   let inEfforts = false;
   let effortsIndent = -1;
   let pendingId: string | undefined;
@@ -261,6 +264,8 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
     pendingEfforts = [];
     inEfforts = false;
     effortsIndent = -1;
+    inNestedSubkey = false;
+    nestedSubkeyIndent = -1;
   };
 
   for (const rawLine of lines) {
@@ -275,6 +280,7 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
       providersIndent = indent;
       currentProvider = undefined;
       inModels = false;
+      modelItemIndent = -1;
       continue;
     }
 
@@ -283,6 +289,7 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
       inProviders = false;
       currentProvider = undefined;
       inModels = false;
+      modelItemIndent = -1;
     }
 
     if (!inProviders) continue;
@@ -291,10 +298,15 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
       inEfforts = false;
       effortsIndent = -1;
     }
+    if (inNestedSubkey && indent <= nestedSubkeyIndent) {
+      inNestedSubkey = false;
+      nestedSubkeyIndent = -1;
+    }
 
     if (inModels && indent <= modelsIndent && !trimmed.startsWith('-')) {
       flushModel();
       inModels = false;
+      modelItemIndent = -1;
     }
 
     if (!inModels) {
@@ -303,6 +315,7 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
         if (providerMatch[1] === 'models' && currentProvider) {
           inModels = true;
           modelsIndent = indent;
+          modelItemIndent = -1;
         } else {
           currentProvider = providerMatch[1];
           providerIndent = indent;
@@ -312,6 +325,7 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
       if (/^models\s*:\s*$/.test(trimmed) && currentProvider) {
         inModels = true;
         modelsIndent = indent;
+        modelItemIndent = -1;
         continue;
       }
     } else if (inEfforts) {
@@ -323,16 +337,21 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
           pendingEfforts.push(level);
         }
       }
+    } else if (inNestedSubkey) {
+      // Ignore nested arrays/maps like `input: [ - text, - image ]` inside a model entry
+      continue;
     } else {
       const listIdMatch = /^-\s+id\s*:\s*(.+)$/.exec(trimmed);
-      if (listIdMatch) {
+      if (listIdMatch && (modelItemIndent < 0 || indent === modelItemIndent)) {
         flushModel();
+        modelItemIndent = indent;
         pendingId = unquote(listIdMatch[1]);
         continue;
       }
       const listScalarMatch = /^-\s+([^\s:]+)\s*$/.exec(trimmed);
-      if (listScalarMatch) {
+      if (listScalarMatch && (modelItemIndent < 0 || indent === modelItemIndent)) {
         flushModel();
+        modelItemIndent = indent;
         pendingId = unquote(listScalarMatch[1]);
         flushModel();
         continue;
@@ -351,6 +370,11 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
       if (/^reasoningEfforts\s*:\s*$/.test(trimmed) && pendingId) {
         inEfforts = true;
         effortsIndent = indent;
+        continue;
+      }
+      if (/^[a-zA-Z0-9_-]+\s*:\s*$/.test(trimmed) && pendingId) {
+        inNestedSubkey = true;
+        nestedSubkeyIndent = indent;
         continue;
       }
     }
