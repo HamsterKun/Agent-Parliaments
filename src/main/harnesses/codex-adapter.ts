@@ -4,8 +4,9 @@ import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import type { EffortLevel, HarnessStatus, ModelInfo, SandboxMode, ToolActivity } from '../../shared/types';
+import type { ChatAttachment, EffortLevel, HarnessStatus, ModelInfo, SandboxMode, ToolActivity } from '../../shared/types';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
+import type { ManagedHarnessLookup } from './harness-distributions';
 
 const runFile = promisify(execFile);
 const STARTUP_TIMEOUT = 15_000;
@@ -15,6 +16,7 @@ const childClosures = new WeakMap<ChildProcess, Promise<void>>();
 export interface HarnessCommand {
   file: string;
   args: string[];
+  env?: NodeJS.ProcessEnv;
 }
 
 export function existingExecutable(file: string | undefined): string | undefined {
@@ -42,7 +44,7 @@ export function findOnPath(name: string, includeShims = false): string | undefin
 }
 
 export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number): Promise<string> {
-  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true })
+  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env })
     .then(({ stdout }) => stdout);
 }
 
@@ -50,7 +52,7 @@ export function spawnHarness(command: HarnessCommand, args: string[], cwd?: stri
   const child = spawn(command.file, [...command.args, ...args], {
     cwd, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32',
     env: process.versions.electron && command.file === process.execPath
-      ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : undefined,
+      ? { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : command.env,
   });
   childClosures.set(child, new Promise(resolve => child.once('close', resolve)));
   return child;
@@ -349,10 +351,22 @@ class CodexSession implements HarnessAgentSession {
     }
   }
 
-  async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+  async sendTurn(
+    prompt: string,
+    callbacks: TurnCallbacks = {},
+    signal?: AbortSignal,
+    attachments: ChatAttachment[] = [],
+  ): Promise<TurnResult> {
     if (this.active) throw new Error('A Codex turn is already active');
     const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
     if (signal?.aborted) return { ...result, aborted: true };
+
+    const inputItems: Array<Record<string, unknown>> = [
+      { type: 'text', text: prompt, text_elements: [] },
+      ...attachments
+        .filter(att => att.kind === 'image' && Boolean(att.path) && existingExecutable(att.path))
+        .map(att => ({ type: 'localImage', path: att.path })),
+    ];
 
     const abort = () => { void this.interrupt(); };
     return new Promise<TurnResult>((resolve, reject) => {
@@ -376,7 +390,7 @@ class CodexSession implements HarnessAgentSession {
       signal?.addEventListener('abort', abort, { once: true });
       void this.rpc.request('turn/start', {
         threadId: this.threadId,
-        input: [{ type: 'text', text: prompt, text_elements: [] }],
+        input: inputItems,
         model: this.modelId, effort: this.effort, cwd: this.config.cwd, approvalPolicy: 'never',
         sandboxPolicy: buildCodexSandboxPolicy(this.config.sandbox, this.config.cwd),
       }).then(response => {
@@ -419,7 +433,11 @@ export class CodexAdapter implements HarnessAdapter {
   private binary?: Promise<string | undefined>;
   private readonly connections = new Set<CodexConnection>();
 
+  constructor(private readonly managed?: ManagedHarnessLookup) {}
+
   private findBinary(timeout = STARTUP_TIMEOUT, refresh = false): Promise<string | undefined> {
+    const installation = this.managed?.();
+    if (installation) return Promise.resolve(installation.binaryPath);
     if (refresh || !this.binary) this.binary = findCodex(timeout);
     return this.binary;
   }

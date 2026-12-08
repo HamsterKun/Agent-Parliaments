@@ -32,11 +32,17 @@ export const HARNESS_VISUAL: Record<HarnessId, HarnessVisual> = {
     dot: 'bg-[#4D6BFE]',
     pill: 'bg-[#EEF3FF] text-[#3551D6] border-[#D3E0FF]',
   },
-  mock: {
-    label: 'Simulator',
-    code: 'SIM',
-    dot: 'bg-violet-500',
-    pill: 'bg-violet-50 text-violet-700 border-violet-200/80',
+  workbuddy: {
+    label: 'WorkBuddy',
+    code: 'WB',
+    dot: 'bg-[#0EC7A8]',
+    pill: 'bg-[#F0FDF9] text-[#059669] border-[#C6F3E5]',
+  },
+  'custom-api': {
+    label: '自定义 API',
+    code: 'API',
+    dot: 'bg-teal-500',
+    pill: 'bg-teal-50 text-teal-700 border-teal-200/80',
   },
 };
 
@@ -55,70 +61,70 @@ export const PHASE_VISUAL: Record<
     label: '筹备中',
     dot: 'bg-zinc-400',
     text: 'text-zinc-600',
-    pill: 'bg-zinc-100 border-zinc-200/80',
+    pill: 'bg-zinc-100/80 border-zinc-200/75',
     active: false,
   },
   briefing: {
     label: '立项中',
     dot: 'bg-blue-500 animate-pulse',
     text: 'text-blue-700',
-    pill: 'bg-blue-50 border-blue-200/80',
+    pill: 'bg-blue-50/80 border-blue-200/70',
     active: true,
   },
   blind_draft: {
     label: '独立提案',
     dot: 'bg-blue-500 animate-pulse',
     text: 'text-blue-700',
-    pill: 'bg-blue-50 border-blue-200/80',
+    pill: 'bg-blue-50/80 border-blue-200/70',
     active: true,
   },
   critique_refine: {
     label: '交叉打磨',
     dot: 'bg-amber-500 animate-pulse',
     text: 'text-amber-700',
-    pill: 'bg-amber-50 border-amber-200/80',
+    pill: 'bg-amber-50/80 border-amber-200/75',
     active: true,
   },
   consensus_gate: {
     label: '共识表决',
     dot: 'bg-amber-500 animate-pulse',
     text: 'text-amber-700',
-    pill: 'bg-amber-50 border-amber-200/80',
+    pill: 'bg-amber-50/80 border-amber-200/75',
     active: true,
   },
   finalizing: {
     label: '终审锁定',
-    dot: 'bg-emerald-500 animate-pulse',
+    dot: 'bg-emerald-500 live-dot',
     text: 'text-emerald-700',
-    pill: 'bg-emerald-50 border-emerald-200/80',
+    pill: 'bg-emerald-50/80 border-emerald-200/70',
     active: true,
   },
   completed: {
     label: '已交付',
     dot: 'bg-emerald-500',
     text: 'text-emerald-700',
-    pill: 'bg-emerald-50 border-emerald-200/80',
+    pill: 'bg-emerald-50/75 border-emerald-200/70',
     active: false,
   },
   paused: {
     label: '已暂停',
     dot: 'bg-amber-500',
     text: 'text-amber-700',
-    pill: 'bg-amber-50 border-amber-200/80',
+    pill: 'bg-amber-50/80 border-amber-200/75',
     active: false,
   },
   stopped: {
     label: '已停止',
     dot: 'bg-zinc-400',
     text: 'text-zinc-600',
-    pill: 'bg-zinc-100 border-zinc-200/80',
+    pill: 'bg-zinc-100/80 border-zinc-200/75',
     active: false,
   },
   error: {
     label: '异常',
     dot: 'bg-rose-500',
     text: 'text-rose-700',
-    pill: 'bg-rose-50 border-rose-200/80',
+    pill: 'bg-rose-50/85 border-rose-200/75',
     active: false,
   },
 };
@@ -140,8 +146,7 @@ export const ROLE_PRESETS = [
 
 export function formatShortPath(fullPath: string): string {
   if (!fullPath) return '选择目录';
-  const normalized = fullPath.replace(/\\/g, '/');
+  const normalized = fullPath.replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = normalized.split('/').filter(Boolean);
-  if (parts.length <= 2) return normalized;
-  return `…/${parts.slice(-2).join('/')}`;
+  return parts[parts.length - 1] || normalized;
 }

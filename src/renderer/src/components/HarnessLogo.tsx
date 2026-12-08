@@ -81,26 +81,49 @@ const DeepSeekMark: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
-/** Simulator geometric prism mark */
-const SimulatorMark: React.FC<{ className?: string }> = ({ className }) => (
+/** Official Tencent WorkBuddy cat-bot mark (styled to match sibling brand logos) */
+const WorkBuddyMark: React.FC<{ className?: string }> = ({ className }) => {
+  const uid = useId();
+  const gradId = `${uid}-wb-grad`;
+  return (
+    <svg viewBox="-2 -6 56 52" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="4" y1="0" x2="48" y2="40" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0EC7A8" />
+          <stop offset="100%" stopColor="#00B87A" />
+        </linearGradient>
+      </defs>
+      <path
+        fill={`url(#${gradId})`}
+        fillRule="evenodd"
+        d="M6.8078 1.7711C7.171 0.6742 7.4346 0.2468 7.8691 0.0687C8.1326 -0.0381 8.7452 0.0474 9.4076 0.2824C11.0672 0.8879 14.2155 3.0247 17.4992 5.7813L17.8411 6.0662L19.1018 5.8097C21.196 5.3824 22.5137 5.2257 24.8215 5.1473C27.229 5.0619 29.7505 5.304 32.4145 5.881L33.2692 6.0662L34.2664 5.2542C37.8492 2.3267 40.8978 0.4035 42.4648 0.083C43.0061 -0.031 43.0346 -0.031 43.3053 0.1043C43.7469 0.318 44.0176 0.7454 44.331 1.7284C45.0647 4.0219 45.549 8.1461 45.4635 11.3798L45.4279 12.6334L45.9479 13.417C46.4465 14.1791 47.1801 15.5752 47.4366 16.2447C47.5505 16.551 47.579 16.5724 47.8568 16.6151C49.1104 16.8075 50.2715 18.1822 50.8484 20.1695C51.3684 21.9573 51.3826 24.5073 50.8912 26.345C50.8057 26.637 50.5706 27.2353 50.3641 27.6627C49.6304 29.1585 48.505 30.0417 47.3155 30.0489C47.0733 30.0489 47.0448 30.0702 46.7884 30.5261C45.5846 32.7057 43.7612 34.522 41.3821 35.9466C38.7039 37.5421 34.9502 38.6248 30.4485 39.0878C28.0268 39.3442 22.6348 39.3656 20.3341 39.1376C14.8281 38.582 10.8892 37.3142 8.0614 35.1844C6.3733 33.9166 4.7279 32.0219 3.9871 30.4976C3.7948 30.0916 3.7521 30.0489 3.4671 29.9776C1.95 29.6001 0.6892 27.8479 0.1692 25.4047C-0.0373 24.4289 -0.0587 22.3134 0.1265 21.2948C0.5681 18.9158 1.7363 17.2135 3.282 16.6864C3.6808 16.551 3.6951 16.5439 3.9088 16.0524C4.2578 15.2475 4.8632 14.1079 5.3191 13.4098L5.7393 12.7545L5.7607 10.3826C5.8034 6.693 6.1596 3.7797 6.8078 1.7711ZM8.2516 19.7353C8.0747 20.6204 8.0747 21.6912 8.0747 23.8327C8.0747 25.9742 8.0747 27.0449 8.2516 27.93C8.9695 31.5222 11.7993 34.3521 15.3916 35.07C16.2766 35.2469 17.3474 35.2469 19.4889 35.2469L31.7936 35.2469C33.9351 35.2469 35.0058 35.2469 35.8909 35.07C39.4831 34.3521 42.313 31.5222 43.0309 27.93C43.2077 27.0449 43.2077 25.9742 43.2077 23.8327C43.2077 21.6912 43.2077 20.6204 43.0309 19.7353C42.313 16.1431 39.4831 13.3133 35.8909 12.5954C35.0058 12.4185 33.9351 12.4185 31.7936 12.4185L19.4889 12.4185C17.3474 12.4185 16.2766 12.4185 15.3916 12.5954C11.7994 13.3133 8.9695 16.1431 8.2516 19.7353Z"
+      />
+      <rect x="16.66" y="19.38" width="4.4" height="8.9" rx="2.2" fill={`url(#${gradId})`} />
+      <rect x="29.77" y="19.38" width="4.4" height="8.9" rx="2.2" fill={`url(#${gradId})`} />
+    </svg>
+  );
+};
+
+/** Custom OpenAI-compatible API endpoint mark */
+const CustomApiMark: React.FC<{ className?: string }> = ({ className }) => (
   <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
     <path
-      d="M12 3.2L20 7.8V16.2L12 20.8L4 16.2V7.8L12 3.2Z"
-      stroke="#7C3AED"
-      strokeWidth="1.75"
+      d="M8.5 7.5L4 12L8.5 16.5M15.5 7.5L20 12L15.5 16.5M13.5 5.5L10.5 18.5"
+      stroke="#0D9488"
+      strokeWidth="1.9"
+      strokeLinecap="round"
       strokeLinejoin="round"
-      fill="rgba(124, 58, 237, 0.08)"
     />
-    <path d="M12 3.2V12M12 12L20 7.8M12 12L4 7.8" stroke="#7C3AED" strokeWidth="1.4" />
   </svg>
 );
 
 const CONTAINER_STYLE: Record<HarnessId, string> = {
-  codex: 'bg-white text-zinc-900 border-zinc-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.05)]',
-  antigravity: 'bg-white border-zinc-200/90 shadow-[0_1px_2px_rgba(0,0,0,0.05)]',
-  claude: 'bg-[#FFF8F5] border-[#F2DDD4] shadow-[0_1px_2px_rgba(217,119,87,0.08)]',
-  deepseek: 'bg-[#F5F8FF] border-[#DBE6FF] shadow-[0_1px_2px_rgba(77,107,254,0.08)]',
-  mock: 'bg-violet-50/80 border-violet-200/80 shadow-[0_1px_2px_rgba(124,58,237,0.08)]',
+  codex: 'bg-white text-zinc-900 border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]',
+  antigravity: 'bg-white border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]',
+  claude: 'bg-[#FFF9F6] border-[#F0D9CE] shadow-[0_1px_2px_rgba(217,119,87,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  deepseek: 'bg-[#F5F8FF] border-[#D8E4FF] shadow-[0_1px_2px_rgba(77,107,254,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  workbuddy: 'bg-[#F0FDF9] border-[#C5F1E2] shadow-[0_1px_2px_rgba(14,199,168,0.12),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  'custom-api': 'bg-teal-50/90 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
 };
 
 export const HarnessLogo: React.FC<HarnessLogoProps> = ({
@@ -118,8 +141,10 @@ export const HarnessLogo: React.FC<HarnessLogoProps> = ({
       <ClaudeMark className={iconCls} />
     ) : harnessId === 'deepseek' ? (
       <DeepSeekMark className={iconCls} />
+    ) : harnessId === 'workbuddy' ? (
+      <WorkBuddyMark className={iconCls} />
     ) : (
-      <SimulatorMark className={iconCls} />
+      <CustomApiMark className={iconCls} />
     );
 
   return (

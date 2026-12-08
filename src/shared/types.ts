@@ -1,4 +1,11 @@
-export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'mock';
+import type { WorkflowPreset } from './workflow';
+
+export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'custom-api';
+
+export interface CustomApiConfig {
+  baseUrl: string;
+  apiKey: string;
+}
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -18,6 +25,7 @@ export interface HarnessStatus {
   id: HarnessId;
   name: string;
   shortName: string;
+  description?: string;
   availability: HarnessAvailability;
   binaryPath?: string;
   version?: string;
@@ -36,6 +44,7 @@ export interface MemberConfig {
   role: string;
   isModerator: boolean;
   sandbox: SandboxMode;
+  apiConfig?: CustomApiConfig;
   customInstructions?: string;
 }
 
@@ -69,7 +78,35 @@ export interface ToolActivity {
   timestamp: number;
 }
 
+export type AttachmentKind = 'image' | 'video' | 'document';
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  path: string;
+  mimeType: string;
+  kind: AttachmentKind;
+  size: number;
+  previewDataUrl?: string;
+  extractedText?: string;
+  truncated?: boolean;
+}
+
+export interface AttachmentStageInput {
+  filePath?: string;
+  name?: string;
+  mimeType?: string;
+  dataBase64?: string;
+}
+
+export interface AttachmentStageResult {
+  attachments: ChatAttachment[];
+  unsupported: string[];
+}
+
 export interface ParliamentMessage {
+  nodeId?: string;
+  nodeLabel?: string;
   id: string;
   sessionId: string;
   round: number;
@@ -84,6 +121,7 @@ export interface ParliamentMessage {
   content: string;
   thinking: string;
   toolEvents: ToolActivity[];
+  attachments?: ChatAttachment[];
   vote?: MemberVote;
   streaming?: boolean;
   error?: string;
@@ -100,7 +138,19 @@ export interface DeliverableSnapshot {
   updatedAt: number;
 }
 
+export interface PendingHumanGate {
+  nodeId: string;
+  nodeLabel: string;
+  prompt: string;
+  requestedAt: number;
+}
+
 export interface ParliamentSession {
+  workflowId?: string;
+  workflowSnapshot?: WorkflowPreset;
+  currentNodeId?: string;
+  currentNodeLabel?: string;
+  pendingHumanGate?: PendingHumanGate | null;
   id: string;
   title: string;
   topic: string;
@@ -124,6 +174,7 @@ export interface ParliamentSession {
 }
 
 export interface CreateParliamentInput {
+  workflowId?: string;
   title: string;
   topic?: string;
   acceptanceCriteria?: string;
@@ -135,6 +186,7 @@ export interface CreateParliamentInput {
 }
 
 export interface UpdateParliamentInput {
+  workflowId?: string;
   title?: string;
   topic?: string;
   acceptanceCriteria?: string;
@@ -145,7 +197,9 @@ export interface UpdateParliamentInput {
 }
 
 export interface DispatchPromptInput {
+  workflowId?: string;
   message: string;
+  attachments?: ChatAttachment[];
   acceptanceCriteria?: string;
   workspaceDir?: string;
   maxRounds?: number;
@@ -186,6 +240,8 @@ export type ParliamentStreamEvent =
     }
   | {
       type: 'phase_changed';
+      nodeId?: string;
+      nodeLabel?: string;
       sessionId: string;
       phase: ParliamentPhase;
       round: number;

@@ -1,0 +1,260 @@
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { HarnessInstallProgress, InstallableHarnessId } from '../../shared/harness-install';
+import { asRecord, firstString, killHarnessTree, spawnHarness, type HarnessCommand } from './codex-adapter';
+
+export interface ManagedHarness {
+  binaryPath: string;
+  nodePath?: string;
+}
+
+export type ManagedHarnessLookup = () => ManagedHarness | undefined;
+export type InstallUpdate = (progress: Omit<HarnessInstallProgress, 'id'>) => void;
+export type DistributionFetch = (url: string, init: { signal: AbortSignal }) => Promise<Response>;
+
+export const INSTALLABLE_HARNESSES: readonly InstallableHarnessId[] = [
+  'antigravity', 'codex', 'claude', 'deepseek', 'workbuddy',
+];
+
+export const AUTH_ARGS: Record<InstallableHarnessId, string[]> = {
+  antigravity: [],
+  codex: ['login'],
+  claude: ['auth', 'login'],
+  deepseek: ['--profile', 'web', '--host', '127.0.0.1', '--port', '0'],
+  workbuddy: [],
+};
+
+const AGY_RELEASES = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app';
+const NODE_RELEASES = 'https://nodejs.org/dist/latest-v24.x';
+const NPM_PACKAGES = { deepseek: '@deepseek-ai/dsh', workbuddy: '@tencent-ai/codebuddy-code' } as const;
+const anyVersion = /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i;
+
+export function distributionSupported(): boolean {
+  return process.platform === 'win32' && ['x64', 'arm64'].includes(process.arch);
+}
+
+function systemProgram(executable: string): string {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', executable);
+}
+
+export function loginShell(): string {
+  return systemProgram('WindowsPowerShell/v1.0/powershell.exe');
+}
+
+export function harnessCommandFor(installation: ManagedHarness): HarnessCommand {
+  const { nodePath, binaryPath } = installation;
+  if (!nodePath) return { file: binaryPath, args: [] };
+  const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') ?? 'PATH';
+  const childPath = [path.dirname(nodePath), process.env[pathKey]].filter(Boolean).join(path.delimiter);
+  return { file: nodePath, args: [binaryPath], env: { ...process.env, [pathKey]: childPath } };
+}
+
+export async function runInstallProcess(
+  command: HarnessCommand,
+  args: string[],
+  signal: AbortSignal,
+  cwd: string,
+  outputLimit = 4000,
+): Promise<string> {
+  signal.throwIfAborted();
+  const child = spawnHarness(command, args, cwd);
+  return new Promise<string>((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    const abort = () => { void killHarnessTree(child); };
+    signal.addEventListener('abort', abort, { once: true });
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout = (stdout + chunk).slice(-outputLimit); });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-4000); });
+    child.stdin.end();
+    child.once('error', reject);
+    child.once('close', (code) => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted) reject(signal.reason);
+      else if (code === 0) resolve(stdout.trim());
+      else reject(new Error((stderr || stdout).trim() || `安装命令退出（${code}）`));
+    });
+  });
+}
+
+export class HarnessDistributions {
+  constructor(private readonly fetchImpl: DistributionFetch = fetch) {}
+
+  private async request(url: string, signal: AbortSignal): Promise<Response> {
+    if (!url.startsWith('https://')) throw new Error('官方分发地址必须使用 HTTPS。');
+    const response = await this.fetchImpl(url, { signal });
+    if (!response.ok) throw new Error(`无法从 ${new URL(url).hostname} 下载（HTTP ${response.status}）。`);
+    return response;
+  }
+
+  private curl(url: string, args: string[], signal: AbortSignal, cwd: string, outputLimit?: number): Promise<string> {
+    return runInstallProcess({ file: systemProgram('curl.exe'), args: [] }, [
+      '--http1.1', '--location', '--silent', '--show-error', '--fail', '--connect-timeout', '15',
+      '--speed-limit', '1024', '--speed-time', '45',
+      '--proto', '=https', '--proto-redir', '=https', '--retry', '2', ...args, '--url', url,
+    ], signal, cwd, outputLimit);
+  }
+
+  private async metadata(url: string, signal: AbortSignal): Promise<string> {
+    try {
+      const timed = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+      return await (await this.request(url, timed)).text();
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!distributionSupported()) throw error;
+      return this.curl(url, [], signal, process.cwd(), 2 * 1024 * 1024);
+    }
+  }
+
+  private async download(
+    url: string, file: string, digest: string | undefined, algorithm: 'sha256' | 'sha512',
+    detail: string, update: InstallUpdate, signal: AbortSignal,
+  ): Promise<void> {
+    const hashLength = algorithm === 'sha512' ? 128 : 64;
+    if (!digest || !new RegExp(`^[a-f0-9]{${hashLength}}$`, 'i').test(digest)) {
+      throw new Error('官方发布清单缺少有效的文件校验值。');
+    }
+    update({ phase: 'downloading', detail });
+    const stalled = new AbortController();
+    const transfer = AbortSignal.any([signal, stalled.signal]);
+    let inactivityTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetTimer = () => {
+      clearTimeout(inactivityTimer);
+      inactivityTimer = setTimeout(() => stalled.abort(new Error('下载长时间未收到数据。')), 45_000);
+    };
+    try {
+      resetTimer();
+      const response = await this.request(url, transfer);
+      if (!response.body) throw new Error('下载响应缺少文件内容。');
+      const totalBytes = Number(response.headers.get('content-length')) || undefined;
+      let downloadedBytes = 0;
+      let lastUpdate = 0;
+      const meter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          resetTimer();
+          downloadedBytes += chunk.length;
+          if (Date.now() - lastUpdate > 200) {
+            update({ phase: 'downloading', detail, downloadedBytes, totalBytes });
+            lastUpdate = Date.now();
+          }
+          callback(null, chunk);
+        },
+      });
+      await pipeline(response.body, meter, createWriteStream(file, { flags: 'wx' }), { signal: transfer });
+    } catch (error) {
+      clearTimeout(inactivityTimer);
+      signal.throwIfAborted();
+      const code = firstString(asRecord(error).code);
+      if (code === 'ENOSPC' || code === 'EACCES' || code === 'EPERM') throw error;
+      if (!distributionSupported()) throw error;
+      await rm(file, { force: true });
+      const retryDetail = `${detail}（正在重新连接）`;
+      update({ phase: 'downloading', detail: retryDetail });
+      const timer = setInterval(() => {
+        void stat(file).then(({ size }) => update({ phase: 'downloading', detail: retryDetail, downloadedBytes: size }), () => {});
+      }, 1000);
+      try {
+        await this.curl(url, ['--output', file], signal, path.dirname(file));
+      } finally {
+        clearInterval(timer);
+      }
+    } finally {
+      clearTimeout(inactivityTimer);
+    }
+    const hash = createHash(algorithm);
+    for await (const chunk of createReadStream(file, { signal })) hash.update(chunk);
+    if (hash.digest('hex') !== digest.toLowerCase()) throw new Error('下载文件校验失败，请重试。');
+  }
+
+  private async extract(
+    archive: string, dir: string, update: InstallUpdate, signal: AbortSignal,
+  ): Promise<void> {
+    update({ phase: 'installing', detail: '正在解压并安装 CLI 文件…' });
+    await runInstallProcess({ file: systemProgram('tar.exe'), args: [] }, ['-xf', archive], signal, dir);
+    await rm(archive);
+  }
+
+  async installNode(dir: string, update: InstallUpdate, signal: AbortSignal): Promise<string> {
+    const manifest = await this.metadata(`${NODE_RELEASES}/SHASUMS256.txt`, signal);
+    const row = manifest.split(/\r?\n/).map(line => line.trim().split(/\s+/)).find(
+      ([, name]) => name?.endsWith(`-win-${process.arch}.zip`) && /^node-v24\.\d+\.\d+-win-(x64|arm64)\.zip$/.test(name),
+    );
+    if (!row) throw new Error('没有找到适用于当前 Windows 架构的 Node.js 24。');
+    const [digest, name] = row;
+    const archive = path.join(dir, name);
+    await this.download(`${NODE_RELEASES}/${name}`, archive, digest, 'sha256', '正在下载应用专用 Node.js…', update, signal);
+    await this.extract(archive, dir, update, signal);
+    return path.join(dir, name.slice(0, -4));
+  }
+
+  async install(
+    id: InstallableHarnessId, dir: string, nodePath: string | undefined, update: InstallUpdate, signal: AbortSignal,
+  ): Promise<string> {
+    if (id === 'deepseek' || id === 'workbuddy') {
+      if (!nodePath) throw new Error('应用专用 Node.js 尚未准备好。');
+      const packageName = NPM_PACKAGES[id];
+      update({ phase: 'installing', detail: `正在从 npm 获取 ${packageName} 和依赖…` });
+      const npm = path.join(path.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+      const cache = path.join(dir, '.npm-cache');
+      await runInstallProcess(harnessCommandFor({ binaryPath: npm, nodePath }), [
+        'install', '--prefix', dir, '--cache', cache, '--registry', 'https://registry.npmjs.org',
+        '--userconfig', path.join(dir, '.npmrc-user'), '--globalconfig', path.join(dir, '.npmrc-global'),
+        '--fetch-retries', '1', '--fetch-retry-mintimeout', '1500', '--fetch-retry-maxtimeout', '5000', '--fetch-timeout', '30000',
+        '--omit=dev', '--no-audit', '--no-fund', '--no-package-lock', '--ignore-scripts', packageName,
+      ], signal, dir);
+      await rm(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      const packageDir = path.join(dir, 'node_modules', packageName);
+      return id === 'deepseek' ? path.join(packageDir, 'lib', 'bin.js') : path.join(packageDir, 'bin', 'codebuddy');
+    }
+
+    if (id === 'antigravity') {
+      const platform = process.arch === 'arm64' ? 'windows_arm64' : 'windows_amd64';
+      const manifest = asRecord(JSON.parse(await this.metadata(`${AGY_RELEASES}/manifests/${platform}.json`, signal)));
+      const url = firstString(manifest.url);
+      if (!url?.startsWith('https://storage.googleapis.com/antigravity-public/')) {
+        throw new Error('Antigravity 发布清单未提供官方二进制地址。');
+      }
+      const file = path.join(dir, 'agy.exe');
+      await this.download(url, file, firstString(manifest.sha512), 'sha512', '正在下载 Antigravity CLI…', update, signal);
+      return file;
+    }
+
+    if (id === 'claude') {
+      const pkg = `@anthropic-ai/claude-code-win32-${process.arch}`;
+      const manifest = asRecord(JSON.parse(await this.metadata(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`, signal)));
+      const version = firstString(manifest.version);
+      if (!version || !anyVersion.test(version)) throw new Error('Claude Code 发布清单版本无效。');
+      const integrity = firstString(asRecord(manifest.dist).integrity)?.match(/^sha512-([A-Za-z0-9+/=]+)$/)?.[1];
+      const digest = integrity ? Buffer.from(integrity, 'base64').toString('hex') : undefined;
+      const name = `claude-code-win32-${process.arch}-${version}.tgz`;
+      const archive = path.join(dir, name);
+      await this.download(`https://registry.npmjs.org/${pkg}/-/${name}`, archive, digest, 'sha512', '正在下载 Claude Code…', update, signal);
+      await this.extract(archive, dir, update, signal);
+      return this.findWindowsExecutable(dir, /^claude\.exe$/i, 'Claude Code');
+    }
+
+    const release = asRecord(JSON.parse(await this.metadata('https://api.github.com/repos/openai/codex/releases/latest', signal)));
+    const tag = firstString(release.tag_name);
+    if (!tag || !/^rust-v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag)) throw new Error('Codex 发布清单版本无效。');
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+    const name = `codex-package-${arch}-pc-windows-msvc.tar.gz`;
+    const asset = Array.isArray(release.assets) ? release.assets.map(asRecord).find(item => item.name === name) : undefined;
+    const archive = path.join(dir, name);
+    await this.download(
+      `https://github.com/openai/codex/releases/download/${tag}/${name}`, archive, firstString(asset?.digest)?.replace(/^sha256:/, ''),
+      'sha256', '正在下载 Codex CLI 和 Windows 配套文件…', update, signal,
+    );
+    await this.extract(archive, dir, update, signal);
+    return this.findWindowsExecutable(dir, /^codex(?:-(?:aarch64|x86_64)-pc-windows-msvc)?\.exe$/i, 'Codex');
+  }
+
+  private async findWindowsExecutable(dir: string, pattern: RegExp, label: string): Promise<string> {
+    const entries = await readdir(dir, { withFileTypes: true, recursive: true });
+    const binary = entries.find(entry => entry.isFile() && pattern.test(entry.name));
+    if (!binary) throw new Error(`官方 ${label} 发布包中未找到可执行文件。`);
+    return path.join(binary.parentPath, binary.name);
+  }
+}

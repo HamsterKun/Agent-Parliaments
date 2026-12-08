@@ -1,16 +1,29 @@
 import type {
+  AttachmentStageInput,
+  AttachmentStageResult,
+  ChatAttachment,
   CreateParliamentInput,
+  CustomApiConfig,
   DispatchPromptInput,
   HarnessId,
   HarnessStatus,
+  ModelInfo,
   ParliamentSession,
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from './types';
+import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
+import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
 
 export const IPC_CHANNELS = {
   HARNESS_LIST: 'parliaments:harness:list',
   HARNESS_REFRESH: 'parliaments:harness:refresh',
+  HARNESS_INSTALL_OPTIONS: 'parliaments:harness:install-options',
+  HARNESS_INSTALL: 'parliaments:harness:install',
+  HARNESS_CANCEL_INSTALL: 'parliaments:harness:cancel-install',
+  HARNESS_INSTALL_PROGRESS: 'parliaments:harness:install-progress',
+  HARNESS_LOGIN: 'parliaments:harness:login',
+  CUSTOM_API_LIST_MODELS: 'parliaments:custom-api:list-models',
   SESSION_LIST: 'parliaments:session:list',
   SESSION_GET: 'parliaments:session:get',
   SESSION_CREATE: 'parliaments:session:create',
@@ -22,14 +35,33 @@ export const IPC_CHANNELS = {
   SESSION_STOP: 'parliaments:session:stop',
   SESSION_INTERJECT: 'parliaments:session:interject',
   SESSION_FORCE_FINALIZE: 'parliaments:session:force-finalize',
+  SESSION_RESOLVE_HUMAN_GATE: 'parliaments:session:resolve-human-gate',
   SESSION_DELETE: 'parliaments:session:delete',
+  WORKFLOW_LIST: 'parliaments:workflow:list',
+  WORKFLOW_SAVE: 'parliaments:workflow:save',
+  WORKFLOW_DELETE: 'parliaments:workflow:delete',
+  WORKFLOW_DUPLICATE: 'parliaments:workflow:duplicate',
   DIALOG_SELECT_DIR: 'parliaments:dialog:select-dir',
+  DIALOG_SELECT_FILES: 'parliaments:dialog:select-files',
+  ATTACHMENTS_STAGE: 'parliaments:attachments:stage',
+  SHELL_OPEN_PATH: 'parliaments:shell:open-path',
   EVENT_STREAM: 'parliaments:event:stream',
 } as const;
 
 export interface ParliamentsApi {
+  listWorkflows(): Promise<WorkflowPreset[]>;
+  saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
+  deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;
+  duplicateWorkflow(workflowId: string, newName?: string): Promise<WorkflowPreset>;
+  resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string): Promise<ParliamentSession>;
   listHarnesses(): Promise<HarnessStatus[]>;
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
+  harnessInstallOptions(): Promise<HarnessInstallOptions>;
+  installHarness(id: InstallableHarnessId, directory: string): Promise<HarnessStatus[]>;
+  cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
+  openHarnessLogin(id: InstallableHarnessId): Promise<void>;
+  onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
+  listCustomApiModels(config: CustomApiConfig): Promise<ModelInfo[]>;
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
   createSession(input: CreateParliamentInput): Promise<ParliamentSession>;
@@ -39,9 +71,17 @@ export interface ParliamentsApi {
   pauseSession(sessionId: string): Promise<ParliamentSession>;
   resumeSession(sessionId: string): Promise<ParliamentSession>;
   stopSession(sessionId: string, reason?: string): Promise<ParliamentSession>;
-  interjectSession(sessionId: string, message: string): Promise<ParliamentSession>;
+  interjectSession(
+    sessionId: string,
+    message: string,
+    attachments?: ChatAttachment[],
+  ): Promise<ParliamentSession>;
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
-  selectDirectory(): Promise<string | null>;
+  selectDirectory(defaultPath?: string): Promise<string | null>;
+  selectFiles(): Promise<AttachmentStageResult>;
+  stageAttachments(items: AttachmentStageInput[]): Promise<AttachmentStageResult>;
+  getFilePath(file: File): string;
+  openPath(filePath: string): Promise<void>;
   onEvent(listener: (event: ParliamentStreamEvent) => void): () => void;
 }

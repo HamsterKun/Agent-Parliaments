@@ -1,15 +1,85 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ModeratorAction } from '../src/shared/protocol';
-import type { CreateParliamentInput, ParliamentSession, ParliamentStreamEvent } from '../src/shared/types';
-import { MockHarnessAdapter } from '../src/main/harnesses/mock-adapter';
+import { CONTROL_BLOCK_FENCE, VOTE_BLOCK_FENCE, type ModeratorAction } from '../src/shared/protocol';
+import type { CreateParliamentInput, ParliamentSession, ParliamentStreamEvent, ToolActivity } from '../src/shared/types';
 import { HarnessRegistry } from '../src/main/harnesses/registry';
-import type { HarnessAdapter, HarnessSessionConfig, TurnCallbacks } from '../src/main/harnesses/types';
+import type { HarnessAdapter, HarnessSessionConfig, TurnCallbacks, TurnResult } from '../src/main/harnesses/types';
 import { ParliamentOrchestrator } from '../src/main/orchestrator/engine';
 import { parseMemberVote, parseModeratorDecision } from '../src/main/orchestrator/parser';
 import { ParliamentStore } from '../src/main/storage/store';
+
+function createStreamingTestAdapter(): HarnessAdapter {
+  const models = [
+    { id: 'sim-pro', displayName: 'Sim Pro', efforts: ['low', 'medium', 'high'] as const, defaultEffort: 'medium' as const },
+    { id: 'sim-fast', displayName: 'Sim Fast', efforts: ['low', 'medium', 'high'] as const, defaultEffort: 'low' as const },
+  ].map(m => ({ ...m, efforts: [...m.efforts] }));
+
+  function reply(prompt: string): string {
+    const kind = /^Parliament task: (\w+)/.exec(prompt)?.[1];
+    const round = Number(/^Round: (\d+)/m.exec(prompt)?.[1] ?? '1');
+    const topic = /# Topic\n([\s\S]*?)\n\n# Acceptance criteria/.exec(prompt)?.[1] ?? prompt;
+    const candidate = /# Current deliverable\n([\s\S]*?)\n\n(?:# Prior member feedback|All voting members approved)/.exec(prompt)?.[1];
+    const deliverableMarkdown = `# 议会交付方案\n\n## 目标\n${topic}\n\n## 风险与回退\n验收失败时回退。`;
+    if (kind === 'vote' || kind === 'blind_draft') {
+      const approve = kind === 'vote' && round > 1;
+      const summary = approve ? '方案完整。' : '补充回退步骤。';
+      return `${summary}\n\n\`\`\`${VOTE_BLOCK_FENCE}\n${JSON.stringify({
+        verdict: approve ? 'approve' : 'request_changes', summary, blockingObjections: approve ? [] : [summary],
+      })}\n\`\`\``;
+    }
+    if (kind === 'critique') return '补充失败恢复步骤。';
+    if (kind === 'moderate' || kind === 'finalize') {
+      const action = kind === 'finalize' ? 'FINALIZE' : round === 1 ? 'CONTINUE' : 'CALL_VOTE';
+      const summary = action === 'FINALIZE' ? '全员通过。' : '合并修订。';
+      return `${summary}\n\n\`\`\`${CONTROL_BLOCK_FENCE}\n${JSON.stringify({
+        action, summary, deliverableMarkdown: kind === 'finalize' ? candidate ?? deliverableMarkdown
+          : round === 1 ? `# 初稿\n\n${topic}` : deliverableMarkdown,
+        finalReason: action === 'FINALIZE' ? summary : undefined,
+      })}\n\`\`\``;
+    }
+    return deliverableMarkdown;
+  }
+
+  return {
+    id: 'codex',
+    name: 'Test Streaming Adapter',
+    shortName: 'Test',
+    async probe() {
+      return { id: 'codex', name: 'Test Streaming Adapter', shortName: 'Test', availability: 'ready', models, checkedAt: Date.now() };
+    },
+    async createSession(config) {
+      return {
+        harnessId: 'codex',
+        modelId: config.modelId,
+        effort: config.effort,
+        async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+          const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
+          if (signal?.aborted) return { ...result, aborted: true };
+          for (const part of ['读取议题。', '检查条件。']) {
+            await delay(1);
+            result.thinking += part;
+            callbacks.onThinking?.(part);
+          }
+          const activity: ToolActivity = { id: randomUUID(), kind: 'plan', text: '比对方案', timestamp: Date.now() };
+          result.toolEvents.push(activity);
+          callbacks.onToolActivity?.(activity);
+          for (const part of reply(prompt).match(/[\s\S]{1,16}/gu) ?? []) {
+            await delay(1);
+            result.text += part;
+            callbacks.onDelta?.(part);
+          }
+          return result;
+        },
+        interrupt: async () => {},
+        dispose: async () => {},
+      };
+    },
+  };
+}
 
 function control(action: ModeratorAction, fields: Record<string, unknown> = {}) {
   return `\`\`\`parliament_control\n${JSON.stringify({ action, summary: 'Moderator decision', ...fields })}\n\`\`\``;
@@ -20,7 +90,7 @@ function vote(verdict = 'approve', blockingObjections: string[] = []) {
 }
 
 const member = {
-  harnessId: 'mock', modelId: 'council-sim-fast', effort: 'low', role: 'reviewer', isModerator: false, sandbox: 'read-only',
+  harnessId: 'codex', modelId: 'sim-fast', effort: 'low', role: 'reviewer', isModerator: false, sandbox: 'read-only',
 } as const;
 const input: CreateParliamentInput = {
   title: 'A test parliament', topic: 'Document the release steps.', acceptanceCriteria: 'Include a rollback procedure.',
@@ -33,10 +103,10 @@ function scripted(reply: (config: HarnessSessionConfig, prompt: string, signal?:
   const calls: { member: string; prompt: string; signal?: AbortSignal }[] = [];
   const dispose = vi.fn(async () => {});
   const adapter: HarnessAdapter = {
-    id: 'mock', name: 'Scripted', shortName: 'Scripted', probe: () => new MockHarnessAdapter().probe(),
+    id: 'codex', name: 'Scripted', shortName: 'Scripted', probe: () => createStreamingTestAdapter().probe(),
     async createSession(config) {
       return {
-        harnessId: 'mock', modelId: config.modelId, effort: config.effort,
+        harnessId: 'codex', modelId: config.modelId, effort: config.effort,
         async sendTurn(prompt: string, callbacks?: TurnCallbacks, signal?: AbortSignal) {
           calls.push({ member: config.memberName, prompt, signal });
           const text = await reply(config, prompt, signal);
@@ -69,22 +139,22 @@ describe('parliament response parser', () => {
 
 describe('HarnessRegistry', () => {
   it('probes in registration order, caches status and refreshes only the requested harness', async () => {
-    const mock = new MockHarnessAdapter();
-    const mockProbe = vi.spyOn(mock, 'probe');
-    const otherProbe = vi.fn(async () => ({ ...(await new MockHarnessAdapter().probe()), id: 'claude' as const }));
+    const primary = createStreamingTestAdapter();
+    const primaryProbe = vi.spyOn(primary, 'probe');
+    const otherProbe = vi.fn(async () => ({ ...(await createStreamingTestAdapter().probe()), id: 'claude' as const }));
     const other: HarnessAdapter = {
       id: 'claude', name: 'Claude', shortName: 'Claude', probe: otherProbe,
       createSession: () => Promise.reject(new Error('preview only')),
     };
-    const registry = new HarnessRegistry([other, mock]);
-    expect((await registry.listStatuses()).map(status => status.id)).toEqual(['claude', 'mock']);
+    const registry = new HarnessRegistry([other, primary]);
+    expect((await registry.listStatuses()).map(status => status.id)).toEqual(['claude', 'codex']);
     await registry.listStatuses();
     expect(otherProbe).toHaveBeenCalledTimes(1);
-    expect(mockProbe).toHaveBeenCalledTimes(1);
-    await registry.refresh('mock');
-    expect(mockProbe).toHaveBeenLastCalledWith({ forceRefresh: true });
+    expect(primaryProbe).toHaveBeenCalledTimes(1);
+    await registry.refresh('codex');
+    expect(primaryProbe).toHaveBeenLastCalledWith({ forceRefresh: true });
     expect(otherProbe).toHaveBeenCalledTimes(1);
-    expect(registry.getAdapter('mock')).toBe(mock);
+    expect(registry.getAdapter('codex')).toBe(primary);
     await registry.disposeAll();
   });
 });
@@ -118,8 +188,8 @@ describe('ParliamentOrchestrator', () => {
     }, { timeout: 3_000, interval: 10 });
   }
 
-  it('runs two rounds of streamed simulator turns, records unanimous approval and persists the final Markdown', async () => {
-    const adapter = new MockHarnessAdapter();
+  it('runs two rounds of streamed turns, records unanimous approval and persists the final Markdown', async () => {
+    const adapter = createStreamingTestAdapter();
     const create = adapter.createSession.bind(adapter);
     const disposals = vi.fn();
     vi.spyOn(adapter, 'createSession').mockImplementation(async config => {
@@ -311,8 +381,8 @@ describe('ParliamentOrchestrator', () => {
 
     const updated = await engine.updateSession(created.id, {
       members: [
-        { displayName: 'Chair', harnessId: 'mock', modelId: 'council-sim-pro', effort: 'high', role: 'Moderator', isModerator: false, sandbox: 'read-only' },
-        { displayName: 'Reviewer', harnessId: 'mock', modelId: 'council-sim-fast', effort: 'medium', role: 'Critic', isModerator: true, sandbox: 'read-only' },
+        { displayName: 'Chair', harnessId: 'codex', modelId: 'sim-pro', effort: 'high', role: 'Moderator', isModerator: false, sandbox: 'read-only' },
+        { displayName: 'Reviewer', harnessId: 'codex', modelId: 'sim-fast', effort: 'medium', role: 'Critic', isModerator: true, sandbox: 'read-only' },
       ],
     });
     expect(updated.members).toHaveLength(2);
@@ -324,5 +394,26 @@ describe('ParliamentOrchestrator', () => {
     expect(done.topic).toBe('Design a resilient cache layer');
     expect(done.messages[0]).toMatchObject({ senderType: 'user', content: 'Design a resilient cache layer' });
     expect(done.deliverable?.updatedBy).toBe('Reviewer');
+  });
+
+  it('requires baseUrl and modelId for custom-api members before starting', async () => {
+    const fixture = scripted(() => 'ok');
+    setup(fixture.adapter);
+    const created = await engine.createSession({
+      title: 'Custom API Chamber',
+      members: [
+        { displayName: 'Chair', harnessId: 'codex', modelId: 'sim-pro', effort: 'medium', role: 'Chair', isModerator: true, sandbox: 'read-only' },
+        { displayName: 'External', harnessId: 'custom-api', modelId: '', effort: 'medium', role: 'Critic', isModerator: false, sandbox: 'read-only', apiConfig: { baseUrl: '', apiKey: '' } },
+      ],
+      moderatorIndex: 0,
+    });
+    await expect(engine.dispatchPrompt(created.id, { message: 'Review architecture' })).rejects.toThrow('自定义 API 地址');
+    await engine.updateSession(created.id, {
+      members: [
+        created.members[0],
+        { ...created.members[1], apiConfig: { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test' } },
+      ],
+    });
+    await expect(engine.dispatchPrompt(created.id, { message: 'Review architecture' })).rejects.toThrow('模型名称');
   });
 });

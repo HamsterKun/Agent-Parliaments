@@ -1,7 +1,11 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC_CHANNELS, type ParliamentsApi } from '../shared/ipc';
+import type { HarnessInstallProgress } from '../shared/harness-install';
 import type {
+  AttachmentStageInput,
+  ChatAttachment,
   CreateParliamentInput,
+  CustomApiConfig,
   DispatchPromptInput,
   HarnessId,
   ParliamentStreamEvent,
@@ -9,9 +13,26 @@ import type {
 } from '../shared/types';
 
 const api: ParliamentsApi = {
+  listWorkflows: () => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_LIST),
+  saveWorkflow: input => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_SAVE, input),
+  deleteWorkflow: id => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DELETE, id),
+  duplicateWorkflow: (id, name) => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DUPLICATE, id, name),
+  resolveHumanGate: (id, decision, feedback) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, id, decision, feedback),
   listHarnesses: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LIST),
   refreshHarnesses: (harnessId?: HarnessId) =>
     ipcRenderer.invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),
+  harnessInstallOptions: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
+  installHarness: (id, directory) => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
+  cancelHarnessInstall: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
+  openHarnessLogin: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LOGIN, id),
+  onHarnessInstallProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: HarnessInstallProgress) => listener(progress);
+    ipcRenderer.on(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler);
+    return () => { ipcRenderer.off(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler); };
+  },
+  listCustomApiModels: (config: CustomApiConfig) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, config),
   listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_LIST),
   getSession: (sessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET, sessionId),
@@ -29,13 +50,24 @@ const api: ParliamentsApi = {
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_RESUME, sessionId),
   stopSession: (sessionId: string, reason?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_STOP, sessionId, reason),
-  interjectSession: (sessionId: string, message: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_INTERJECT, sessionId, message),
+  interjectSession: (sessionId: string, message: string, attachments?: ChatAttachment[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SESSION_INTERJECT, sessionId, message, attachments),
   forceFinalizeSession: (sessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_FORCE_FINALIZE, sessionId),
   deleteSession: (sessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
-  selectDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR),
+  selectDirectory: defaultPath => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
+  selectFiles: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES),
+  stageAttachments: (items: AttachmentStageInput[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENTS_STAGE, items),
+  getFilePath: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
+  openPath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.SHELL_OPEN_PATH, filePath),
   onEvent: (listener: (event: ParliamentStreamEvent) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: ParliamentStreamEvent) => {
       listener(payload);

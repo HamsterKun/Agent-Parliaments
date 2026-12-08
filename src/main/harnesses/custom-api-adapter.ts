@@ -1,0 +1,416 @@
+import fs from 'node:fs';
+import type { ChatAttachment, CustomApiConfig, HarnessStatus, ModelInfo } from '../../shared/types';
+import { asRecord, firstString } from './codex-adapter';
+import type {
+  HarnessAdapter,
+  HarnessAgentSession,
+  HarnessSessionConfig,
+  TurnCallbacks,
+  TurnResult,
+} from './types';
+
+const MODELS_TIMEOUT = 15_000;
+const TURN_TIMEOUT = 5 * 60_000;
+
+type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string | ChatContentPart[];
+}
+
+function buildUserContent(prompt: string, attachments: ChatAttachment[]): string | ChatContentPart[] {
+  const imageParts: ChatContentPart[] = [];
+  for (const att of attachments) {
+    if (att.kind !== 'image') continue;
+    let dataUrl = att.previewDataUrl;
+    if (!dataUrl && att.path && fs.existsSync(att.path)) {
+      try {
+        const buf = fs.readFileSync(att.path);
+        if (buf.length <= 10 * 1024 * 1024) {
+          dataUrl = `data:${att.mimeType};base64,${buf.toString('base64')}`;
+        }
+      } catch {
+        // Ignore unreadable file
+      }
+    }
+    if (dataUrl) {
+      imageParts.push({ type: 'image_url', image_url: { url: dataUrl } });
+    }
+  }
+  if (imageParts.length === 0) return prompt;
+  return [{ type: 'text', text: prompt }, ...imageParts];
+}
+
+export function normalizeCustomApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error('请填写自定义 API 的 Base URL');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`无效的 API 地址: ${trimmed}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('API 地址必须以 http:// 或 https:// 开头');
+  }
+
+  let pathname = parsed.pathname.replace(/\/+$/, '');
+  pathname = pathname.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '');
+  if (!pathname) {
+    pathname = '/v1';
+  }
+  parsed.pathname = pathname;
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+export function buildCustomApiEndpoints(rawUrl: string): {
+  baseUrl: string;
+  modelsUrl: string;
+  chatCompletionsUrl: string;
+} {
+  const baseUrl = normalizeCustomApiBaseUrl(rawUrl);
+  return {
+    baseUrl,
+    modelsUrl: `${baseUrl}/models`,
+    chatCompletionsUrl: `${baseUrl}/chat/completions`,
+  };
+}
+
+function buildAuthHeaders(apiKey: string | undefined): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  const key = apiKey?.trim();
+  if (key) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
+}
+
+export function parseOpenAiModelsResponse(value: unknown): ModelInfo[] {
+  const record = asRecord(value);
+  const rawList = record.data ?? record.models ?? value;
+  if (!Array.isArray(rawList)) return [];
+
+  const models = new Map<string, ModelInfo>();
+  for (const entry of rawList) {
+    if (typeof entry === 'string') {
+      const id = entry.trim();
+      if (!id) continue;
+      models.set(id, {
+        id,
+        displayName: id,
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'medium',
+      });
+      continue;
+    }
+    const item = asRecord(entry);
+    const id = firstString(item.id, item.model, item.name)?.trim();
+    if (!id) continue;
+    const displayName = firstString(item.display_name, item.displayName, item.name) ?? id;
+    models.set(id, {
+      id,
+      displayName,
+      efforts: ['low', 'medium', 'high'],
+      defaultEffort: 'medium',
+      description: firstString(item.description, item.owned_by),
+    });
+  }
+
+  return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+async function readErrorSummary(response: Response): Promise<string> {
+  const fallback = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+  try {
+    const raw = (await response.text()).trim();
+    if (!raw) return fallback;
+    try {
+      const parsed = asRecord(JSON.parse(raw));
+      const errObj = asRecord(parsed.error);
+      const msg = firstString(errObj.message, parsed.message, parsed.detail, typeof parsed.error === 'string' ? parsed.error : undefined);
+      if (msg) return `${fallback}: ${msg}`;
+    } catch {
+      // fall through to plain text preview
+    }
+    return `${fallback}: ${raw.slice(0, 300)}`;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function fetchCustomApiModels(
+  config: CustomApiConfig,
+  timeoutMs = MODELS_TIMEOUT,
+): Promise<ModelInfo[]> {
+  const { modelsUrl } = buildCustomApiEndpoints(config.baseUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(modelsUrl, {
+      method: 'GET',
+      headers: buildAuthHeaders(config.apiKey),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`拉取模型列表失败 (${await readErrorSummary(response)})`);
+    }
+    const data: unknown = await response.json();
+    const models = parseOpenAiModelsResponse(data);
+    if (!models.length) {
+      throw new Error('接口返回的模型列表为空，你可以直接手动输入模型名称');
+    }
+    return models;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('拉取模型列表超时，请检查 API 地址与网络连通性');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function extractOpenAiStreamChunk(data: string): {
+  text?: string;
+  thinking?: string;
+  done?: boolean;
+} {
+  const trimmed = data.trim();
+  if (!trimmed) return {};
+  if (trimmed === '[DONE]') return { done: true };
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = asRecord(JSON.parse(trimmed));
+  } catch {
+    return {};
+  }
+
+  const choices = parsed.choices;
+  if (!Array.isArray(choices) || choices.length === 0) return {};
+  const choice = asRecord(choices[0]);
+  const delta = asRecord(choice.delta);
+  const message = asRecord(choice.message);
+
+  const thinking = firstString(
+    delta.reasoning_content,
+    delta.reasoning,
+    delta.thinking,
+    message.reasoning_content,
+    message.reasoning,
+  );
+  const text = firstString(delta.content, message.content);
+  return { text, thinking };
+}
+
+class CustomApiSession implements HarnessAgentSession {
+  readonly harnessId = 'custom-api';
+  private readonly history: ChatMessage[] = [];
+  private activeController?: AbortController;
+  private disposed = false;
+
+  constructor(
+    private readonly endpoint: string,
+    private readonly apiKey: string,
+    private readonly config: HarnessSessionConfig,
+    private readonly onDispose: () => void,
+  ) {
+    if (config.systemInstructions.trim()) {
+      this.history.push({ role: 'system', content: config.systemInstructions });
+    }
+  }
+
+  get modelId() {
+    return this.config.modelId;
+  }
+
+  get effort() {
+    return this.config.effort;
+  }
+
+  async sendTurn(
+    prompt: string,
+    callbacks: TurnCallbacks = {},
+    signal?: AbortSignal,
+    attachments: ChatAttachment[] = [],
+  ): Promise<TurnResult> {
+    if (this.disposed) throw new Error('Custom API session closed');
+    if (this.activeController) throw new Error('A Custom API turn is already active');
+
+    const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
+    if (signal?.aborted) return { ...result, aborted: true };
+
+    const controller = new AbortController();
+    this.activeController = controller;
+    let timedOut = false;
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, TURN_TIMEOUT);
+
+    const userContent = buildUserContent(prompt, attachments);
+    const requestMessages: ChatMessage[] = [...this.history, { role: 'user', content: userContent }];
+
+    try {
+      const response = await fetch(this.endpoint, {
+        method: 'POST',
+        headers: {
+          ...buildAuthHeaders(this.apiKey),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: this.config.modelId,
+          messages: requestMessages,
+          stream: true,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(`自定义 API 请求失败 (${await readErrorSummary(response)})`);
+      }
+
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
+        const body = await response.text();
+        const extracted = extractOpenAiStreamChunk(body);
+        if (extracted.thinking) {
+          result.thinking += extracted.thinking;
+          callbacks.onThinking?.(extracted.thinking);
+        }
+        if (extracted.text) {
+          result.text += extracted.text;
+          callbacks.onDelta?.(extracted.text);
+        }
+      } else if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        const consumeLine = (rawLine: string): boolean => {
+          const line = rawLine.trim();
+          if (!line || line.startsWith(':')) return false;
+          const payload = line.startsWith('data:') ? line.slice(5).trim() : line;
+          if (!payload) return false;
+          const chunk = extractOpenAiStreamChunk(payload);
+          if (chunk.done) return true;
+          if (chunk.thinking) {
+            result.thinking += chunk.thinking;
+            callbacks.onThinking?.(chunk.thinking);
+          }
+          if (chunk.text) {
+            result.text += chunk.text;
+            callbacks.onDelta?.(chunk.text);
+          }
+          return false;
+        };
+
+        let doneReading = false;
+        while (!doneReading) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIndex = buffer.indexOf('\n');
+          while (newlineIndex >= 0) {
+            const line = buffer.slice(0, newlineIndex);
+            buffer = buffer.slice(newlineIndex + 1);
+            if (consumeLine(line)) {
+              doneReading = true;
+              break;
+            }
+            newlineIndex = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        if (!doneReading && buffer.trim()) {
+          consumeLine(buffer);
+        }
+      }
+
+      this.history.push({ role: 'user', content: userContent });
+      this.history.push({ role: 'assistant', content: result.text });
+      return result;
+    } catch (error) {
+      if (controller.signal.aborted) {
+        if (timedOut) {
+          throw new Error('自定义 API 响应超时');
+        }
+        return { ...result, aborted: true };
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (this.activeController === controller) {
+        this.activeController = undefined;
+      }
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    this.activeController?.abort();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    await this.interrupt();
+    this.onDispose();
+  }
+}
+
+export class CustomApiAdapter implements HarnessAdapter {
+  readonly id = 'custom-api';
+  readonly name = '自定义 API';
+  readonly shortName = '自定义 API';
+  private readonly sessions = new Set<CustomApiSession>();
+
+  async probe(): Promise<HarnessStatus> {
+    return {
+      id: this.id,
+      name: this.name,
+      shortName: this.shortName,
+      description: '支持任意 OpenAI 兼容接口，在会议添加席位时填入 Base URL、API Key 并选择模型',
+      availability: 'ready',
+      models: [],
+      checkedAt: Date.now(),
+    };
+  }
+
+  async listModels(config: CustomApiConfig): Promise<ModelInfo[]> {
+    return fetchCustomApiModels(config);
+  }
+
+  async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
+    const baseUrl = config.apiConfig?.baseUrl?.trim();
+    if (!baseUrl) {
+      throw new Error(`席位「${config.memberName}」尚未配置自定义 API 地址`);
+    }
+    if (!config.modelId.trim()) {
+      throw new Error(`席位「${config.memberName}」尚未选择或填写模型名称`);
+    }
+    const { chatCompletionsUrl } = buildCustomApiEndpoints(baseUrl);
+    const session = new CustomApiSession(
+      chatCompletionsUrl,
+      config.apiConfig?.apiKey?.trim() ?? '',
+      config,
+      () => this.sessions.delete(session),
+    );
+    this.sessions.add(session);
+    return session;
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.sessions].map((session) => session.dispose()));
+  }
+}

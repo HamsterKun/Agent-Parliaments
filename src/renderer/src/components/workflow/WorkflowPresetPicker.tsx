@@ -1,0 +1,86 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, ChevronDown, Workflow } from 'lucide-react';
+import { DEFAULT_WORKFLOW_ID } from '@shared/workflow';
+import type { ParliamentSession } from '@shared/types';
+import { useParliamentStore } from '../../store/useParliamentStore';
+
+export function WorkflowPresetPicker({ session, disabled }: { session: ParliamentSession; disabled: boolean }) {
+  const workflows = useParliamentStore(state => state.workflows);
+  const updateSession = useParliamentStore(state => state.updateSession);
+  const openWorkflowEditor = useParliamentStore(state => state.openWorkflowEditor);
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const chosen = workflows.find(workflow => workflow.id === session.workflowId) ?? workflows[0];
+  const current = disabled && session.workflowSnapshot ? session.workflowSnapshot : chosen;
+  const title = disabled ? `流程运行中 · ${current.name}`
+    : session.phase === 'paused' && session.workflowSnapshot ? '切换预设会在下一次运行时生效' : `流程预设 · ${current.name}`;
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!picker.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  return (
+    <div className="relative min-w-0 shrink" ref={picker}>
+      <button type="button" title={title} aria-label={`流程预设 · ${current.name}`} aria-expanded={open} ref={trigger}
+        disabled={disabled} onClick={() => setOpen(value => !value)}
+        className="chip flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium cursor-pointer disabled:cursor-default disabled:opacity-60">
+        <Workflow className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        <span className="truncate">{current.name}</span>
+        <ChevronDown className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && !disabled && (
+        <div className="workflow-picker-popover anim-pop-in surface-float absolute bottom-full right-0 z-20 mb-2 w-68 rounded-2xl p-1.5">
+          <div className="max-h-60 overflow-y-auto space-y-0.5" role="group" aria-label="流程预设">
+            {workflows.map(preset => {
+              const selected = preset.id === chosen.id;
+              return (
+                <button key={preset.id} type="button" aria-pressed={selected} onClick={() => {
+                  setOpen(false);
+                  trigger.current?.focus();
+                  if (!selected || session.workflowId !== preset.id) {
+                    void updateSession(session.id, { workflowId: preset.id }).catch(() => {});
+                  }
+                }} className={`flex w-full items-start gap-2.5 rounded-xl p-2 text-left transition-colors cursor-pointer ${
+                  selected ? 'bg-zinc-100/80' : 'hover:bg-zinc-50'
+                }`}>
+                  <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    selected ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white'
+                  }`}>{selected && <Check size={10} strokeWidth={2.5} />}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-medium text-zinc-900">{preset.name}</span>
+                    {preset.description && <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-500">{preset.description}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-1 border-t border-zinc-100 pt-1">
+            <button type="button" className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-100/80 transition-colors cursor-pointer"
+              onClick={() => openWorkflowEditor(chosen.id || DEFAULT_WORKFLOW_ID)}>
+              打开流程编辑器 <ArrowRight size={13} className="text-zinc-400" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

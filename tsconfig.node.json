@@ -24,6 +24,8 @@
     "src/shared/**/*",
     "src/main/**/*",
     "src/preload/**/*",
+    "src/renderer/src/components/workflow/alignment.ts",
+    "src/renderer/src/components/workflow/edge-routing.ts",
     "tests/**/*"
   ]
 }

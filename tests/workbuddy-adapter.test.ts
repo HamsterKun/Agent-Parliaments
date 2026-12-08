@@ -1,0 +1,105 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HarnessRegistry } from '../src/main/harnesses/registry';
+import type { HarnessSessionConfig } from '../src/main/harnesses/types';
+
+const fixtureCli = `
+import { createInterface } from 'node:readline';
+
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  console.log('2.190.0');
+} else if (args.includes('--help')) {
+  console.log([
+    '  --model <model>  Currently supported: (default-model, glm-5.3,',
+    '                   custom-local:fixture, glm-5.3)',
+    '  --fallback-model <model>  Another model (should-not-be-listed)',
+  ].join('\\n'));
+} else {
+  const emit = event => console.log(JSON.stringify(event));
+  const permissionMode = args[args.indexOf('--permission-mode') + 1];
+  const system = args[args.indexOf('--append-system-prompt') + 1];
+  createInterface({ input: process.stdin }).on('line', line => {
+    const message = JSON.parse(line);
+    if (message.type === 'control_response') {
+      const { request_id, response } = message.response;
+      if (request_id !== 'needs-approval' || response.allowed !== false || response.behavior !== 'deny') process.exit(2);
+      emit({ type: 'result', subtype: 'success', result: 'Permission denied by host' });
+      return;
+    }
+    const input = message.message.content;
+    if (input === 'permission') {
+      emit({ type: 'control_request', request_id: 'needs-approval', request: { subtype: 'can_use_tool' } });
+      return;
+    }
+    if (input === 'auth') {
+      emit({ type: 'result', subtype: 'error_during_execution', is_error: true,
+        errors: ['Authentication required. Please use /login command to sign in to your account'] });
+      return;
+    }
+    emit({ type: 'result', subtype: 'success', result: permissionMode + ': ' + system + ': ' + input });
+  });
+}
+`;
+
+describe('WorkBuddy adapter', () => {
+  let directory: string;
+  let registry: HarnessRegistry;
+  let config: HarnessSessionConfig;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'workbuddy test-'));
+    registry = new HarnessRegistry();
+    config = {
+      sessionKey: 'session', memberId: 'member', memberName: 'WorkBuddy',
+      modelId: 'glm-5.3', effort: 'high', cwd: directory,
+      sandbox: 'workspace-write', systemInstructions: 'Line one\nLine two',
+    };
+    const file = path.join(directory, 'codebuddy.mjs');
+    await writeFile(file, fixtureCli);
+    vi.stubEnv('CODEBUDDY_BINARY_PATH', file);
+    vi.stubEnv('CODEBUDDY_CONFIG_DIR', directory);
+  });
+
+  afterEach(async () => {
+    await registry.disposeAll();
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it('combines the selected CLI catalog with its configured custom models', async () => {
+    await writeFile(path.join(directory, 'models.json'), JSON.stringify({
+      models: [{ id: 'private/model', name: 'Private model', apiKey: 'fixture-secret' }],
+    }));
+    const status = await registry.getAdapter('workbuddy').probe();
+    expect(status).toMatchObject({ id: 'workbuddy', availability: 'ready', version: '2.190.0' });
+    expect(status.models.map(model => model.id)).toEqual(['default-model', 'glm-5.3', 'custom-local:fixture', 'private/model']);
+    expect(status.models.at(-1)).toEqual({
+      id: 'private/model', displayName: 'Private model',
+      efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium',
+    });
+  });
+
+  it('passes the workspace policy and multiline instructions and explains cloud authentication errors', async () => {
+    const adapter = registry.getAdapter('workbuddy');
+    const session = await adapter.createSession(config);
+    await expect(session.sendTurn('first')).resolves.toMatchObject({ text: 'acceptEdits: Line one\nLine two: first' });
+    await expect(session.sendTurn('auth')).rejects.toThrow(/Authentication required[\s\S]+CODEBUDDY_API_KEY/);
+    const reader = await adapter.createSession({ ...config, sandbox: 'read-only' });
+    await expect(reader.sendTurn('read')).resolves.toMatchObject({ text: 'plan: Line one\nLine two: read' });
+    await expect(reader.sendTurn('permission')).resolves.toMatchObject({ text: 'Permission denied by host' });
+  });
+
+  it('only offers local custom models from the desktop CLI', async () => {
+    const file = path.join(directory, 'codebuddy-lite-wb.mjs');
+    await writeFile(file, fixtureCli);
+    vi.stubEnv('CODEBUDDY_BINARY_PATH', file);
+    const adapter = registry.getAdapter('workbuddy');
+    const status = await adapter.probe();
+    expect(status.availability).toBe('ready');
+    expect(status.models.map(model => model.id)).toEqual(['custom-local:fixture']);
+    await expect(adapter.createSession(config)).rejects.toThrow('@tencent-ai/codebuddy-code');
+  });
+});

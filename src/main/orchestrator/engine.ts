@@ -3,14 +3,19 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
+  ChatAttachment, CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
   ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
 } from '../../shared/types';
+import { BUILT_IN_WORKFLOW_PRESETS, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
+import type { WorkflowStore } from '../storage/workflow-store';
 import { parseMemberVote, parseModeratorDecision } from './parser';
-import { blindDraftPrompt, critiquePrompt, finalizePrompt, moderatorPrompt, systemInstructions, votePrompt } from './prompts';
+import { ensureDeliverableFromMessages, WorkflowRunner } from './workflow-runner';
+import {
+  blindDraftPrompt, collectSessionAttachments, critiquePrompt, finalizePrompt, moderatorPrompt, systemInstructions, votePrompt,
+} from './prompts';
 
 interface Pause {
   from: ParliamentPhase;
@@ -23,8 +28,12 @@ interface Run {
   session: ParliamentSession;
   abort: AbortController;
   agents: Map<string, Promise<HarnessAgentSession>>;
+  sentAttachments: Map<string, Set<string>>;
   work: Promise<void>;
   userRevision: number;
+  messageOffset: number;
+  freshStandard: boolean;
+  humanDecision?: (decision: HumanGateDecision) => void;
   pause?: Pause;
   cleanup?: Promise<void>;
   terminal?: Promise<void>;
@@ -49,7 +58,29 @@ export class ParliamentOrchestrator {
     private readonly store: ParliamentStore,
     private readonly emit: (event: ParliamentStreamEvent) => void,
     private readonly defaultWorkspaceDir = process.cwd(),
-  ) {}
+    private readonly workflowStore?: WorkflowStore,
+  ) {
+    for (const session of store.listSessions()) {
+      const preset = session.workflowSnapshot;
+      if (!preset || this.isStandard(preset) || session.phase === 'idle' || terminalPhases.has(session.phase)) continue;
+      session.pendingHumanGate = null;
+      session.stopReason = 'interrupted_by_shutdown';
+      session.completedAt = Date.now();
+      session.phase = 'stopped';
+      this.closeInterruptedMessages(session);
+      this.save(session);
+    }
+  }
+
+  private resolvePreset(id?: string): WorkflowPreset {
+    return this.workflowStore?.resolvePreset(id) ?? structuredClone(
+      BUILT_IN_WORKFLOW_PRESETS.find(preset => preset.id === id) ?? BUILT_IN_WORKFLOW_PRESETS[0],
+    );
+  }
+
+  private isStandard(preset: WorkflowPreset): boolean {
+    return preset.isBuiltIn && preset.id === DEFAULT_WORKFLOW_ID;
+  }
 
   listSessions(): ParliamentSession[] {
     return this.store.listSessions().map(session => structuredClone(this.runs.get(session.id)?.session ?? session))
@@ -97,6 +128,7 @@ export class ParliamentOrchestrator {
       acceptanceCriteria: input.acceptanceCriteria?.trim() ?? '',
       workspaceDir: path.resolve(input.workspaceDir?.trim() || this.defaultWorkspaceDir),
       phase: 'idle',
+      workflowId: input.workflowId ? this.resolvePreset(input.workflowId).id : DEFAULT_WORKFLOW_ID,
       currentRound: 0,
       maxRounds,
       messages: [],
@@ -114,6 +146,7 @@ export class ParliamentOrchestrator {
     const session = this.requireSession(sessionId);
     const activeRun = this.runs.get(sessionId);
     const isRunning = Boolean(activeRun && !activeRun.pause && !activeRun.abort.signal.aborted);
+    if (patch.workflowId !== undefined && isRunning) throw new Error('请暂停或结束当前流程后再选择预设。');
 
     if (patch.title !== undefined) {
       const nextTitle = patch.title.trim();
@@ -148,6 +181,12 @@ export class ParliamentOrchestrator {
         role: m.role.trim() || '评审专家',
         isModerator: Boolean(m.isModerator),
         sandbox: m.sandbox,
+        apiConfig: m.apiConfig
+          ? {
+              baseUrl: m.apiConfig.baseUrl.trim(),
+              apiKey: m.apiConfig.apiKey.trim(),
+            }
+          : undefined,
         customInstructions: m.customInstructions?.trim() || undefined,
       }));
 
@@ -181,6 +220,7 @@ export class ParliamentOrchestrator {
       }
     }
 
+    if (patch.workflowId !== undefined) session.workflowId = this.resolvePreset(patch.workflowId).id;
     this.sync(session);
     return structuredClone(session);
   }
@@ -188,7 +228,13 @@ export class ParliamentOrchestrator {
   async dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     const content = input.message.trim();
-    if (!content) throw new Error('请输入议题或指令内容');
+    const attachments = input.attachments?.length ? input.attachments : undefined;
+    if (!content && !attachments?.length) throw new Error('请输入议题或添加附件后再发送');
+    const newWorkflow = input.workflowId === undefined ? undefined : this.resolvePreset(input.workflowId).id;
+    if (newWorkflow && session.phase !== 'idle' && session.phase !== 'paused' && !terminalPhases.has(session.phase)
+      && newWorkflow !== (session.workflowId ?? DEFAULT_WORKFLOW_ID)) {
+      throw new Error('请暂停或结束当前流程后再选择预设。');
+    }
 
     if (input.acceptanceCriteria !== undefined) {
       session.acceptanceCriteria = input.acceptanceCriteria.trim();
@@ -200,17 +246,22 @@ export class ParliamentOrchestrator {
       session.maxRounds = input.maxRounds;
     }
 
+    const effectiveTopic =
+      content || `分析附件：${attachments!.map((att) => att.name).join('、')}`;
+
     // Case 1: Idle room -> set topic, append user prompt, validate roster, and start council!
     if (session.phase === 'idle') {
       if (session.members.length < 2) {
         throw new Error('请先在右侧「议会席位」中至少添加 2 位成员（1 位主持 + 至少 1 位成员）后再发布任务');
       }
+      this.validateMembersForRun(session);
+      if (newWorkflow) session.workflowId = newWorkflow;
       if (!session.members.some((m) => m.id === session.moderatorId)) {
         session.moderatorId = session.members[0].id;
         session.members = session.members.map((m, i) => ({ ...m, isModerator: i === 0 }));
       }
-      session.topic = content;
-      this.addMessage(session, 'user', content);
+      session.topic = effectiveTopic;
+      this.addMessage(session, 'user', content, attachments);
       this.sync(session);
       return this.startSession(session.id);
     }
@@ -220,24 +271,35 @@ export class ParliamentOrchestrator {
       if (session.members.length < 2) {
         throw new Error('请先在右侧「议会席位」中至少配置 2 位成员后再继续打磨');
       }
-      if (!session.topic) session.topic = content;
+      this.validateMembersForRun(session);
+      if (newWorkflow) session.workflowId = newWorkflow;
+      if (!session.topic) session.topic = effectiveTopic;
       session.error = undefined;
       session.stopReason = undefined;
       session.completedAt = undefined;
+      session.finalSummary = undefined;
+      session.currentNodeId = undefined;
+      session.currentNodeLabel = undefined;
       session.votes = {};
-      if (session.currentRound >= session.maxRounds) {
-        session.maxRounds = session.currentRound + 3;
-      } else if (session.currentRound > 0) {
-        session.currentRound += 1;
+      const preset = this.resolvePreset(session.workflowId);
+      if (this.isStandard(preset) && (!session.workflowSnapshot || this.isStandard(session.workflowSnapshot))) {
+        if (session.currentRound >= session.maxRounds) session.maxRounds = session.currentRound + 3;
+        else if (session.currentRound > 0) session.currentRound += 1;
       }
-      this.addMessage(session, 'user', content);
+      this.addMessage(session, 'user', content, attachments);
       this.sync(session);
-      this.launch(session);
+      this.launch(session, preset);
       return structuredClone(session);
     }
 
     // Case 3: Running or Paused -> standard live interjection
-    return this.interjectSession(sessionId, content);
+    if (newWorkflow && session.phase === 'paused') {
+      session.workflowId = newWorkflow;
+      this.sync(session);
+    }
+    const result = await this.interjectSession(sessionId, content, attachments);
+    this.sync(session);
+    return result;
   }
 
   async startSession(sessionId: string): Promise<ParliamentSession> {
@@ -248,6 +310,7 @@ export class ParliamentOrchestrator {
     if (session.members.length < 2 || !session.members.some((m) => m.id === session.moderatorId)) {
       throw new Error('请先在右侧「议会席位」配置至少 2 位成员并指定主持 Agent');
     }
+    this.validateMembersForRun(session);
     if (!this.runs.has(sessionId) && session.phase !== 'paused' && !terminalPhases.has(session.phase)) {
       this.launch(session);
     }
@@ -264,6 +327,7 @@ export class ParliamentOrchestrator {
   async resumeSession(sessionId: string): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     if (session.phase === 'paused') {
+      if (session.pendingHumanGate) return structuredClone(session);
       const run = this.runs.get(sessionId);
       if (run) this.resume(run);
       else this.launch(session);
@@ -279,16 +343,46 @@ export class ParliamentOrchestrator {
     return this.endEarly(sessionId, true, 'force_finalized');
   }
 
-  async interjectSession(sessionId: string, message: string): Promise<ParliamentSession> {
+  async interjectSession(
+    sessionId: string,
+    message: string,
+    attachments?: ChatAttachment[],
+  ): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     const content = message.trim();
-    if (!content) throw new Error('An interjection cannot be empty');
+    const list = attachments?.length ? attachments : undefined;
+    if (!content && !list?.length) throw new Error('An interjection cannot be empty');
     const run = this.runs.get(sessionId);
     if (terminalPhases.has(session.phase) || run?.abort.signal.aborted) return structuredClone(session);
+    if (session.pendingHumanGate) return this.decideHumanGate(sessionId, 'reject', content, list);
     if (run) run.userRevision++;
-    this.addMessage(session, 'user', content);
+    this.addMessage(session, 'user', content, list);
     if (run?.pause?.waitingForUser) this.resume(run);
     else if (!run && session.phase === 'paused') this.launch(session);
+    return structuredClone(session);
+  }
+
+  async resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string): Promise<ParliamentSession> {
+    return this.decideHumanGate(sessionId, decision, feedback?.trim());
+  }
+
+  private decideHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string, attachments?: ChatAttachment[]): ParliamentSession {
+    if (decision !== 'approve' && decision !== 'reject') throw new Error('人类拍板决定无效。');
+    const run = this.runs.get(sessionId);
+    if (!run?.session.pendingHumanGate || !run.pause || !run.humanDecision || run.abort.signal.aborted) {
+      throw new Error('当前没有等待拍板的节点。');
+    }
+    const { session } = run;
+    const resolve = run.humanDecision;
+    run.humanDecision = undefined;
+    session.pendingHumanGate = null;
+    if (feedback || decision === 'reject' || attachments?.length) {
+      this.addMessage(session, 'user', feedback || (attachments?.length ? '' : '请按反馈继续完善'), attachments);
+      run.userRevision++;
+    }
+    resolve(decision);
+    this.resume(run);
+    this.sync(session);
     return structuredClone(session);
   }
 
@@ -306,29 +400,43 @@ export class ParliamentOrchestrator {
     }
   }
 
-  private launch(session: ParliamentSession): void {
+  private closeInterruptedMessages(session: ParliamentSession): void {
     for (const message of session.messages.filter(message => message.streaming)) {
       message.streaming = false;
       message.error = 'Turn interrupted by a previous shutdown';
       message.completedAt = Date.now();
     }
-    const run: Run = { session, abort: new AbortController(), agents: new Map(), userRevision: 0, work: Promise.resolve() };
+  }
+
+  private launch(session: ParliamentSession, preset = this.resolvePreset(session.workflowId)): void {
+    this.closeInterruptedMessages(session);
+    const freshStandard = this.isStandard(preset) && Boolean(session.workflowSnapshot && !this.isStandard(session.workflowSnapshot));
+    if (!this.isStandard(preset) || freshStandard) session.currentRound = 0;
+    session.workflowId = preset.id;
+    session.workflowSnapshot = structuredClone(preset);
+    session.pendingHumanGate = null;
+    const run: Run = {
+      session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      messageOffset: session.messages.length, freshStandard,
+    };
     setMaxListeners(0, run.abort.signal);
     this.runs.set(session.id, run);
-    run.work = Promise.resolve().then(() => this.run(run)).catch(async error => {
+    run.work = Promise.resolve().then(() => this.isStandard(preset) ? this.runStandardCouncil(run) : this.runWorkflow(run, preset)).catch(async error => {
       if (run.abort.signal.aborted) return;
       await this.releaseAgents(run);
       if (run.abort.signal.aborted) return;
       session.error = error instanceof Error ? error.message : String(error);
+      session.pendingHumanGate = null;
       session.completedAt = Date.now();
       this.setPhase(session, 'error', session.error);
       this.publish(session, { type: 'session_error', sessionId: session.id, error: session.error });
       this.sync(session);
     }).finally(() => {
-      if (!run.terminal) this.runs.delete(session.id);
+      if (!run.terminal && this.runs.get(session.id) === run) this.runs.delete(session.id);
     });
-    if (session.currentRound === 0) this.setPhase(session, 'briefing');
-    else this.setPhase(session, 'critique_refine');
+    this.selectWorkflowNode(session, session.currentRound === 0 ? 'start' : 'peer_critique');
+    this.setPhase(session, session.currentRound === 0 ? 'briefing' : 'critique_refine');
+    this.sync(session);
   }
 
   private pause(run: Run, waitingForUser: boolean): void {
@@ -352,7 +460,49 @@ export class ParliamentOrchestrator {
     run.abort.signal.throwIfAborted();
   }
 
-  private async run(run: Run): Promise<void> {
+  private selectWorkflowNode(session: ParliamentSession, type: WorkflowNodeType): void {
+    const node = session.workflowSnapshot?.nodes.find(candidate => candidate.type === type);
+    session.currentNodeId = node?.id;
+    session.currentNodeLabel = node?.label;
+  }
+
+  private async runWorkflow(run: Run, preset: WorkflowPreset): Promise<void> {
+    const { session } = run;
+    const moderator = session.members.find(member => member.id === session.moderatorId);
+    if (!moderator) throw new Error('Session moderator is missing');
+    const runner = new WorkflowRunner(session, preset, moderator, {
+      checkpoint: () => this.checkpoint(run),
+      enter: (node, phase) => {
+        session.currentNodeId = node.id;
+        session.currentNodeLabel = node.label;
+        if (phase) this.setPhase(session, phase);
+      },
+      brief: () => {
+        if (!session.messages.some(message => message.senderType === 'user')) this.addMessage(session, 'system', session.topic);
+      },
+      turn: (member, phase, prompt) => this.turn(run, member, phase, prompt),
+      vote: (members, prompt) => this.recordVotes(run, members, prompt),
+      humanGate: node => this.waitForHumanGate(run, node),
+      updateDeliverable: (markdown, memberId) => this.updateDeliverable(session, markdown, memberId),
+    });
+    const result = await runner.run();
+    await this.releaseAgents(run);
+    await this.checkpoint(run);
+    this.complete(session, result.summary, result.stopReason);
+  }
+
+  private async waitForHumanGate(run: Run, node: WorkflowNode): Promise<HumanGateDecision> {
+    const { session } = run;
+    const prompt = node.config.humanPrompt?.trim() || '流程已到达人类拍板节点，请确认放行或提出修改意见打回。';
+    const decision = new Promise<HumanGateDecision>(resolve => { run.humanDecision = resolve; });
+    session.pendingHumanGate = { nodeId: node.id, nodeLabel: node.label, prompt, requestedAt: Date.now() };
+    this.pause(run, true);
+    this.addMessage(session, 'system', prompt);
+    this.sync(session);
+    return withAbort(decision, run.abort.signal);
+  }
+
+  private async runStandardCouncil(run: Run): Promise<void> {
     const { session } = run;
     const moderator = session.members.find(member => member.id === session.moderatorId);
     if (!moderator) throw new Error('Session moderator is missing');
@@ -368,10 +518,12 @@ export class ParliamentOrchestrator {
       session.currentRound = 1;
     }
     if (session.currentRound === 1) {
-      const drafted = new Set(session.messages.filter(message => message.phase === 'blind_draft' && message.completedAt && !message.error)
+      const history = run.freshStandard ? session.messages.slice(run.messageOffset) : session.messages;
+      const drafted = new Set(history.filter(message => message.phase === 'blind_draft' && message.completedAt && !message.error)
         .map(message => message.memberId));
       const remaining = voters.filter(member => !drafted.has(member.id));
       if (remaining.length) {
+        this.selectWorkflowNode(session, 'blind_draft');
         this.setPhase(session, 'blind_draft');
         const prompt = blindDraftPrompt(session);
         await Promise.all(remaining.map(member => this.turn(run, member, 'blind_draft', prompt)));
@@ -381,6 +533,7 @@ export class ParliamentOrchestrator {
 
     let nextSpeakers: ModeratorDecision['nextSpeakers'] = [];
     while (session.currentRound <= session.maxRounds) {
+      this.selectWorkflowNode(session, session.currentRound > 1 ? 'peer_critique' : 'moderator_synthesize');
       this.setPhase(session, 'critique_refine');
       if (session.currentRound > 1) {
         const selected = new Map(nextSpeakers.map(speaker => [speaker.memberId, speaker.focusPrompt]));
@@ -390,6 +543,10 @@ export class ParliamentOrchestrator {
         await this.checkpoint(run);
       }
 
+      if (session.currentRound > 1) {
+        this.selectWorkflowNode(session, 'moderator_synthesize');
+        this.sync(session);
+      }
       const { decision, revision } = await this.moderate(run, moderator);
       await this.checkpoint(run);
       nextSpeakers = decision.nextSpeakers;
@@ -398,6 +555,7 @@ export class ParliamentOrchestrator {
         const approved = await this.vote(run, voters);
         await this.checkpoint(run);
         if (approved && revision === run.userRevision) {
+          this.selectWorkflowNode(session, 'finalize');
           this.setPhase(session, 'finalizing');
           let summary = decision.finalReason?.trim() || decision.summary;
           if (decision.action === 'CALL_VOTE') {
@@ -421,6 +579,7 @@ export class ParliamentOrchestrator {
       session.currentRound++;
     }
 
+    this.selectWorkflowNode(session, 'finalize');
     this.setPhase(session, 'finalizing');
     this.ensureDeliverable(session);
     await this.releaseAgents(run);
@@ -454,11 +613,17 @@ export class ParliamentOrchestrator {
 
   private async vote(run: Run, voters: MemberConfig[]): Promise<boolean> {
     const { session } = run;
-    session.votes = {};
+    this.selectWorkflowNode(session, 'consensus_vote');
     this.setPhase(session, 'consensus_gate');
+    const votes = await this.recordVotes(run, voters, votePrompt(session));
+    return votes.every(vote => vote.verdict === 'approve' && vote.blockingObjections.length === 0);
+  }
+
+  private async recordVotes(run: Run, voters: MemberConfig[], prompt: string): Promise<MemberVote[]> {
+    const { session } = run;
+    session.votes = {};
     this.sync(session);
-    const prompt = votePrompt(session);
-    const votes = await Promise.all(voters.map(async member => {
+    return Promise.all(voters.map(async member => {
       const message = await this.turn(run, member, 'consensus_gate', prompt);
       run.abort.signal.throwIfAborted();
       const payload = (message.error ? null : parseMemberVote(message.content)) ?? {
@@ -471,7 +636,19 @@ export class ParliamentOrchestrator {
       this.publish(session, { type: 'vote_recorded', sessionId: session.id, vote });
       return vote;
     }));
-    return votes.every(vote => vote.verdict === 'approve' && vote.blockingObjections.length === 0);
+  }
+
+  private validateMembersForRun(session: ParliamentSession): void {
+    for (const member of session.members) {
+      if (member.harnessId === 'custom-api') {
+        if (!member.apiConfig?.baseUrl?.trim()) {
+          throw new Error(`请先在右侧为席位「${member.displayName}」填写自定义 API 地址`);
+        }
+        if (!member.modelId?.trim()) {
+          throw new Error(`请先在右侧为席位「${member.displayName}」选择或填写模型名称`);
+        }
+      }
+    }
   }
 
   private getAgent(run: Run, member: MemberConfig): Promise<HarnessAgentSession> {
@@ -480,7 +657,8 @@ export class ParliamentOrchestrator {
       const { session } = run;
       pending = this.registry.getAdapter(member.harnessId).createSession({
         sessionKey: session.id, memberId: member.id, memberName: member.displayName, modelId: member.modelId,
-        effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, systemInstructions: systemInstructions(member),
+        effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, apiConfig: member.apiConfig,
+        systemInstructions: systemInstructions(member),
       });
       run.agents.set(member.id, pending);
     }
@@ -493,6 +671,7 @@ export class ParliamentOrchestrator {
     const signal = run.abort.signal;
     const message: ParliamentMessage = {
       id: randomUUID(), sessionId: session.id, round: session.currentRound, phase, senderType: 'agent',
+      nodeId: session.currentNodeId, nodeLabel: session.currentNodeLabel,
       memberId: member.id, senderName: member.displayName, harnessId: member.harnessId, modelId: member.modelId,
       effort: member.effort, isModerator: member.isModerator, content: '', thinking: '', toolEvents: [],
       createdAt: Date.now(), streaming: true,
@@ -503,6 +682,9 @@ export class ParliamentOrchestrator {
 
     let agent: Promise<HarnessAgentSession> | undefined;
     const streaming = () => message.streaming && !signal.aborted;
+    const allAttachments = collectSessionAttachments(session);
+    const sentSet = run.sentAttachments.get(member.id) ?? new Set<string>();
+    const unsentAttachments = allAttachments.filter(att => !sentSet.has(att.id));
     try {
       signal.throwIfAborted();
       agent = this.getAgent(run, member);
@@ -524,9 +706,11 @@ export class ParliamentOrchestrator {
             message.toolEvents.push(activity);
             this.publish(session, { type: 'tool_activity', sessionId: session.id, messageId: message.id, activity });
           },
-        }, signal);
+        }, signal, unsentAttachments);
       });
       const result = await withAbort(operation, signal);
+      for (const att of unsentAttachments) sentSet.add(att.id);
+      run.sentAttachments.set(member.id, sentSet);
       message.content = result.text || message.content;
       message.thinking = result.thinking || message.thinking;
       if (result.toolEvents.length) message.toolEvents = result.toolEvents;
@@ -535,7 +719,10 @@ export class ParliamentOrchestrator {
       message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
       if (!signal.aborted && agent) {
         await Promise.allSettled([agent.then(handle => handle.dispose())]);
-        if (run.agents.get(member.id) === agent) run.agents.delete(member.id);
+        if (run.agents.get(member.id) === agent) {
+          run.agents.delete(member.id);
+          run.sentAttachments.delete(member.id);
+        }
       }
     } finally {
       message.streaming = false;
@@ -561,7 +748,17 @@ export class ParliamentOrchestrator {
     if (terminalPhases.has(session.phase)) return structuredClone(session);
     const run = this.runs.get(sessionId);
     const finish = () => {
+      session.pendingHumanGate = null;
       if (finalize) {
+        const graph = session.workflowSnapshot && !this.isStandard(session.workflowSnapshot);
+        if (graph && !session.deliverable) {
+          const stages = session.messages.slice(run?.messageOffset ?? 0).filter(message =>
+            message.senderType === 'agent' && message.nodeId && message.phase !== 'consensus_gate' && !message.error && message.content.trim());
+          const latest = stages.at(-1);
+          const messages = latest ? stages.filter(message => message.nodeId === latest.nodeId && message.round === latest.round) : [];
+          this.updateDeliverable(session, ensureDeliverableFromMessages(session, messages), session.moderatorId);
+        }
+        this.selectWorkflowNode(session, 'finalize');
         this.setPhase(session, 'finalizing');
         this.ensureDeliverable(session);
         this.complete(session, 'The user finalized the available draft.', reason);
@@ -578,7 +775,9 @@ export class ParliamentOrchestrator {
         run.terminal = Promise.resolve().then(async () => {
           await Promise.allSettled([run.work, this.releaseAgents(run)]);
           finish();
-        }).finally(() => this.runs.delete(sessionId));
+        }).finally(() => {
+          if (this.runs.get(sessionId) === run) this.runs.delete(sessionId);
+        });
         run.abort.abort();
         run.pause?.release();
       }
@@ -587,12 +786,18 @@ export class ParliamentOrchestrator {
     return structuredClone(session);
   }
 
-  private addMessage(session: ParliamentSession, senderType: 'system' | 'user', content: string): void {
+  private addMessage(
+    session: ParliamentSession,
+    senderType: 'system' | 'user',
+    content: string,
+    attachments?: ChatAttachment[],
+  ): void {
     const now = Date.now();
     const message: ParliamentMessage = {
       id: randomUUID(), sessionId: session.id, phase: session.phase, round: session.currentRound,
+      nodeId: session.currentNodeId, nodeLabel: session.currentNodeLabel,
       senderType, senderName: senderType === 'user' ? 'User' : 'Parliament', content, thinking: '',
-      toolEvents: [], streaming: false, createdAt: now, completedAt: now,
+      toolEvents: [], attachments: attachments?.length ? attachments : undefined, streaming: false, createdAt: now, completedAt: now,
     };
     session.messages.push(message);
     this.save(session);
@@ -621,6 +826,7 @@ export class ParliamentOrchestrator {
   }
 
   private complete(session: ParliamentSession, summary: string, stopReason: string): void {
+    session.pendingHumanGate = null;
     session.finalSummary = summary;
     session.stopReason = stopReason;
     session.completedAt = Date.now();
@@ -632,7 +838,8 @@ export class ParliamentOrchestrator {
   private setPhase(session: ParliamentSession, phase: ParliamentPhase, detail?: string): void {
     session.phase = phase;
     this.save(session);
-    this.publish(session, { type: 'phase_changed', sessionId: session.id, phase, round: session.currentRound, detail });
+    this.publish(session, { type: 'phase_changed', sessionId: session.id, phase, round: session.currentRound, detail,
+      nodeId: session.currentNodeId, nodeLabel: session.currentNodeLabel });
   }
 
   private sync(session: ParliamentSession): void {
