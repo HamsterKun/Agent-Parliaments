@@ -6,6 +6,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { HarnessInstallProgress, InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, firstString, killHarnessTree, spawnHarness, type HarnessCommand } from './codex-adapter';
+import { t } from '../../shared/i18n';
 
 export interface ManagedHarness {
   binaryPath: string;
@@ -75,7 +76,7 @@ export async function runInstallProcess(
       signal.removeEventListener('abort', abort);
       if (signal.aborted) reject(signal.reason);
       else if (code === 0) resolve(stdout.trim());
-      else reject(new Error((stderr || stdout).trim() || `安装命令退出（${code}）`));
+      else reject(new Error((stderr || stdout).trim() || t('install.commandExited', { code: String(code) })));
     });
   });
 }
@@ -84,9 +85,9 @@ export class HarnessDistributions {
   constructor(private readonly fetchImpl: DistributionFetch = fetch) {}
 
   private async request(url: string, signal: AbortSignal): Promise<Response> {
-    if (!url.startsWith('https://')) throw new Error('官方分发地址必须使用 HTTPS。');
+    if (!url.startsWith('https://')) throw new Error(t('install.httpsRequired'));
     const response = await this.fetchImpl(url, { signal });
-    if (!response.ok) throw new Error(`无法从 ${new URL(url).hostname} 下载（HTTP ${response.status}）。`);
+    if (!response.ok) throw new Error(t('install.downloadFailed', { host: new URL(url).hostname, status: response.status }));
     return response;
   }
 
@@ -115,7 +116,7 @@ export class HarnessDistributions {
   ): Promise<void> {
     const hashLength = algorithm === 'sha512' ? 128 : 64;
     if (!digest || !new RegExp(`^[a-f0-9]{${hashLength}}$`, 'i').test(digest)) {
-      throw new Error('官方发布清单缺少有效的文件校验值。');
+      throw new Error(t('install.missingChecksum'));
     }
     update({ phase: 'downloading', detail });
     const stalled = new AbortController();
@@ -123,12 +124,12 @@ export class HarnessDistributions {
     let inactivityTimer: ReturnType<typeof setTimeout> | undefined;
     const resetTimer = () => {
       clearTimeout(inactivityTimer);
-      inactivityTimer = setTimeout(() => stalled.abort(new Error('下载长时间未收到数据。')), 45_000);
+      inactivityTimer = setTimeout(() => stalled.abort(new Error(t('install.downloadStalled'))), 45_000);
     };
     try {
       resetTimer();
       const response = await this.request(url, transfer);
-      if (!response.body) throw new Error('下载响应缺少文件内容。');
+      if (!response.body) throw new Error(t('install.emptyBody'));
       const totalBytes = Number(response.headers.get('content-length')) || undefined;
       let downloadedBytes = 0;
       let lastUpdate = 0;
@@ -151,7 +152,7 @@ export class HarnessDistributions {
       if (code === 'ENOSPC' || code === 'EACCES' || code === 'EPERM') throw error;
       if (!distributionSupported()) throw error;
       await rm(file, { force: true });
-      const retryDetail = `${detail}（正在重新连接）`;
+      const retryDetail = t('install.reconnecting', { detail });
       update({ phase: 'downloading', detail: retryDetail });
       const timer = setInterval(() => {
         void stat(file).then(({ size }) => update({ phase: 'downloading', detail: retryDetail, downloadedBytes: size }), () => {});
@@ -166,13 +167,13 @@ export class HarnessDistributions {
     }
     const hash = createHash(algorithm);
     for await (const chunk of createReadStream(file, { signal })) hash.update(chunk);
-    if (hash.digest('hex') !== digest.toLowerCase()) throw new Error('下载文件校验失败，请重试。');
+    if (hash.digest('hex') !== digest.toLowerCase()) throw new Error(t('install.checksumMismatch'));
   }
 
   private async extract(
     archive: string, dir: string, update: InstallUpdate, signal: AbortSignal,
   ): Promise<void> {
-    update({ phase: 'installing', detail: '正在解压并安装 CLI 文件…' });
+    update({ phase: 'installing', detail: t('install.extracting') });
     await runInstallProcess({ file: systemProgram('tar.exe'), args: [] }, ['-xf', archive], signal, dir);
     await rm(archive);
   }
@@ -182,10 +183,10 @@ export class HarnessDistributions {
     const row = manifest.split(/\r?\n/).map(line => line.trim().split(/\s+/)).find(
       ([, name]) => name?.endsWith(`-win-${process.arch}.zip`) && /^node-v24\.\d+\.\d+-win-(x64|arm64)\.zip$/.test(name),
     );
-    if (!row) throw new Error('没有找到适用于当前 Windows 架构的 Node.js 24。');
+    if (!row) throw new Error(t('install.nodeUnavailable'));
     const [digest, name] = row;
     const archive = path.join(dir, name);
-    await this.download(`${NODE_RELEASES}/${name}`, archive, digest, 'sha256', '正在下载应用专用 Node.js…', update, signal);
+    await this.download(`${NODE_RELEASES}/${name}`, archive, digest, 'sha256', t('install.downloadingNode'), update, signal);
     await this.extract(archive, dir, update, signal);
     return path.join(dir, name.slice(0, -4));
   }
@@ -194,9 +195,9 @@ export class HarnessDistributions {
     id: InstallableHarnessId, dir: string, nodePath: string | undefined, update: InstallUpdate, signal: AbortSignal,
   ): Promise<string> {
     if (id === 'deepseek' || id === 'workbuddy') {
-      if (!nodePath) throw new Error('应用专用 Node.js 尚未准备好。');
+      if (!nodePath) throw new Error(t('install.nodeNotReady'));
       const packageName = NPM_PACKAGES[id];
-      update({ phase: 'installing', detail: `正在从 npm 获取 ${packageName} 和依赖…` });
+      update({ phase: 'installing', detail: t('install.fetchingNpm', { package: packageName }) });
       const npm = path.join(path.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
       const cache = path.join(dir, '.npm-cache');
       await runInstallProcess(harnessCommandFor({ binaryPath: npm, nodePath }), [
@@ -215,10 +216,10 @@ export class HarnessDistributions {
       const manifest = asRecord(JSON.parse(await this.metadata(`${AGY_RELEASES}/manifests/${platform}.json`, signal)));
       const url = firstString(manifest.url);
       if (!url?.startsWith('https://storage.googleapis.com/antigravity-public/')) {
-        throw new Error('Antigravity 发布清单未提供官方二进制地址。');
+        throw new Error(t('install.agyNoBinary'));
       }
       const file = path.join(dir, 'agy.exe');
-      await this.download(url, file, firstString(manifest.sha512), 'sha512', '正在下载 Antigravity CLI…', update, signal);
+      await this.download(url, file, firstString(manifest.sha512), 'sha512', t('install.downloading', { name: 'Antigravity CLI' }), update, signal);
       return file;
     }
 
@@ -226,26 +227,26 @@ export class HarnessDistributions {
       const pkg = `@anthropic-ai/claude-code-win32-${process.arch}`;
       const manifest = asRecord(JSON.parse(await this.metadata(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`, signal)));
       const version = firstString(manifest.version);
-      if (!version || !anyVersion.test(version)) throw new Error('Claude Code 发布清单版本无效。');
+      if (!version || !anyVersion.test(version)) throw new Error(t('install.invalidManifestVersion', { name: 'Claude Code' }));
       const integrity = firstString(asRecord(manifest.dist).integrity)?.match(/^sha512-([A-Za-z0-9+/=]+)$/)?.[1];
       const digest = integrity ? Buffer.from(integrity, 'base64').toString('hex') : undefined;
       const name = `claude-code-win32-${process.arch}-${version}.tgz`;
       const archive = path.join(dir, name);
-      await this.download(`https://registry.npmjs.org/${pkg}/-/${name}`, archive, digest, 'sha512', '正在下载 Claude Code…', update, signal);
+      await this.download(`https://registry.npmjs.org/${pkg}/-/${name}`, archive, digest, 'sha512', t('install.downloading', { name: 'Claude Code' }), update, signal);
       await this.extract(archive, dir, update, signal);
       return this.findWindowsExecutable(dir, /^claude\.exe$/i, 'Claude Code');
     }
 
     const release = asRecord(JSON.parse(await this.metadata('https://api.github.com/repos/openai/codex/releases/latest', signal)));
     const tag = firstString(release.tag_name);
-    if (!tag || !/^rust-v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag)) throw new Error('Codex 发布清单版本无效。');
+    if (!tag || !/^rust-v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag)) throw new Error(t('install.invalidManifestVersion', { name: 'Codex' }));
     const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
     const name = `codex-package-${arch}-pc-windows-msvc.tar.gz`;
     const asset = Array.isArray(release.assets) ? release.assets.map(asRecord).find(item => item.name === name) : undefined;
     const archive = path.join(dir, name);
     await this.download(
       `https://github.com/openai/codex/releases/download/${tag}/${name}`, archive, firstString(asset?.digest)?.replace(/^sha256:/, ''),
-      'sha256', '正在下载 Codex CLI 和 Windows 配套文件…', update, signal,
+      'sha256', t('install.downloadingCodex'), update, signal,
     );
     await this.extract(archive, dir, update, signal);
     return this.findWindowsExecutable(dir, /^codex(?:-(?:aarch64|x86_64)-pc-windows-msvc)?\.exe$/i, 'Codex');
@@ -254,7 +255,7 @@ export class HarnessDistributions {
   private async findWindowsExecutable(dir: string, pattern: RegExp, label: string): Promise<string> {
     const entries = await readdir(dir, { withFileTypes: true, recursive: true });
     const binary = entries.find(entry => entry.isFile() && pattern.test(entry.name));
-    if (!binary) throw new Error(`官方 ${label} 发布包中未找到可执行文件。`);
+    if (!binary) throw new Error(t('install.binaryNotFound', { label }));
     return path.join(binary.parentPath, binary.name);
   }
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getLocale, setLocale } from '../src/shared/i18n';
 import { CONTROL_BLOCK_FENCE, VOTE_BLOCK_FENCE, type ModeratorAction } from '../src/shared/protocol';
 import type { CreateParliamentInput, ParliamentSession, ParliamentStreamEvent, ToolActivity } from '../src/shared/types';
 import { HarnessRegistry } from '../src/main/harnesses/registry';
@@ -156,6 +157,25 @@ describe('HarnessRegistry', () => {
     expect(otherProbe).toHaveBeenCalledTimes(1);
     expect(registry.getAdapter('codex')).toBe(primary);
     await registry.disposeAll();
+  });
+
+  it('re-probes cached statuses after the UI language changes, since their text is localized', async () => {
+    const adapter = createStreamingTestAdapter();
+    const probe = vi.spyOn(adapter, 'probe');
+    const registry = new HarnessRegistry([adapter]);
+    const before = getLocale();
+    try {
+      await registry.listStatuses();
+      await registry.listStatuses();
+      expect(probe).toHaveBeenCalledTimes(1);
+      setLocale(before === 'en' ? 'ja' : 'en');
+      await registry.listStatuses();
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probe).toHaveBeenLastCalledWith({ forceRefresh: false });
+    } finally {
+      setLocale(before);
+      await registry.disposeAll();
+    }
   });
 });
 

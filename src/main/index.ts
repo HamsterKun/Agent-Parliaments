@@ -7,12 +7,17 @@ import { ParliamentOrchestrator } from './orchestrator/engine';
 import { AttachmentManager } from './storage/attachments';
 import { ParliamentStore } from './storage/store';
 import { WorkflowStore } from './storage/workflow-store';
-import { broadcastStreamEvent, registerIpcHandlers } from './ipc/handlers';
+import { autoUpdater } from 'electron-updater';
+import { broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
+import { UpdateService } from './updater';
+import { loadExternalLocalePacks } from './i18n/external-packs';
+import { DEFAULT_UI_LOCALE, matchLocale, setLocale } from '../shared/i18n';
 
 let mainWindow: BrowserWindow | null = null;
 let registry: HarnessRegistry | null = null;
 let orchestrator: ParliamentOrchestrator | null = null;
 let installer: HarnessInstaller | null = null;
+let updates: UpdateService | null = null;
 
 function resolveAppIcon(): Electron.NativeImage | undefined {
   const candidates = [
@@ -90,6 +95,11 @@ app.whenReady().then(() => {
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
+  // Until the renderer reports the user's choice, main-process text follows the OS language
+  const packsDir = path.join(app.getPath('userData'), 'locales');
+  const externalPacks = loadExternalLocalePacks(packsDir);
+  const systemLocales = app.getPreferredSystemLanguages();
+  setLocale(matchLocale([...systemLocales, app.getLocale()], DEFAULT_UI_LOCALE));
   const store = new ParliamentStore(dataDir);
   const workflowStore = new WorkflowStore(dataDir);
   const attachmentManager = new AttachmentManager(dataDir);
@@ -104,8 +114,19 @@ app.whenReady().then(() => {
     workflowStore,
   );
 
-  registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller, workflowStore);
+  // Checks GitHub Releases for a newer version; dev builds report 'unsupported' and never check
+  updates = new UpdateService(autoUpdater, {
+    packaged: app.isPackaged,
+    currentVersion: app.getVersion(),
+    onState: broadcastUpdateState,
+  });
+
+  registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller, workflowStore, {
+    init: () => ({ externalPacks, systemLocales }),
+    packsDir,
+  }, updates);
   createMainWindow();
+  updates.start();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -119,8 +140,11 @@ app.on('before-quit', (event) => {
   if (cleaningUp) return;
   cleaningUp = true;
   event.preventDefault();
+  updates?.dispose();
   Promise.allSettled([orchestrator?.disposeAll(), registry?.disposeAll(), installer?.dispose()]).finally(() => {
-    app.exit(0);
+    // quit() rather than exit(): exit() skips the 'quit' event, which electron-updater listens to in
+    // order to install a downloaded update when the app closes. before-quit returns early this time.
+    app.quit();
   });
 });
 

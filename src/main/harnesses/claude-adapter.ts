@@ -4,13 +4,13 @@ import path from 'node:path';
 import type { HarnessStatus, ModelInfo } from '../../shared/types';
 import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { StreamJsonSession } from './stream-json-session';
+import { t } from '../../shared/i18n';
 import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig } from './types';
 
 export { parseStreamJsonLine as parseClaudeStreamLine } from './stream-json-session';
 
-const INSTALL_HINT =
-  'PowerShell: irm https://claude.ai/install.ps1 | iex (或 npm i -g @anthropic-ai/claude-code，安装后运行 claude 登录)';
+const installHint = () => t('harness.claude.installHint');
 
 const DEFAULT_CLAUDE_MODELS: ModelInfo[] = [
   {
@@ -129,7 +129,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       checkedAt: Date.now(),
     } as const;
     if (!binaryPath) {
-      return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
+      return { ...base, availability: 'missing', installHint: installHint(), models: [] };
     }
 
     const timeout = options?.timeoutMs ?? 15_000;

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { TriangleAlert } from 'lucide-react';
+import { useT } from '../../store/useParliamentStore';
 
 export interface ConfirmDialogState {
   title: string;
@@ -12,6 +13,7 @@ export interface ConfirmDialogState {
 }
 
 export function WorkflowConfirmDialog({ dialog, onCancel }: { dialog: ConfirmDialogState; onCancel: () => void }) {
+  const t = useT();
   const titleId = useId();
   const descriptionId = useId();
   const cancel = useRef<HTMLButtonElement>(null);
@@ -54,7 +56,7 @@ export function WorkflowConfirmDialog({ dialog, onCancel }: { dialog: ConfirmDia
         <div className="mt-5 flex items-center justify-end gap-2">
           <button ref={cancel} type="button" onClick={onCancel}
             className="btn-secondary cursor-pointer rounded-xl px-3.5 py-2 text-[12px] font-medium">
-            {dialog.cancelLabel ?? '取消'}
+            {dialog.cancelLabel ?? t('common.cancel')}
           </button>
           <button ref={confirm} type="button" onClick={dialog.onConfirm}
             className={`cursor-pointer rounded-xl px-3.5 py-2 text-[12px] font-medium text-white transition-all ${dialog.destructive ? 'bg-rose-600 hover:bg-rose-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_1px_2px_rgba(225,29,72,0.28)]' : 'btn-primary'}`}>

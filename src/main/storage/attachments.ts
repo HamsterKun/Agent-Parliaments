@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { isSupportedAttachmentFile } from '../../shared/attachments';
+import { t } from '../../shared/i18n';
 import type {
   AttachmentKind,
   AttachmentStageInput,
@@ -62,9 +63,9 @@ const MIME_BY_EXT: Record<string, string> = {
   '.log': 'text/plain',
 };
 
-export const ATTACHMENT_DIALOG_FILTERS = [
-  { name: '所有文件', extensions: ['*'] },
-];
+export function attachmentDialogFilters() {
+  return [{ name: t('attachments.allFiles'), extensions: ['*'] }];
+}
 
 export function detectAttachmentMeta(
   fileName: string,
@@ -191,7 +192,7 @@ export function extractPptxText(buffer: Buffer): string {
     const body = extractXmlParagraphs(slide.xml, 'a:p', 'a:t');
     const notesXml = entries.get(`ppt/notesSlides/notesSlide${slide.index}.xml`)?.toString('utf8');
     const notes = notesXml ? extractXmlParagraphs(notesXml, 'a:p', 'a:t') : '';
-    const combined = [body, notes ? `[备注]\n${notes}` : ''].filter(Boolean).join('\n');
+    const combined = [body, notes ? `${t('attachments.speakerNotes')}\n${notes}` : ''].filter(Boolean).join('\n');
     if (combined) {
       sections.push(`--- Slide ${slide.index} ---\n${combined}`);
     }
@@ -276,7 +277,7 @@ function capExtractedText(raw: string): { extractedText?: string; truncated?: bo
     return { extractedText: trimmed };
   }
   return {
-    extractedText: `${trimmed.slice(0, MAX_EXTRACTED_CHARS)}\n\n...[内容已截断，完整文件请查阅本地路径]`,
+    extractedText: `${trimmed.slice(0, MAX_EXTRACTED_CHARS)}\n\n${t('attachments.truncated')}`,
     truncated: true,
   };
 }

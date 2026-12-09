@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { BUILT_IN_WORKFLOW_PRESETS, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type SaveWorkflowInput, type WorkflowPreset } from '@shared/workflow';
+import { availableLocales, registerLocalePack, t, type LocaleMeta } from '@shared/i18n';
+import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type SaveWorkflowInput, type WorkflowPreset } from '@shared/workflow';
 import type {
   ChatAttachment,
   CreateParliamentInput,
@@ -10,11 +11,19 @@ import type {
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from '@shared/types';
+import { applyLocale, persistLocale, preferredLocale } from '../i18n';
 
 // Module-level singleton guard prevents duplicate IPC listeners under React StrictMode or Vite HMR
 let activeStreamUnsubscribe: (() => void) | null = null;
 
+/** Built-in presets are generated in the UI language; user presets keep the names they were saved with. */
+function localizeWorkflows(workflows: WorkflowPreset[]): WorkflowPreset[] {
+  return [...builtInWorkflowPresets(), ...workflows.filter(workflow => !workflow.isBuiltIn)];
+}
+
 interface ParliamentUIState {
+  locale: string;
+  locales: LocaleMeta[];
   harnesses: HarnessStatus[];
   harnessesLoading: boolean;
   sessions: ParliamentSession[];
@@ -26,6 +35,8 @@ interface ParliamentUIState {
   harnessDrawerOpen: boolean;
   errorBanner: string | null;
 
+  initI18n: () => Promise<void>;
+  setLocale: (locale: string) => void;
   subscribeStream: () => () => void;
   loadInitialData: () => Promise<void>;
   refreshHarnesses: (harnessId?: HarnessId) => Promise<void>;
@@ -92,16 +103,39 @@ function upsertWorkflow(workflows: WorkflowPreset[], preset: WorkflowPreset): Wo
 }
 
 export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
+  // Set before the first render (see main.tsx), so the UI never flashes in another language
+  locale: applyLocale(preferredLocale()),
+  locales: availableLocales(),
   harnesses: [],
   harnessesLoading: false,
   sessions: [],
   activeSessionId: null,
   activeView: 'home',
-  workflows: BUILT_IN_WORKFLOW_PRESETS,
+  workflows: builtInWorkflowPresets(),
   editingWorkflowId: null,
   createModalOpen: false,
   harnessDrawerOpen: false,
   errorBanner: null,
+
+  initI18n: async () => {
+    try {
+      const { externalPacks, systemLocales } = await window.parliaments.i18nInit();
+      externalPacks.forEach(pack => registerLocalePack(pack));
+      const locale = applyLocale(preferredLocale(systemLocales));
+      set(state => ({ locale, locales: availableLocales(), workflows: localizeWorkflows(state.workflows) }));
+      await window.parliaments.setLocale(locale);
+    } catch {
+      // Older main process or IPC failure: keep the bundled packs and the locale chosen at startup
+    }
+  },
+
+  setLocale: (requested) => {
+    const locale = applyLocale(requested);
+    persistLocale(locale);
+    set(state => ({ locale, workflows: localizeWorkflows(state.workflows) }));
+    // Main-process text (errors, engine descriptions) follows; re-probe so engine descriptions switch too
+    void window.parliaments.setLocale(locale).then(() => get().refreshHarnesses(), () => undefined);
+  },
 
   subscribeStream: () => {
     if (activeStreamUnsubscribe) {
@@ -123,6 +157,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   loadInitialData: async () => {
     set({ harnessesLoading: true, errorBanner: null });
     const previousSessions = get().sessions;
+    await get().initI18n();
     try {
       const [harnesses] = await Promise.all([
         window.parliaments.listHarnesses(),
@@ -178,7 +213,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
 
   loadWorkflows: async () => {
     try {
-      set({ workflows: await window.parliaments.listWorkflows() });
+      set({ workflows: localizeWorkflows(await window.parliaments.listWorkflows()) });
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
@@ -467,3 +502,12 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     });
   },
 }));
+
+/**
+ * Returns the translate function and re-renders the caller when the UI language changes.
+ * Components that render translated text should use this rather than importing `t` directly.
+ */
+export function useT(): typeof t {
+  useParliamentStore(state => state.locale);
+  return t;
+}

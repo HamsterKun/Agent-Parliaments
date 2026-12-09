@@ -1,4 +1,5 @@
 import type { EffortLevel, HarnessId, HarnessStatus, ParliamentPhase } from '@shared/types';
+import { t, type MessageKey } from '@shared/i18n';
 
 export interface HarnessVisual {
   label: string;
@@ -39,7 +40,7 @@ export const HARNESS_VISUAL: Record<HarnessId, HarnessVisual> = {
     pill: 'bg-[#F0FDF9] text-[#059669] border-[#C6F3E5]',
   },
   'custom-api': {
-    label: '自定义 API',
+    get label() { return t('harness.customApi.name'); },
     code: 'API',
     dot: 'bg-teal-500',
     pill: 'bg-teal-50 text-teal-700 border-teal-200/80',
@@ -58,70 +59,70 @@ export const PHASE_VISUAL: Record<
   { label: string; dot: string; text: string; pill: string; active: boolean }
 > = {
   idle: {
-    label: '筹备中',
+    get label() { return t('phase.idle'); },
     dot: 'bg-zinc-400',
     text: 'text-zinc-600',
     pill: 'bg-zinc-100/80 border-zinc-200/75',
     active: false,
   },
   briefing: {
-    label: '立项中',
+    get label() { return t('phase.briefing'); },
     dot: 'bg-blue-500 animate-pulse',
     text: 'text-blue-700',
     pill: 'bg-blue-50/80 border-blue-200/70',
     active: true,
   },
   blind_draft: {
-    label: '独立提案',
+    get label() { return t('phase.blind_draft'); },
     dot: 'bg-blue-500 animate-pulse',
     text: 'text-blue-700',
     pill: 'bg-blue-50/80 border-blue-200/70',
     active: true,
   },
   critique_refine: {
-    label: '交叉打磨',
+    get label() { return t('phase.critique_refine'); },
     dot: 'bg-amber-500 animate-pulse',
     text: 'text-amber-700',
     pill: 'bg-amber-50/80 border-amber-200/75',
     active: true,
   },
   consensus_gate: {
-    label: '共识表决',
+    get label() { return t('phase.consensus_gate'); },
     dot: 'bg-amber-500 animate-pulse',
     text: 'text-amber-700',
     pill: 'bg-amber-50/80 border-amber-200/75',
     active: true,
   },
   finalizing: {
-    label: '终审锁定',
+    get label() { return t('phase.finalizing'); },
     dot: 'bg-emerald-500 live-dot',
     text: 'text-emerald-700',
     pill: 'bg-emerald-50/80 border-emerald-200/70',
     active: true,
   },
   completed: {
-    label: '已交付',
+    get label() { return t('phase.completed'); },
     dot: 'bg-emerald-500',
     text: 'text-emerald-700',
     pill: 'bg-emerald-50/75 border-emerald-200/70',
     active: false,
   },
   paused: {
-    label: '已暂停',
+    get label() { return t('phase.paused'); },
     dot: 'bg-amber-500',
     text: 'text-amber-700',
     pill: 'bg-amber-50/80 border-amber-200/75',
     active: false,
   },
   stopped: {
-    label: '已停止',
+    get label() { return t('phase.stopped'); },
     dot: 'bg-zinc-400',
     text: 'text-zinc-600',
     pill: 'bg-zinc-100/80 border-zinc-200/75',
     active: false,
   },
   error: {
-    label: '异常',
+    get label() { return t('phase.error'); },
     dot: 'bg-rose-500',
     text: 'text-rose-700',
     pill: 'bg-rose-50/85 border-rose-200/75',
@@ -136,16 +137,21 @@ export const EFFORT_SHORT: Record<EffortLevel, string> = {
   xhigh: 'XHIGH',
 };
 
-export const ROLE_PRESETS = [
-  '主持与架构统筹',
-  '系统架构师',
-  '毒舌红队审稿',
-  '产品与体验设计',
-  '工程落地与安全',
+const ROLE_PRESET_KEYS: MessageKey[] = [
+  'role.preset.moderator',
+  'role.preset.architect',
+  'role.preset.redTeam',
+  'role.preset.product',
+  'role.preset.engineering',
 ];
 
+/** Suggested roles in the UI language; the first one is the moderator's. */
+export function rolePresets(): string[] {
+  return ROLE_PRESET_KEYS.map(key => t(key));
+}
+
 export function formatShortPath(fullPath: string): string {
-  if (!fullPath) return '选择目录';
+  if (!fullPath) return t('common.chooseFolder');
   const normalized = fullPath.replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = normalized.split('/').filter(Boolean);
   return parts[parts.length - 1] || normalized;

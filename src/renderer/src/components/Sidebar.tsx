@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, SquarePen, Trash2, Workflow } from 'lucide-react';
 import type { ParliamentSession } from '@shared/types';
-import { useParliamentStore } from '../store/useParliamentStore';
+import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { AVAILABILITY_DOT, PHASE_VISUAL } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
@@ -42,6 +42,7 @@ export const Sidebar: React.FC = () => {
     refreshHarnesses,
     setHarnessDrawerOpen,
   } = useParliamentStore();
+  const t = useT();
 
   const readyCount = harnesses.filter((h) => h.availability === 'ready').length;
   const isHome = activeView === 'home';
@@ -188,8 +189,8 @@ export const Sidebar: React.FC = () => {
               e.stopPropagation();
               setPendingDelete(session);
             }}
-            title="删除讨论组"
-            aria-label={`删除讨论组「${session.title}」`}
+            title={t('sidebar.deleteSession')}
+            aria-label={t('sidebar.deleteSessionNamed', { title: session.title })}
             className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 -mr-0.5 rounded-md hover:bg-rose-100/80 text-zinc-400 hover:text-rose-600 transition-all cursor-pointer shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -198,10 +199,10 @@ export const Sidebar: React.FC = () => {
 
         <div className="mt-1 pl-3.5 flex items-center justify-between gap-2 text-[11px] font-normal text-zinc-400">
           <span className={`truncate max-w-[120px] ${active ? 'text-zinc-500' : 'text-zinc-400'}`}>
-            {session.topic ? session.topic : '等待下发议题'}
+            {session.topic ? session.topic : t('sidebar.awaitingTopic')}
           </span>
           <span className="shrink-0 text-[10.5px] tabular-nums text-zinc-400/90">
-            {session.members.length}席 · {phase.label}
+            {t('sidebar.seatsAndPhase', { count: session.members.length, phase: phase.label })}
           </span>
         </div>
       </div>
@@ -210,7 +211,7 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="w-60 shrink-0 bg-[#F4F5F7] flex flex-col h-full select-none px-3 pt-2 pb-3">
-      {/* Airy, Borderless "New Chamber" Nav Item (mirrors Codex Desktop's 新聊天) */}
+      {/* Airy, Borderless "New Chamber" Nav Item (mirrors Codex Desktop's "New chat") */}
       <button
         type="button"
         onClick={openHome}
@@ -221,7 +222,7 @@ export const Sidebar: React.FC = () => {
         }`}
       >
         <SquarePen className={`w-4 h-4 transition-colors ${isHome ? 'text-zinc-900' : 'text-zinc-400'}`} />
-        <span>新建讨论组</span>
+        <span>{t('sidebar.newSession')}</span>
       </button>
       <button
         type="button"
@@ -238,19 +239,19 @@ export const Sidebar: React.FC = () => {
             activeView === 'workflow-editor' ? 'text-zinc-900' : 'text-zinc-400'
           }`}
         />
-        <span>流程编辑器</span>
+        <span>{t('sidebar.workflowEditor')}</span>
       </button>
 
       {/* Sessions */}
       <div className="flex-1 overflow-y-auto pt-5 space-y-1">
         <div className="px-3 pb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-400">
-          <span>最近讨论组</span>
+          <span>{t('sidebar.recent')}</span>
           <span className="kbd-meta text-[10.5px] text-zinc-400/90">{sessions.length}</span>
         </div>
 
         {sessions.length === 0 ? (
           <div className="px-3 py-3 text-xs text-zinc-400 leading-relaxed">
-            暂无历史讨论组
+            {t('sidebar.empty')}
           </div>
         ) : (
           <div className="space-y-1">{sessions.map(renderSessionItem)}</div>
@@ -265,7 +266,7 @@ export const Sidebar: React.FC = () => {
             onClick={() => setHarnessDrawerOpen(true)}
             className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 hover:text-zinc-950 transition-colors cursor-pointer"
           >
-            <span>本地引擎</span>
+            <span>{t('sidebar.localEngines')}</span>
             <span className="kbd-meta text-[10.5px] text-zinc-400">
               {harnesses.length === 0 ? '…' : `${readyCount}/${harnesses.length}`}
             </span>
@@ -274,7 +275,7 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={() => void refreshHarnesses()}
             disabled={harnessesLoading}
-            title="刷新本机 Harness 与模型清单"
+            title={t('sidebar.refreshEngines')}
             className="p-1 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-black/[0.045] disabled:opacity-40 transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-3 h-3 ${harnessesLoading ? 'animate-spin' : ''}`} />
@@ -283,7 +284,7 @@ export const Sidebar: React.FC = () => {
 
         <button
           type="button"
-          aria-label="查看本地引擎状态"
+          aria-label={t('sidebar.viewEngines')}
           onClick={(event) => {
             if (event.detail === 0 || !movedEngineStrip.current) setHarnessDrawerOpen(true);
           }}
@@ -307,9 +308,9 @@ export const Sidebar: React.FC = () => {
                 title={`${h.name}: ${
                   h.availability === 'ready'
                     ? h.id === 'custom-api'
-                      ? 'OpenAI 兼容接口（添加席位时配置）'
-                      : `${h.models.length} 模型就绪`
-                    : h.availability
+                      ? t('sidebar.customApiReady')
+                      : t('sidebar.modelsReady', { count: h.models.length })
+                    : t(`availability.${h.availability}` as const)
                 }`}
                 className="flex min-w-0 basis-1/4 shrink-0 items-center justify-center"
               >
@@ -332,11 +333,11 @@ export const Sidebar: React.FC = () => {
       {pendingDelete && (
         <WorkflowConfirmDialog
           dialog={{
-            title: `删除「${pendingDelete.title}」？`,
+            title: t('sidebar.deleteConfirmTitle', { title: pendingDelete.title }),
             description: `${
-              PHASE_VISUAL[pendingDelete.phase].active ? '讨论仍在进行中，删除会先中止所有席位。' : ''
-            }该讨论组的全部发言、表决结果和交付文档都会被永久删除，无法恢复。`,
-            confirmLabel: '删除讨论组',
+              PHASE_VISUAL[pendingDelete.phase].active ? t('sidebar.deleteActiveWarning') : ''
+            }${t('sidebar.deleteConfirmBody')}`,
+            confirmLabel: t('sidebar.deleteSession'),
             destructive: true,
             onConfirm: () => {
               const sessionId = pendingDelete.id;

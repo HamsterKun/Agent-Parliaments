@@ -3,6 +3,7 @@ import { BaseEdge, EdgeLabelRenderer, useReactFlow, type Edge, type EdgeProps } 
 import { GripHorizontal } from 'lucide-react';
 import { WORKFLOW_ROUTE_OFFSET_LIMIT } from '@shared/workflow';
 import { buildWorkflowEdgePath } from './edge-routing';
+import { useT } from '../../store/useParliamentStore';
 
 export type WorkflowEdgeData = {
   isBackEdge: boolean;
@@ -17,9 +18,8 @@ export type WorkflowEdgeData = {
 
 export type WorkflowCanvasEdge = Edge<WorkflowEdgeData, 'workflow'>;
 
-const resizeHint = '上下拖动可调整连线绕行高度，双击恢复默认';
-
 export function WorkflowEdgeLine({ id, sourceX, sourceY, targetX, targetY, markerEnd, selected, data }: EdgeProps<WorkflowCanvasEdge>) {
+  const t = useT();
   const { getZoom } = useReactFlow();
   const dragCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => dragCleanup.current?.(), []);
@@ -80,7 +80,7 @@ export function WorkflowEdgeLine({ id, sourceX, sourceY, targetX, targetY, marke
         <EdgeLabelRenderer>
           <div data-workflow-edge-label={id} style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
             className={`nodrag nopan pointer-events-auto absolute top-0 left-0 inline-flex select-none items-center gap-1 rounded-full border bg-white/95 px-2.5 py-0.5 text-[11px] font-medium shadow-[0_1px_4px_rgba(15,23,42,0.08)] backdrop-blur-xs transition-colors ${tint} ${locked ? '' : 'touch-none cursor-ns-resize hover:bg-zinc-50'}`}
-            title={locked ? labelText : resizeHint}
+            title={locked ? labelText : t('workflow.edge.resizeHint')}
             onPointerDown={startDrag} onDoubleClick={event => {
               if (locked) return;
               event.stopPropagation();

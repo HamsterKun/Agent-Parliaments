@@ -38,6 +38,8 @@ import type {
 } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
+import { t, type MessageKey } from '@shared/i18n';
+import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
@@ -47,26 +49,17 @@ interface ChatStreamProps {
   session: ParliamentSession;
 }
 
-const PHASE_TAG: Partial<Record<ParliamentPhase, string>> = {
-  blind_draft: '独立提案',
-  critique_refine: '交叉评审',
-  consensus_gate: '共识表决',
-  finalizing: '终审交付',
+const PHASE_TAG: Partial<Record<ParliamentPhase, MessageKey>> = {
+  blind_draft: 'chat.phaseTag.blind_draft',
+  critique_refine: 'chat.phaseTag.critique_refine',
+  consensus_gate: 'chat.phaseTag.consensus_gate',
+  finalizing: 'chat.phaseTag.finalizing',
 };
 
-const STARTER_PROMPTS = [
-  {
-    title: '系统架构评审',
-    text: '请评审并设计一个高可用、可扩展的后端架构方案，重点对比数据一致性、故障降级和运维成本，最终产出可落地的架构设计文档。',
-  },
-  {
-    title: '技术选型辩论',
-    text: '请针对当前工作区项目，从性能、工程复杂度、团队长期维护成本三个维度辩论技术方案选型，并给出带风险缓解措施的最终决策建议。',
-  },
-  {
-    title: '方案与代码打磨',
-    text: '请结合工作区代码，梳理核心模块的潜在瓶颈与架构坏味道，讨论分阶段重构计划与验收清单，直到各方无阻塞异议后定稿。',
-  },
+const STARTER_PROMPTS: Array<{ title: MessageKey; text: MessageKey }> = [
+  { title: 'chat.starter.architecture.title', text: 'chat.starter.architecture.text' },
+  { title: 'chat.starter.techChoice.title', text: 'chat.starter.techChoice.text' },
+  { title: 'chat.starter.refactor.title', text: 'chat.starter.refactor.text' },
 ];
 
 function formatFileSize(bytes: number): string {
@@ -87,7 +80,7 @@ function fileToBase64(file: File): Promise<string> {
       const result = typeof reader.result === 'string' ? reader.result : '';
       resolve(result);
     };
-    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
+    reader.onerror = () => reject(reader.error ?? new Error(t('chat.readFileFailed')));
     reader.readAsDataURL(file);
   });
 }
@@ -111,6 +104,7 @@ const AttachmentCard: React.FC<{
   onRemove?: () => void;
   onPreviewImage?: (att: ChatAttachment) => void;
 }> = ({ att, removable, onRemove, onPreviewImage }) => {
+  const t = useT();
   const ext = getFileExt(att.name);
 
   if (att.kind === 'image' && att.previewDataUrl) {
@@ -119,7 +113,7 @@ const AttachmentCard: React.FC<{
         <button
           type="button"
           onClick={() => onPreviewImage?.(att)}
-          title={`${att.name} (${formatFileSize(att.size)}) — 点击查看大图`}
+          title={t('chat.attachment.previewImage', { name: att.name, size: formatFileSize(att.size) })}
           className="w-full h-full block cursor-pointer overflow-hidden"
         >
           <img
@@ -135,7 +129,7 @@ const AttachmentCard: React.FC<{
               e.stopPropagation();
               onRemove();
             }}
-            title="移除附件"
+            title={t('chat.attachment.remove')}
             className="absolute top-1 right-1 w-4 h-4 rounded-full bg-zinc-900/75 hover:bg-zinc-900 text-white flex items-center justify-center opacity-0 group-hover/att:opacity-100 transition-opacity cursor-pointer"
           >
             <X className="w-2.5 h-2.5" />
@@ -152,7 +146,7 @@ const AttachmentCard: React.FC<{
       <button
         type="button"
         onClick={() => void window.parliaments.openPath(att.path)}
-        title={`${att.name}\n${att.path}\n点击使用系统默认程序打开`}
+        title={t('chat.attachment.openWithSystem', { name: att.name, path: att.path })}
         className="flex items-center gap-2 min-w-0 h-full text-left cursor-pointer"
       >
         <div className="w-7 h-7 rounded-lg bg-zinc-100 inline-flex items-center justify-center shrink-0">
@@ -172,7 +166,7 @@ const AttachmentCard: React.FC<{
             <span>{ext}</span>
             <span>·</span>
             <span>{formatFileSize(att.size)}</span>
-            {att.extractedText && <span className="text-emerald-600 font-sans">已解析</span>}
+            {att.extractedText && <span className="text-emerald-600 font-sans">{t('chat.attachment.parsed')}</span>}
           </div>
         </div>
       </button>
@@ -184,7 +178,7 @@ const AttachmentCard: React.FC<{
             e.stopPropagation();
             onRemove();
           }}
-          title="移除附件"
+          title={t('chat.attachment.remove')}
           className="w-5 h-5 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/70 transition-colors cursor-pointer shrink-0"
         >
           <X className="w-3 h-3" />
@@ -198,6 +192,7 @@ const MessageRow: React.FC<{
   msg: ParliamentMessage;
   onPreviewImage: (att: ChatAttachment) => void;
 }> = ({ msg, onPreviewImage }) => {
+  const t = useT();
   const [thinkingOpen, setThinkingOpen] = useState(Boolean(msg.streaming && !msg.content));
   const [toolsOpen, setToolsOpen] = useState(false);
 
@@ -227,7 +222,7 @@ const MessageRow: React.FC<{
       <div className="flex justify-end py-2">
         <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F5F6F8] border border-zinc-950/[0.06] shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-4 py-3 space-y-2">
           <div className="text-[10.5px] font-medium text-zinc-400 flex items-center justify-between gap-4">
-            <span>你的指令</span>
+            <span>{t('chat.yourInstruction')}</span>
             {msg.round > 0 && <span className="kbd-meta text-zinc-400">R{msg.round}</span>}
           </div>
           {msg.attachments && msg.attachments.length > 0 && (
@@ -243,7 +238,8 @@ const MessageRow: React.FC<{
     );
   }
 
-  const phaseTag = msg.nodeLabel ?? PHASE_TAG[msg.phase];
+  const phaseTagKey = PHASE_TAG[msg.phase];
+  const phaseTag = msg.nodeLabel ?? (phaseTagKey && t(phaseTagKey));
   const isActivelyThinking = Boolean(msg.streaming && msg.thinking && !msg.content);
 
   return (
@@ -264,7 +260,7 @@ const MessageRow: React.FC<{
               {msg.isModerator && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-amber-50/90 text-amber-700 border border-amber-200/70">
                   <Crown className="w-2.5 h-2.5" />
-                  主持
+                  {t('chat.moderator')}
                 </span>
               )}
               {msg.modelId && (
@@ -285,7 +281,7 @@ const MessageRow: React.FC<{
               {msg.streaming && (
                 <span className="inline-flex items-center gap-1.5 text-zinc-700 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
-                  <span className="text-[11px]">{isActivelyThinking ? '推理中' : '输出中'}</span>
+                  <span className="text-[11px]">{isActivelyThinking ? t('chat.reasoning') : t('chat.outputting')}</span>
                 </span>
               )}
             </div>
@@ -304,9 +300,9 @@ const MessageRow: React.FC<{
                 ) : (
                   <ChevronRight className="w-3.5 h-3.5" />
                 )}
-                <span>{isActivelyThinking ? '正在思考' : '思考过程'}</span>
+                <span>{isActivelyThinking ? t('chat.thinkingNow') : t('chat.thinkingProcess')}</span>
                 <span className="tabular-nums text-[10.5px] text-zinc-400">
-                  ({msg.thinking.length} 字)
+                  {t('chat.thinkingChars', { count: msg.thinking.length })}
                 </span>
               </button>
               {thinkingOpen && (
@@ -326,7 +322,7 @@ const MessageRow: React.FC<{
                 className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
               >
                 <Terminal className="w-3 h-3 text-zinc-400" />
-                <span>工具调用 ({msg.toolEvents.length})</span>
+                <span>{t('chat.toolCalls', { count: msg.toolEvents.length })}</span>
                 {toolsOpen ? (
                   <ChevronDown className="w-3 h-3" />
                 ) : (
@@ -350,7 +346,7 @@ const MessageRow: React.FC<{
           {msg.content ? (
             <MarkdownView content={msg.content} hideProtocolOnly={Boolean(msg.vote)} />
           ) : msg.streaming && !msg.thinking ? (
-            <div className="text-xs text-zinc-400 animate-pulse">正在连接引擎并组织见解...</div>
+            <div className="text-xs text-zinc-400 animate-pulse">{t('chat.connecting')}</div>
           ) : null}
 
           {/* Vote Strip */}
@@ -366,12 +362,12 @@ const MessageRow: React.FC<{
                 {msg.vote.verdict === 'approve' ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    共识表决 · 同意交付
+                    {t('chat.vote.approve')}
                   </>
                 ) : (
                   <>
                     <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    共识表决 · 要求修改（{msg.vote.blockingObjections.length} 项阻塞异议）
+                    {t('chat.vote.requestChanges', { count: msg.vote.blockingObjections.length })}
                   </>
                 )}
               </div>
@@ -409,6 +405,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     forceFinalizeSession,
     resolveHumanGate,
   } = useParliamentStore();
+  const t = useT();
 
   const [input, setInput] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -657,7 +654,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     if (!humanGate || sending) return;
     setSending(true);
     try {
-      const feedback = input.trim() || (decision === 'reject' ? '请按反馈继续完善' : undefined);
+      const feedback = input.trim() || (decision === 'reject' ? t('session.defaultRejectFeedback') : undefined);
       await resolveHumanGate(session.id, decision, feedback);
       setInput('');
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
@@ -677,12 +674,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
   const sendLabel =
     session.phase === 'idle'
-      ? '发布并开议'
+      ? t('chat.send.start')
       : isTerminal
-        ? '追加打磨'
+        ? t('chat.send.refine')
         : session.phase === 'paused'
-          ? humanGate ? '发送并打回' : '回复并继续'
-          : '发送引导';
+          ? humanGate ? t('chat.send.sendBack') : t('chat.send.replyContinue')
+          : t('chat.send.guide');
 
   return (
     <section
@@ -718,7 +715,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               dragState === 'invalid' ? 'text-rose-700' : 'text-zinc-900'
             }`}
           >
-            {dragState === 'invalid' ? '不支持此文件格式' : '松开即可添加附件'}
+            {dragState === 'invalid' ? t('chat.drop.invalid') : t('chat.drop.valid')}
           </div>
         </div>
       )}
@@ -744,7 +741,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             <button
               type="button"
               onClick={() => setEditingTitle(true)}
-              title="点击重命名讨论组"
+              title={t('chat.renameTitle')}
               className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-950 hover:bg-zinc-100/80 px-1.5 -ml-1.5 py-0.5 rounded-md transition-colors truncate cursor-pointer"
             >
               {session.title}
@@ -762,7 +759,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               title={session.currentNodeLabel}
               className="truncate max-w-36 rounded-full bg-zinc-100/80 border border-zinc-200/60 px-2.5 py-0.5 text-[11px] text-zinc-600"
             >
-              节点 · {session.currentNodeLabel}
+              {t('chat.currentNode', { label: session.currentNodeLabel })}
             </span>
           )}
 
@@ -783,7 +780,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
               >
                 <Pause className="w-3.5 h-3.5" />
-                暂停
+                {t('chat.pause')}
               </button>
               <button
                 type="button"
@@ -791,7 +788,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50/90 hover:bg-amber-100/80 border border-amber-200/80 text-xs font-medium text-amber-800 transition-colors cursor-pointer"
               >
                 <Flag className="w-3.5 h-3.5" />
-                提前终审
+                {t('chat.forceFinalize')}
               </button>
             </>
           )}
@@ -802,17 +799,17 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
-              继续讨论
+              {t('chat.resume')}
             </button>
           )}
           {(isRunning || session.phase === 'paused') && (
             <button
               type="button"
-              onClick={() => void stopSession(session.id, '用户手动停止讨论组')}
+              onClick={() => void stopSession(session.id, t('chat.stopReason.manual'))}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-50/90 hover:bg-rose-100/80 border border-rose-200/80 text-xs font-medium text-rose-700 transition-colors cursor-pointer"
             >
               <Square className="w-3 h-3" />
-              停止
+              {t('chat.stop')}
             </button>
           )}
         </div>
@@ -839,7 +836,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 {Array.from({ length: Math.max(0, 2 - session.members.length) }).map((_, idx) => (
                   <div
                     key={`placeholder-${idx}`}
-                    title="待添加议会成员"
+                    title={t('chat.memberPlaceholder')}
                     className="w-14 h-14 rounded-[19px] border-[1.5px] border-dashed border-zinc-300/90 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center shrink-0 select-none"
                   >
                     <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6" aria-hidden="true">
@@ -857,10 +854,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               </DockStack>
 
               <h3 className="text-[25px] font-semibold tracking-[-0.026em] text-zinc-950">
-                我们要一起打磨什么？
+                {t('chat.empty.heading')}
               </h3>
               <p className="text-[13.5px] text-zinc-500 max-w-lg mt-2.5 leading-[1.7]">
-                直接在下方聊天框布置议题或项目目标，各席位 Agent 将独立盲写、交叉评审并共识表决，全员无异议后由主持 Agent 自动交付。
+                {t('chat.empty.subtitle')}
               </p>
 
               {/* Starter Prompt Cards */}
@@ -870,19 +867,19 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                     key={item.title}
                     type="button"
                     onClick={() => {
-                      setInput(item.text);
+                      setInput(t(item.text));
                       textareaRef.current?.focus();
                     }}
                     className="group rounded-xl p-4 surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_10px_24px_-12px_rgba(15,23,42,0.14)] hover:-translate-y-0.5 transition-all duration-150 cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[12.5px] font-semibold text-zinc-800 group-hover:text-zinc-950 tracking-[-0.01em]">
-                        {item.title}
+                        {t(item.title)}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-zinc-300 group-hover:text-zinc-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                     </div>
                     <p className="text-[11.5px] text-zinc-500 line-clamp-2 mt-1.5 leading-relaxed">
-                      {item.text}
+                      {t(item.text)}
                     </p>
                   </button>
                 ))}
@@ -898,18 +895,18 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <div className="mt-6 rounded-2xl bg-emerald-50/55 border border-emerald-200/75 shadow-[0_1px_2px_rgba(16,185,129,0.06)] p-4">
                   <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    议会已完成交付并自动停止
+                    {t('chat.completed.title')}
                   </div>
                   <p className="text-xs text-emerald-900/75 mt-1.5 leading-relaxed">
                     {session.stopReason === 'consensus'
-                      ? usesGraph ? '已按流程规则通过，交付产物已锁定。' : '全体非主持成员一致同意且无阻塞异议，主持 Agent 已锁定最终交付文档并自动停止讨论组。'
+                      ? usesGraph ? t('chat.completed.consensusGraph') : t('chat.completed.consensus')
                       : session.stopReason === 'max_rounds'
-                        ? usesGraph ? '已达到回环次数或执行步数上限，当前交付草稿已保留。' : '已达到最大轮次上限，主持 Agent 已归档当前最优交付版本。你可以在下方输入追问继续新一轮打磨。'
+                        ? usesGraph ? t('chat.completed.limitGraph') : t('chat.completed.maxRounds')
                         : session.stopReason === 'force_finalized'
-                          ? '已按你的指令提前终审并锁定交付产物。'
+                          ? t('chat.completed.forceFinalized')
                           : session.stopReason === 'workflow_completed'
-                            ? '自定义议会流程已执行完毕，交付产物已锁定并自动停止。'
-                            : session.stopReason || '讨论组已完成并归档。'}
+                            ? t('chat.completed.workflow')
+                            : session.stopReason || t('chat.completed.default')}
                   </p>
                   {session.finalSummary && (
                     <p className="mt-2.5 pt-2.5 border-t border-emerald-200/65 text-xs text-zinc-600 leading-relaxed">
@@ -921,7 +918,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
               {session.phase === 'error' && session.error && (
                 <div className="mt-5 rounded-2xl bg-rose-50/85 border border-rose-200/80 p-4 text-xs text-rose-700">
-                  讨论组异常中止：{session.error}
+                  {t('chat.errorStopped', { error: session.error })}
                 </div>
               )}
             </div>
@@ -944,9 +941,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
             <div className="flex shrink-0 gap-2">
               <button type="button" disabled={sending} onClick={() => void handleHumanGate('reject')}
-                className="rounded-lg border border-amber-300/90 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/70 transition-colors cursor-pointer disabled:opacity-50">打回修改</button>
+                className="rounded-lg border border-amber-300/90 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/70 transition-colors cursor-pointer disabled:opacity-50">{t('chat.humanGate.reject')}</button>
               <button type="button" disabled={sending} onClick={() => void handleHumanGate('approve')}
-                className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_1px_2px_rgba(4,120,87,0.25)] hover:bg-emerald-800 transition-colors cursor-pointer disabled:opacity-50">同意放行</button>
+                className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_1px_2px_rgba(4,120,87,0.25)] hover:bg-emerald-800 transition-colors cursor-pointer disabled:opacity-50">{t('chat.humanGate.approve')}</button>
             </div>
           </div>
         )}
@@ -956,13 +953,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-700">
                   <Target className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                  <span>交付验收标准</span>
-                  <span className="text-[10.5px] font-normal text-zinc-400">可选 · 支持多行</span>
+                  <span>{t('chat.criteria.title')}</span>
+                  <span className="text-[10.5px] font-normal text-zinc-400">{t('chat.criteria.optional')}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowCriteria(false)}
-                  title="收起验收标准"
+                  title={t('chat.criteria.collapse')}
                   className="p-0.5 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60 transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -981,9 +978,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                     void updateSession(session.id, { acceptanceCriteria: criteriaDraft });
                   }
                 }}
-                placeholder={
-                  '例如：\n1. 输出完整接口契约与核心数据结构\n2. 明确关键风险清单与故障回退方案\n3. 给出可落地的分阶段实施计划'
-                }
+                placeholder={t('chat.criteria.placeholder')}
                 className="w-full resize-none rounded-xl bg-white border border-zinc-200/80 px-3 py-2 text-xs leading-relaxed text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400"
               />
             </div>
@@ -1004,7 +999,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               ))}
               {stagingFiles && (
                 <span className="text-[11px] text-zinc-400 animate-pulse px-1">
-                  正在读取并解析附件...
+                  {t('chat.attachments.staging')}
                 </span>
               )}
             </div>
@@ -1023,12 +1018,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             onPaste={handlePaste}
             placeholder={
               session.phase === 'idle'
-                ? '输入议题或拖入/粘贴图片、视频、文档（Enter 发布并开议，Shift+Enter 换行）...'
+                ? t('chat.placeholder.idle')
                 : isTerminal
-                  ? '输入新的修改意见或追加附件，唤醒议会继续打磨...'
+                  ? t('chat.placeholder.terminal')
                   : session.phase === 'paused'
-                    ? humanGate ? '可填写拍板意见，直接发送会打回修改。' : '输入补充意见或材料，发送后继续讨论...'
-                    : '随时向议会插话引导、补充约束或附加参考材料...'
+                    ? humanGate ? t('chat.placeholder.humanGate') : t('chat.placeholder.paused')
+                    : t('chat.placeholder.running')
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
           />
@@ -1042,7 +1037,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handlePickFiles()}
                 disabled={stagingFiles}
-                title="添加图片、视频或文档"
+                title={t('chat.addAttachment')}
                 className="chip h-7 w-7 inline-flex items-center justify-center rounded-lg disabled:opacity-40 cursor-pointer shrink-0"
               >
                 <Paperclip className="w-3.5 h-3.5" />
@@ -1051,8 +1046,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => void handlePickWorkspace()}
-                title={session.workspaceDir || '选择工作区目录'}
-                aria-label={`工作区 · ${formatShortPath(session.workspaceDir)}`}
+                title={session.workspaceDir || t('chat.chooseWorkspace')}
+                aria-label={t('chat.workspace', { name: formatShortPath(session.workspaceDir) })}
                 className="chip h-7 inline-flex items-center justify-center gap-1.5 px-2.5 @max-[46rem]:w-7 @max-[46rem]:px-0 rounded-lg text-[11.5px] font-medium cursor-pointer min-w-0 shrink-0"
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
@@ -1064,25 +1059,25 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button
                 type="button"
                 onClick={() => void handleCycleRounds()}
-                title={usesGraph ? '点击切换未设上限的回环连线可重复通过的次数' : '点击切换最大打磨轮次上限'}
+                title={usesGraph ? t('chat.limit.toggleGraph') : t('chat.limit.toggleRounds')}
                 className="chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums cursor-pointer shrink-0"
               >
                 <Repeat className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
-                <span className="@max-[46rem]:hidden">{usesGraph ? `回环上限 ${session.maxRounds} 次` : `上限 ${session.maxRounds} 轮`}</span>
-                <span className="hidden @max-[46rem]:inline">{usesGraph ? `${session.maxRounds} 次` : `${session.maxRounds} 轮`}</span>
+                <span className="@max-[46rem]:hidden">{usesGraph ? t('chat.limit.graph', { count: session.maxRounds }) : t('chat.limit.rounds', { count: session.maxRounds })}</span>
+                <span className="hidden @max-[46rem]:inline">{usesGraph ? t('chat.limit.graphShort', { count: session.maxRounds }) : t('chat.limit.roundsShort', { count: session.maxRounds })}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowCriteria((v) => !v)}
-                title="验收标准"
+                title={t('chat.criteria.short')}
                 aria-pressed={showCriteria}
                 className={`chip h-7 inline-flex items-center justify-center gap-1.5 px-2.5 @max-[46rem]:w-7 @max-[46rem]:px-0 rounded-lg text-[11.5px] font-medium cursor-pointer shrink-0 ${
                   showCriteria ? 'chip-active' : ''
                 }`}
               >
                 <Target className={`w-3.5 h-3.5 shrink-0 ${showCriteria ? 'text-white/80' : 'text-zinc-400'}`} />
-                <span className="@max-[46rem]:hidden">验收标准</span>
+                <span className="@max-[46rem]:hidden">{t('chat.criteria.short')}</span>
               </button>
               <WorkflowPresetPicker session={session} disabled={isRunning} />
             </div>
@@ -1090,20 +1085,20 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             <div className="ml-auto flex items-center gap-2 shrink-0">
               {session.phase === 'idle' && !rosterReady && (
                 <span
-                  title="请在右侧议会席位中至少添加 2 位成员后再开议"
+                  title={t('chat.needMembers.title')}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
-                  需 2 位成员
+                  {t('chat.needMembers')}
                 </span>
               )}
               {session.phase === 'idle' && rosterReady && unconfiguredCustomApi && (
                 <span
-                  title={`请先在右侧完善「${unconfiguredCustomApi.displayName}」的 API 与模型`}
+                  title={t('chat.customApiIncomplete.title', { name: unconfiguredCustomApi.displayName })}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
-                  待完善 API
+                  {t('chat.customApiIncomplete')}
                 </span>
               )}
               <button
@@ -1115,12 +1110,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   stagingFiles ||
                   (session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi)))
                 }
-                title={sending ? '发送中...' : sendLabel}
-                aria-label={sending ? '发送中...' : sendLabel}
+                title={sending ? t('chat.sending') : sendLabel}
+                aria-label={sending ? t('chat.sending') : sendLabel}
                 className={`btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 ${toolbarHintShown ? '@max-[29rem]:px-2' : ''} rounded-xl text-xs font-medium cursor-pointer disabled:cursor-not-allowed`}
               >
                 {/* Only the narrowest toolbar with a hint pill needs the send label folded away */}
-                <span className={toolbarHintShown ? '@max-[29rem]:hidden' : undefined}>{sending ? '发送中...' : sendLabel}</span>
+                <span className={toolbarHintShown ? '@max-[29rem]:hidden' : undefined}>{sending ? t('chat.sending') : sendLabel}</span>
                 <ArrowUp className="w-3.5 h-3.5 stroke-[2.2]" />
               </button>
             </div>
@@ -1144,9 +1139,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <AlertCircle className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold text-zinc-950">暂不支持导入以下文件</h3>
+                <h3 className="text-sm font-semibold text-zinc-950">{t('chat.unsupported.title')}</h3>
                 <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-                  目前支持图片、视频及常见文档 / 代码文件（如 docx、pptx、xlsx、pdf、md、html、json 等）。
+                  {t('chat.unsupported.body')}
                 </p>
               </div>
             </div>
@@ -1165,7 +1160,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 onClick={() => setUnsupportedFiles([])}
                 className="btn-primary px-4 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
               >
-                我知道了
+                {t('common.gotIt')}
               </button>
             </div>
           </div>

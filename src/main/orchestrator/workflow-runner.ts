@@ -5,6 +5,7 @@ import {
   type WorkflowPreset, type WorkflowSourceHandle,
 } from '../../shared/workflow';
 import { parseModeratorDecision } from './parser';
+import { t } from '../../shared/i18n';
 import {
   blindDraftStagePrompt, customStagePrompt, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
   finalizeStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt,
@@ -92,7 +93,7 @@ export class WorkflowRunner {
         : links.find(link => link.sourceHandle === handle);
       if (!edge) {
         this.ensureCandidate();
-        return { summary: '当前出口没有后续节点，已保留交付草稿。', stopReason: 'workflow_completed' };
+        return { summary: t('workflow.run.noNextNode'), stopReason: 'workflow_completed' };
       }
 
       // Count loop edges separately from their first forward pass.
@@ -107,7 +108,7 @@ export class WorkflowRunner {
     }
 
     this.ensureCandidate();
-    return { summary: '流程达到回环次数或执行步数上限，已保留交付草稿。', stopReason: 'max_rounds' };
+    return { summary: t('workflow.run.limitReached'), stopReason: 'max_rounds' };
   }
 
   private participants(node: WorkflowNode): MemberConfig[] {
@@ -154,7 +155,7 @@ export class WorkflowRunner {
       case 'moderator_synthesize':
         return [await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable))];
       default:
-        throw new Error(`节点「${node.label}」无法执行协作发言。`);
+        throw new Error(t('error.workflow.nodeCannotSpeak', { label: node.label }));
     }
   }
 
@@ -233,6 +234,6 @@ export class WorkflowRunner {
         return decision.finalReason?.trim() || decision.summary;
       }
     }
-    return '流程已完成，交付产物已定稿。';
+    return t('workflow.run.completed');
   }
 }

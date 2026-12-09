@@ -1,22 +1,24 @@
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { workflowNodeMetadata, type WorkflowNode } from '@shared/workflow';
+import { t } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowIconBadge } from './workflow-ui';
+import { useT } from '../../store/useParliamentStore';
 
 export type CanvasNode = Node<{ node: WorkflowNode }, 'workflow'>;
 export const WORKFLOW_CARD_WIDTH = 236;
 
 function configBadges({ type, config }: WorkflowNode): string[] {
   switch (type) {
-    case 'start': return ['从用户议题启动'];
-    case 'finalize': return ['锁定定稿并交付', config.runModeratorSignoff === false ? '直接交付' : '主持签核'];
-    case 'consensus_vote': return [approvalLabels[config.approvalRule ?? 'unanimous'], '表决判定'];
-    case 'human_gate': return ['人工介入', '暂停等待拍板'];
-    case 'adversarial_debate': return ['串行攻防', '非主持席位', `红蓝 ${config.debateExchanges ?? 1} 轮`];
-    case 'moderator_synthesize': return ['主持席位', config.updateDeliverable === false ? '仅汇总发言' : '更新中央交付稿'];
+    case 'start': return [t('workflow.badge.startFromTopic')];
+    case 'finalize': return [t('workflow.badge.lockAndDeliver'), config.runModeratorSignoff === false ? t('workflow.badge.deliverDirectly') : t('workflow.badge.moderatorSignoff')];
+    case 'consensus_vote': return [approvalLabels()[config.approvalRule ?? 'unanimous'], t('workflow.badge.voteDecision')];
+    case 'human_gate': return [t('workflow.badge.humanIntervention'), t('workflow.badge.pauseForDecision')];
+    case 'adversarial_debate': return [t('workflow.badge.sequentialDebate'), t('workflow.participants.non_moderators'), t('workflow.badge.debateRounds', { count: config.debateExchanges ?? 1 })];
+    case 'moderator_synthesize': return [t('workflow.badge.moderatorSeat'), config.updateDeliverable === false ? t('workflow.badge.summarizeOnly') : t('workflow.badge.updateDeliverable')];
     default:
-      return [type === 'round_robin' || config.executionMode === 'sequential' ? '串行' : '并行',
-        participantLabels[config.participants ?? 'non_moderators']];
+      return [type === 'round_robin' || config.executionMode === 'sequential' ? t('workflow.execution.sequential') : t('workflow.execution.parallel'),
+        participantLabels()[config.participants ?? 'non_moderators']];
   }
 }
 
@@ -27,6 +29,7 @@ const branchStyle = {
 };
 
 export const WorkflowNodeCard = memo(function WorkflowNodeCard({ data: { node }, selected }: NodeProps<CanvasNode>) {
+  useT(); // memoized by React Flow: re-render on language change
   const metadata = workflowNodeMetadata(node.type);
   const style = categoryStyle[metadata.category];
   const Icon = nodeIcons[node.type];
@@ -53,7 +56,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({ data: { node },
             <span key={badge} className="rounded-full bg-zinc-100/85 ring-1 ring-inset ring-zinc-950/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-600">{badge}</span>
           ))}
         </div>
-        {node.config.promptTemplate?.trim() && <p className="text-[10px] text-zinc-500">已自定义提示词</p>}
+        {node.config.promptTemplate?.trim() && <p className="text-[10px] text-zinc-500">{t('workflow.badge.customPrompt')}</p>}
         {hasBranches && (
           <div className="space-y-1 border-t border-zinc-100 pt-1.5">
             {metadata.outputs.map(output => (
@@ -67,7 +70,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({ data: { node },
           </div>
         )}
       </div>
-      {metadata.hasInput && <Handle type="target" position={Position.Left} aria-label="输入" />}
+      {metadata.hasInput && <Handle type="target" position={Position.Left} aria-label={t('workflow.handle.input')} />}
       {!hasBranches && metadata.outputs.map(output => (
         <Handle key={output.handle} id={output.handle} type="source" position={Position.Right} aria-label={output.label} />
       ))}

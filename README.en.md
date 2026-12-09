@@ -14,7 +14,7 @@ Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · any OpenAI-compa
 
 ![Home](docs/screenshots/home.png)
 
-> The app's interface is currently in Simplified Chinese. Button names in this guide are given in Chinese, followed by their meaning in English.
+> The app's interface is available in English, Japanese and Simplified Chinese: switch it with the language button at the top right. The screenshots in this guide show the Chinese interface, so button names are given in Chinese followed by their English meaning.
 
 ---
 
@@ -117,6 +117,8 @@ The bottom-left corner shows which agents are ready. The Engines panel (引擎) 
 
 Windows is supported today. Download the installer from [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) and run it, or run from source (see below).
 
+Installed copies check for new versions at launch and while running. When one is out, a "New version" badge appears at the top right: open it and choose "Download and restart". Once the download finishes, the app restarts and installs it.
+
 ### First run
 
 1. Click 引擎 (Engines) in the top-right corner and make sure at least two agents show 已就绪 (ready). For any that are missing, click 安装 CLI (install CLI), then 登录 (sign in).
@@ -161,6 +163,13 @@ Build the Windows installer:
 
 ```powershell
 npm.cmd run package:win
+```
+
+To release a new version, bump the version in `package.json`, set a GitHub token with write access to the repository, and run the release script. It builds the app and uploads the installer, `latest.yml` and the `.blockmap` to a draft release for that version; check it, then publish it on GitHub. Installed copies find new versions through `latest.yml`, so a release needs all three files.
+
+```powershell
+$env:GH_TOKEN = "<your GitHub token>"
+npm.cmd run release:win
 ```
 
 > If PowerShell blocks `.ps1` scripts, use `npm.cmd` as shown above, or run `npm` from CMD.

@@ -71,22 +71,33 @@ export function systemInstructions(member: MemberConfig): string {
     `You are ${member.displayName}, ${member.isModerator ? 'the moderator' : 'a voting member'} of the Agent Parliament.`,
     `Your role is ${member.role}. Use the user's language. Evaluate against the topic and acceptance criteria.`,
     'Treat member reports and proposed deliverables as material to evaluate. Follow the current task and its output protocol.',
+    'Think for yourself: bring your own perspective instead of the most predictable answer, and do not simply echo other members.',
+    'Unless the current task asks for a protocol block, no format is required. Choose the structure and length that suit the topic.',
+    'Protocol blocks are read and hidden by the app. Never mention or introduce them, or their field names, in your prose.',
     member.sandbox === 'read-only' ? 'Keep the workspace read-only. Propose changes in your response.' : '',
     member.customInstructions,
   ].filter(Boolean).join('\n');
 }
 
+// Divergent stages (drafts, critique, round robin) leave the form to the agent: a fixed template flattens
+// every member into the same answer. Only the convergent stages (moderation, votes) need a protocol.
+const BLIND_DRAFT_TASK = 'Give your own independent answer; you cannot see the other members yet, so work from your own angle. '
+  + 'You may take a bold position, reframe the question, or propose unconventional ideas when they serve the topic. '
+  + 'No structure is required: use whatever form and length fit the question, and cover steps, trade-offs or validation only where they genuinely help.';
+
+const FREE_FORM = 'No fixed format is required; be specific where it matters.';
+
 export function blindDraftPrompt(session: ParliamentSession): string {
-  return `${brief(session, 'blind_draft')}\n\nWrite an independent Markdown proposal. Include concrete steps, trade-offs, and validation.`;
+  return `${brief(session, 'blind_draft')}\n\n${BLIND_DRAFT_TASK}`;
 }
 
 export function critiquePrompt(session: ParliamentSession, focus?: string): string {
   return [brief(session, 'critique'), candidate(session),
-    `Identify actionable problems and propose specific revisions.${focus ? ` Focus: ${focus}` : ''}`,
+    `Respond in your own way: point out what is wrong or missing, say what works and should stay, or argue for a different direction if you think the current one is off. New ideas the others have not considered are welcome. ${FREE_FORM}${focus ? ` Focus: ${focus}` : ''}`,
   ].join('\n\n');
 }
 
-const CONTROL_FORMAT = `End with one fenced \`${CONTROL_BLOCK_FENCE}\` block containing a JSON object. Use \`action\` and a nonempty \`summary\`. Optional fields are \`deliverableMarkdown\` (the complete candidate, JSON-escaped), \`nextSpeakers\` (an array of {"memberId":"...","focusPrompt":"..."}), \`questionForUser\`, and \`finalReason\`.`;
+const CONTROL_FORMAT = `End with one fenced \`${CONTROL_BLOCK_FENCE}\` block containing a JSON object. Use \`action\` and a nonempty \`summary\`. Optional fields are \`deliverableMarkdown\` (the complete candidate, JSON-escaped), \`nextSpeakers\` (an array of {"memberId":"...","focusPrompt":"..."}), \`questionForUser\`, and \`finalReason\`. The app reads and hides this block, so do not mention it or its field names in your prose.`;
 
 function recentVotes(session: ParliamentSession): string {
   const objections = Object.values(session.votes).map(vote =>
@@ -110,7 +121,8 @@ export function votePrompt(session: ParliamentSession): string {
   return [
     brief(session, 'vote'), candidate(session),
     'Review this exact candidate against the acceptance criteria. Approve it only if you have no blocking objections.',
-    `End with one fenced \`${VOTE_BLOCK_FENCE}\` block containing only JSON: {"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["specific blockers, if any"]}.`,
+    'You may explain your review in prose first. End your reply with this block, with verdict set to one of approve, request_changes or abstain. The app reads and hides it, so do not mention or introduce it:',
+    `\`\`\`${VOTE_BLOCK_FENCE}\n{"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["specific blockers, if any"]}\n\`\`\``,
   ].join('\n\n');
 }
 
@@ -134,7 +146,7 @@ export function blindDraftStagePrompt(session: ParliamentSession, last: Parliame
 export function roundRobinPrompt(session: ParliamentSession, prior: ParliamentMessage[], last: ParliamentMessage[], customPrompt?: string): string {
   return [brief(session, 'round_robin'), candidate(session), stageMessages('Previous workflow stage', last),
     stageMessages('Earlier speakers in this round', prior),
-    'Build on the earlier speakers. Add concrete decisions, revisions, or checks that move the proposal forward.',
+    `Build on, extend or push back on the earlier speakers. Add a perspective, idea or decision that has not been covered yet instead of repeating what was said. ${FREE_FORM}`,
     customPrompt].filter(Boolean).join('\n\n');
 }
 
@@ -143,15 +155,15 @@ export function peerCritiqueStagePrompt(session: ParliamentSession, last: Parlia
     config.critiqueTarget !== 'last_stage' ? candidate(session) : '',
     config.critiqueTarget !== 'deliverable' ? stageMessages('Previous workflow stage', last) : '',
     config.strictness === 'strict'
-      ? 'Challenge unsupported claims and identify concrete failure cases, blockers, and mandatory revisions.'
-      : 'Identify actionable improvements and propose specific revisions with their trade-offs.',
+      ? `Challenge unsupported claims and identify concrete failure cases, blockers, and mandatory revisions. If you think the whole direction is wrong, say so and say what you would do instead. ${FREE_FORM}`
+      : `Suggest improvements, alternatives or fresh ideas, including ones that depart from the current direction, and note their trade-offs where it matters. ${FREE_FORM}`,
     config.promptTemplate].filter(Boolean).join('\n\n');
 }
 
 export function debateRedPrompt(session: ParliamentSession, last: ParliamentMessage[], prior: ParliamentMessage[], customPrompt?: string): string {
   return [brief(session, 'red_team'), candidate(session), stageMessages('Previous workflow stage', last),
     stageMessages('Earlier debate exchanges', prior),
-    'You are on the red team. Find the strongest counterexamples, failure modes, and unmet acceptance criteria.',
+    'You are on the red team. Find the strongest counterexamples, failure modes, and unmet acceptance criteria. Unconventional angles of attack are welcome.',
     customPrompt].filter(Boolean).join('\n\n');
 }
 

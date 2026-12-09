@@ -11,7 +11,8 @@ import {
   WorkflowPresetSchema, workflowBackEdges, workflowNodeMetadata,
   type WorkflowEdge, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset, type WorkflowSourceHandle, type WorkflowValidationIssue,
 } from '@shared/workflow';
-import { useParliamentStore } from '../../store/useParliamentStore';
+import { t } from '@shared/i18n';
+import { useParliamentStore, useT } from '../../store/useParliamentStore';
 import { computeNodeSnapAlignment, type AlignmentGuide, type NodeRect } from './alignment';
 import { autoLayoutNodes } from './layout';
 import { WorkflowAlignmentGuides } from './WorkflowAlignmentGuides';
@@ -28,7 +29,7 @@ const paletteCollapsedKey = 'ap.workflow.paletteCollapsed';
 const edgeColors = { default: '#94A3B8', approved: '#10B981', rejected: '#F59E0B' };
 const fitOptions = { padding: '24px', maxZoom: 1 } as const;
 const blank = (): WorkflowPreset => ({
-  id: '', name: '未命名流程', description: '', isBuiltIn: false, version: 1,
+  id: '', name: t('workflow.untitled'), description: '', isBuiltIn: false, version: 1,
   nodes: [], edges: [], createdAt: 0, updatedAt: 0,
 });
 
@@ -57,14 +58,19 @@ function toCanvasNodes(nodes: WorkflowNode[], selectedId?: string, previous: Can
 
 export function WorkflowEditor() {
   const preset = useParliamentStore(state => state.workflows.find(preset => preset.id === state.editingWorkflowId) ?? state.workflows[0]);
+  const locale = useParliamentStore(state => state.locale);
+  // Built-in presets are read-only and generated in the UI language: reload them when it changes.
+  // User presets keep the key, so a language switch never discards unsaved edits.
   return (
-    <ReactFlowProvider key={preset.id}>
+    <ReactFlowProvider key={preset.isBuiltIn ? `${preset.id}:${locale}` : preset.id}>
       <WorkflowStudio initialPreset={preset} />
     </ReactFlowProvider>
   );
 }
 
 function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
+  useT();
+  const locale = useParliamentStore(state => state.locale);
   const workflows = useParliamentStore(state => state.workflows);
   const openWorkflowEditor = useParliamentStore(state => state.openWorkflowEditor);
   const saveWorkflow = useParliamentStore(state => state.saveWorkflow);
@@ -187,15 +193,15 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
       const [section, index, field] = issue.path;
       const node = section === 'nodes' && typeof index === 'number' ? draft.nodes[index] : undefined;
       const edge = section === 'edges' && typeof index === 'number' ? draft.edges[index] : undefined;
-      const message = section === 'name' ? '请填写预设名称。'
-        : field === 'label' ? '请填写节点标签。'
-          : field === 'routeOffsetY' ? '连线绕行偏移须在 -1200 到 1200 之间。'
-            : field === 'maxTraversals' ? '回环次数上限须为正整数。'
-              : edge ? '请检查连线配置中的字段。' : '请检查节点配置中的字段。';
+      const message = section === 'name' ? t('workflow.field.name')
+        : field === 'label' ? t('workflow.field.label')
+          : field === 'routeOffsetY' ? t('workflow.field.routeOffset')
+            : field === 'maxTraversals' ? t('workflow.field.maxTraversals')
+              : edge ? t('workflow.field.edge') : t('workflow.field.node');
       return { severity: 'error', code: 'invalid_field', message, nodeId: node?.id, edgeId: edge?.id };
     });
     return { valid: false, issues: [...graph.issues, ...fieldIssues] };
-  }, [draft]);
+  }, [draft, locale]);
   const errors = validation.issues.filter(issue => issue.severity === 'error').length;
   const selectedNode = draft.nodes.find(node => node.id === selectedNodeId);
   const selectedEdge = selection?.kind === 'edge' ? draft.edges.find(edge => edge.id === selection.id) : undefined;
@@ -223,7 +229,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
       const backEdgeLane = detourLanes.get(edge.id);
       const isBackEdge = cycleBackEdges.has(edge.id);
       const color = isBackEdge ? edgeColors.rejected : edgeColors[edge.sourceHandle ?? 'default'];
-      const labelText = [edge.label, edge.maxTraversals ? `≤${edge.maxTraversals} 次` : ''].filter(Boolean).join(' · ');
+      const labelText = [edge.label, edge.maxTraversals ? t('workflow.edge.traversalLimit', { count: edge.maxTraversals }) : ''].filter(Boolean).join(' · ');
       return {
         id: edge.id, source: edge.source, target: edge.target, sourceHandle: edge.sourceHandle ?? 'default', type: 'workflow',
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 15, height: 15 },
@@ -235,7 +241,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
         },
       };
     });
-  }, [cycleBackEdges, detourLanes, draft.edges, edgeOffsetPreview, locked, resetRouteOffset, selectedEdge?.id, updateRouteOffset]);
+  }, [cycleBackEdges, detourLanes, draft.edges, edgeOffsetPreview, locale, locked, resetRouteOffset, selectedEdge?.id, updateRouteOffset]);
 
   const perform = async (operation: () => Promise<void>) => {
     setBusy(true);
@@ -257,9 +263,9 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
       return;
     }
     setConfirmDialog({
-      title: '放弃未保存的修改？',
-      description: '当前流程预设的改动尚未保存，离开后这些修改将丢失。',
-      confirmLabel: '放弃修改', cancelLabel: '继续编辑', destructive: true,
+      title: t('workflow.discard.title'),
+      description: t('workflow.discard.body'),
+      confirmLabel: t('workflow.discard.confirm'), cancelLabel: t('workflow.discard.cancel'), destructive: true,
       onConfirm: () => {
         closeConfirmDialog();
         action();
@@ -289,7 +295,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
     const preset = await saveWorkflow({ ...draft, id: draft.id || undefined });
     setDraft(preset);
     setSavedDraft(preset);
-    setNotice({ text: '预设已保存' });
+    setNotice({ text: t('workflow.saved') });
     openWorkflowEditor(preset.id);
   });
 
@@ -302,8 +308,8 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
 
   const deletePreset = () => {
     setConfirmDialog({
-      title: '删除流程预设', description: `确定删除「${draft.name}」？删除后无法恢复。`,
-      confirmLabel: '确认删除', cancelLabel: '取消', destructive: true,
+      title: t('workflow.delete.title'), description: t('workflow.delete.body', { name: draft.name }),
+      confirmLabel: t('workflow.delete.confirm'), cancelLabel: t('common.cancel'), destructive: true,
       onConfirm: () => {
         closeConfirmDialog();
         void perform(async () => {
@@ -337,7 +343,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
     const sourceHandle = (connection.sourceHandle ?? 'default') as WorkflowSourceHandle;
     const duplicate = draft.edges.some(edge => edge.source === connection.source && (edge.sourceHandle ?? 'default') === sourceHandle);
     if (duplicate) {
-      setNotice({ text: '此出口已有连线，请先删除原连线。', error: true });
+      setNotice({ text: t('workflow.outletTaken'), error: true });
       return;
     }
     const edge: WorkflowEdge = { id: crypto.randomUUID(), source: connection.source, target: connection.target, sourceHandle };
@@ -402,24 +408,24 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
   };
 
   return (
-    <section className="relative flex min-w-0 flex-1 flex-col bg-white" aria-label="流程编辑器">
+    <section className="relative flex min-w-0 flex-1 flex-col bg-white" aria-label={t('workflow.editor.label')}>
       <div className="relative z-10 flex min-h-12 shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-100/90 bg-white px-3 py-1 xl:px-4">
-        <select aria-label="选择流程预设" className={`${workflowField} w-auto! max-w-[180px] py-1.5! font-medium`}
+        <select aria-label={t('workflow.editor.choosePreset')} className={`${workflowField} w-auto! max-w-[180px] py-1.5! font-medium`}
           value={draft.id} disabled={busy} onChange={event => changePreset(event.target.value)}>
-          {!draft.id && <option value="">未保存的预设</option>}
-          <optgroup label="内置预设">
+          {!draft.id && <option value="">{t('workflow.editor.unsaved')}</option>}
+          <optgroup label={t('workflow.editor.builtIn')}>
             {workflows.filter(preset => preset.isBuiltIn).map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
           </optgroup>
-          {workflows.some(preset => !preset.isBuiltIn) && <optgroup label="我的预设">
+          {workflows.some(preset => !preset.isBuiltIn) && <optgroup label={t('workflow.editor.mine')}>
             {workflows.filter(preset => !preset.isBuiltIn).map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
           </optgroup>}
         </select>
         {readOnly ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100/80 border border-zinc-200/65 px-2.5 py-0.5 text-[11px] font-medium text-zinc-500">
-            <LockKeyhole size={11} />只读模板
+            <LockKeyhole size={11} />{t('workflow.editor.readOnly')}
           </span>
         ) : (
-          <input aria-label="预设名称" value={draft.name} disabled={busy}
+          <input aria-label={t('workflow.presetName')} value={draft.name} disabled={busy}
             className="min-w-16 max-w-40 flex-1 rounded-lg px-2 py-1.5 text-xs font-semibold tracking-[-0.01em] text-zinc-950 hover:bg-zinc-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-300 transition-colors"
             onChange={event => edit(preset => ({ ...preset, name: event.target.value }))} />
         )}
@@ -434,16 +440,16 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
                   : 'bg-emerald-50/80 border-emerald-200/75 text-emerald-700 hover:bg-emerald-100/60'
             }`}>
             {errors || validation.issues.length ? <CircleAlert size={13} /> : <CheckCircle2 size={13} />}
-            {errors ? `${errors} 处错误` : validation.issues.length ? `${validation.issues.length} 条提醒` : '流程有效'}
+            {errors ? t('workflow.editor.errors', { count: errors }) : validation.issues.length ? t('workflow.editor.warnings', { count: validation.issues.length }) : t('workflow.status.valid')}
           </button>
           {showIssues && <div className="anim-pop-in surface-float absolute right-0 top-full z-20 mt-2 max-h-64 w-68 overflow-y-auto rounded-2xl p-1.5">
             {validation.issues.length ? validation.issues.map((issue, index) => (
               <button key={index} type="button" onClick={() => focusIssue(issue)}
                 className="block w-full rounded-xl px-2.5 py-2 text-left text-[12px] text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer">
-                <span className={`font-medium ${issue.severity === 'error' ? 'text-rose-700' : 'text-amber-700'}`}>{issue.severity === 'error' ? '错误' : '提醒'}</span>
+                <span className={`font-medium ${issue.severity === 'error' ? 'text-rose-700' : 'text-amber-700'}`}>{issue.severity === 'error' ? t('workflow.issue.error') : t('workflow.issue.warning')}</span>
                 {' · '}{issue.message}
               </button>
-            )) : <p className="px-2.5 py-2 text-[12px] text-zinc-600">流程可以保存和运行。</p>}
+            )) : <p className="px-2.5 py-2 text-[12px] text-zinc-600">{t('workflow.editor.allGood')}</p>}
           </div>}
         </div>
         <button type="button" className={workflowButton} disabled={locked} onClick={() => {
@@ -454,30 +460,30 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
             edges: preset.edges.map(edge => edge.routeOffsetY === undefined ? edge : { ...edge, routeOffsetY: undefined }),
           }));
           requestAnimationFrame(() => void flow.fitView({ ...fitOptions, duration: 260 }));
-        }}><LayoutPanelTop size={14} />自动排版</button>
+        }}><LayoutPanelTop size={14} />{t('workflow.editor.autoLayout')}</button>
         <button type="button" className={workflowButton} disabled={busy} onClick={() => requestDiscard(() => loadDraft(blank()))}>
-          <Plus size={14} />新建空白
+          <Plus size={14} />{t('workflow.editor.newBlank')}
         </button>
         {draft.id && <button type="button" className={readOnly ? `${workflowPrimaryButton}` : workflowButton} disabled={busy} onClick={duplicate}>
-          <Copy size={14} />{readOnly ? '复制并编辑' : '复制'}
+          <Copy size={14} />{readOnly ? t('workflow.editor.duplicateAndEdit') : t('workflow.editor.duplicate')}
         </button>}
         {!readOnly && draft.id && <button type="button" className={workflowButton} disabled={busy} onClick={deletePreset}>
-          <Trash2 size={14} />删除
+          <Trash2 size={14} />{t('common.delete')}
         </button>}
         {!readOnly && <button type="button" disabled={busy || !validation.valid || (!dirty && Boolean(draft.id))}
           className={workflowPrimaryButton} onClick={() => void save()}>
-          <Save size={14} />保存预设 {dirty && <span aria-label="尚未保存" className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
+          <Save size={14} />{t('workflow.editor.save')} {dirty && <span aria-label={t('workflow.editor.unsavedDot')} className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
         </button>}
       </div>
       {readOnly && <div className="flex shrink-0 items-center gap-2 border-b border-zinc-100/90 bg-[#FAFAFB] px-4 py-2 text-[11px] text-zinc-500">
-        <LockKeyhole size={12} className="text-zinc-400" />内置预设为只读模板，点击右上角「复制并编辑」即可创建可编辑副本。
+        <LockKeyhole size={12} className="text-zinc-400" />{t('workflow.editor.readOnlyBanner')}
       </div>}
       {notice && <div role="status"
         className={`anim-pop-in pointer-events-none absolute top-14 right-4 z-20 max-w-[calc(100%-2rem)] rounded-xl border px-3 py-2 text-xs font-medium shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)] ${
           notice.error ? 'border-rose-200/90 bg-rose-50/95 text-rose-700' : 'border-emerald-200/90 bg-emerald-50/95 text-emerald-700'
         }`}>{notice.text}</div>}
       <div className="flex min-h-0 flex-1">
-        <aside aria-label="节点积木"
+        <aside aria-label={t('workflow.palette.label')}
           onTransitionEnd={event => {
             if (event.target === event.currentTarget && event.propertyName === 'width') void flow.fitView({ ...fitOptions, duration: 220 });
           }}
@@ -485,9 +491,9 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
             paletteCollapsed ? 'w-14 px-2 py-2.5' : 'w-40 xl:w-56 px-3 py-2.5'
           }`}>
           <div className={`mb-2 flex items-center ${paletteCollapsed ? 'justify-center' : 'justify-between pl-1'}`}>
-            {!paletteCollapsed && <span className="whitespace-nowrap text-[11px] font-medium text-zinc-500">节点积木</span>}
+            {!paletteCollapsed && <span className="whitespace-nowrap text-[11px] font-medium text-zinc-500">{t('workflow.palette.label')}</span>}
             <button type="button" onClick={togglePalette} aria-expanded={!paletteCollapsed}
-              title={paletteCollapsed ? '展开积木栏' : '折叠积木栏，腾出画布空间'}
+              title={paletteCollapsed ? t('workflow.palette.expand') : t('workflow.palette.collapse')}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-800 cursor-pointer">
               {paletteCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
             </button>
@@ -505,7 +511,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
                     const Icon = nodeIcons[node.type];
                     return (
                       <button key={node.type} type="button" disabled={locked} draggable={!locked}
-                        aria-label={paletteCollapsed ? `${node.title}：${node.shortDesc}` : undefined}
+                        aria-label={paletteCollapsed ? t('workflow.palette.itemLabel', { title: node.title, desc: node.shortDesc }) : undefined}
                         title={paletteCollapsed ? `${style.title} · ${node.title}\n${node.shortDesc}` : undefined}
                         onDragStart={event => {
                           event.dataTransfer.setData(dragType, node.type);
@@ -517,8 +523,9 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
                         }`}>
                         <span className={`${workflowIconBadge} ${style.icon}`}><Icon size={14} /></span>
                         {!paletteCollapsed && <span className="min-w-0">
-                          <span className="block truncate text-[12px] font-medium text-zinc-900">{node.title}</span>
-                          <span className="block truncate text-[10px] text-zinc-400" title={node.shortDesc}>{node.shortDesc}</span>
+                          {/* Wrap to two lines rather than clip: the palette narrows below xl, and some languages run long */}
+                          <span className="block line-clamp-2 break-words text-[12px] leading-snug font-medium text-zinc-900">{node.title}</span>
+                          <span className="block line-clamp-2 break-words text-[10px] leading-snug text-zinc-400" title={node.shortDesc}>{node.shortDesc}</span>
                         </span>}
                       </button>
                     );
@@ -535,7 +542,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
           }
         }}>
           {!draft.nodes.length && <p className="pointer-events-none absolute inset-0 z-[1] grid place-items-center px-4 text-center text-xs text-zinc-400">
-            点击左侧积木或拖到画布，从起点开始连接流程。
+            {t('workflow.canvas.empty')}
           </p>}
           <ReactFlow nodes={rfNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode="light"
             proOptions={{ hideAttribution: true }}

@@ -1,21 +1,22 @@
 import { Flag, GitPullRequest, Layers3, ListOrdered, MessageSquare, Play, Shield, UserCheck, Vote, WandSparkles } from 'lucide-react';
 import type { ApprovalRule, ParticipantScope } from '@shared/workflow';
+import { t } from '@shared/i18n';
 
 export const categoryStyle = {
   lifecycle: {
-    title: '起止交付', accent: 'bg-zinc-500', icon: 'bg-zinc-50 border-zinc-200 text-zinc-700', color: '#71717a',
+    get title() { return t('workflow.category.lifecycle'); }, accent: 'bg-zinc-500', icon: 'bg-zinc-50 border-zinc-200 text-zinc-700', color: '#71717a',
     header: 'from-zinc-100/90 via-zinc-50/70 to-white border-zinc-100',
   },
   collaboration: {
-    title: '协作发言', accent: 'bg-blue-500', icon: 'bg-blue-50 border-blue-200/80 text-blue-700', color: '#3b82f6',
+    get title() { return t('workflow.category.collaboration'); }, accent: 'bg-blue-500', icon: 'bg-blue-50 border-blue-200/80 text-blue-700', color: '#3b82f6',
     header: 'from-blue-50/90 via-sky-50/50 to-white border-blue-100/70',
   },
   governance: {
-    title: '主持表决', accent: 'bg-amber-500', icon: 'bg-amber-50 border-amber-200/80 text-amber-700', color: '#f59e0b',
+    get title() { return t('workflow.category.governance'); }, accent: 'bg-amber-500', icon: 'bg-amber-50 border-amber-200/80 text-amber-700', color: '#f59e0b',
     header: 'from-amber-50/95 via-orange-50/45 to-white border-amber-100/75',
   },
   control: {
-    title: '人机控制', accent: 'bg-violet-500', icon: 'bg-violet-50 border-violet-200/80 text-violet-700', color: '#8b5cf6',
+    get title() { return t('workflow.category.control'); }, accent: 'bg-violet-500', icon: 'bg-violet-50 border-violet-200/80 text-violet-700', color: '#8b5cf6',
     header: 'from-violet-50/95 via-fuchsia-50/40 to-white border-violet-100/75',
   },
 };
@@ -27,13 +28,19 @@ export const nodeIcons = {
   adversarial_debate: Shield, custom_stage: WandSparkles, moderator_synthesize: Layers3, consensus_vote: Vote, human_gate: UserCheck,
 };
 
-export const participantLabels: Record<ParticipantScope, string> = {
-  non_moderators: '非主持席位', all: '全部席位', moderator: '仅主持', role_match: '匹配角色',
-};
+export function participantLabels(): Record<ParticipantScope, string> {
+  return {
+    non_moderators: t('workflow.participants.non_moderators'), all: t('workflow.participants.all'),
+    moderator: t('workflow.participants.moderator'), role_match: t('workflow.participants.role_match'),
+  };
+}
 
-export const approvalLabels: Record<ApprovalRule, string> = {
-  unanimous: '全票一致', majority: '过半通过', supermajority: '至少三分之二',
-};
+export function approvalLabels(): Record<ApprovalRule, string> {
+  return {
+    unanimous: t('workflow.approval.unanimous'), majority: t('workflow.approval.majority'),
+    supermajority: t('workflow.approval.supermajority'),
+  };
+}
 
 export const workflowField = 'w-full min-w-0 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-2 text-[12px] text-zinc-900 focus:outline-none focus:border-zinc-400 disabled:bg-zinc-50/80 disabled:text-zinc-500';
 const workflowButtonBase = 'inline-flex items-center justify-center gap-1.5 shrink-0 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';

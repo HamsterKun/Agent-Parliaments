@@ -3,14 +3,7 @@ import { Download, FolderOpen, LoaderCircle, LogIn, X } from 'lucide-react';
 import type { HarnessInstallProgress, InstallableHarnessId } from '@shared/harness-install';
 import type { HarnessStatus } from '@shared/types';
 import { HarnessLogo } from './HarnessLogo';
-
-const LOGIN_INSTRUCTIONS: Record<InstallableHarnessId, string> = {
-  antigravity: '在 Antigravity 的终端窗口选择登录方式，然后在浏览器里完成授权。',
-  codex: '在打开的浏览器中登录 ChatGPT，然后返回这里刷新。',
-  claude: '在 Claude Code 打开的网页中登录并授权，然后返回这里刷新。',
-  deepseek: '在打开的 DeepSeek Harness 界面完成登录。独立 CLI 会通过浏览器打开该界面。',
-  workbuddy: '在 WorkBuddy 终端选择登录方式，或输入 /login，再在浏览器里完成授权。',
-};
+import { useT } from '../store/useParliamentStore';
 
 const secondaryButton = 'btn-secondary inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
 const primaryButton = 'btn-primary inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer disabled:cursor-not-allowed';
@@ -25,6 +18,7 @@ interface Props {
 }
 
 export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, onInstalled, onRefresh, onClose }: Props) {
+  const t = useT();
   const [mode, setMode] = useState(initialMode);
   const [directory, setDirectory] = useState(defaultDirectory);
   const [progress, setProgress] = useState<HarnessInstallProgress>();
@@ -119,10 +113,10 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
         <header className="mb-4 flex items-center gap-2.5">
           <HarnessLogo harnessId={engine.id} />
           <h2 id="harness-install-title" className="flex-1 text-sm font-semibold tracking-[-0.015em] text-zinc-950">
-            {mode === 'install' ? '安装' : '登录'} {engine.name}
+            {t(mode === 'install' ? 'install.dialogTitleInstall' : 'install.dialogTitleLogin', { name: engine.name })}
           </h2>
           <button
-            type="button" aria-label="关闭" disabled={busy} onClick={onClose}
+            type="button" aria-label={t('common.close')} disabled={busy} onClick={onClose}
             className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -132,7 +126,7 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
         {mode === 'install' ? (
           <>
             <label htmlFor="harness-install-directory" className="block text-xs font-medium text-zinc-700">
-              下载和安装目录
+              {t('install.directory')}
             </label>
             <div className="mt-1.5 flex gap-2">
               <input
@@ -144,15 +138,15 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
                 className="min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 py-2 text-xs font-mono text-zinc-900 outline-none focus:border-zinc-400"
               />
               <button type="button" className={secondaryButton} disabled={busy} onClick={() => void chooseDirectory()}>
-                <FolderOpen className="h-3.5 w-3.5 text-zinc-500" /> 浏览
+                <FolderOpen className="h-3.5 w-3.5 text-zinc-500" /> {t('common.browse')}
               </button>
             </div>
             {(engine.id === 'deepseek' || engine.id === 'workbuddy') && (
-              <p className="mt-2 text-xs text-zinc-500">首次安装会同时准备应用专用的 Node.js。</p>
+              <p className="mt-2 text-xs text-zinc-500">{t('install.nodeNote')}</p>
             )}
           </>
         ) : (
-          <p className="text-xs leading-relaxed text-zinc-600">{LOGIN_INSTRUCTIONS[engine.id]}</p>
+          <p className="text-xs leading-relaxed text-zinc-600">{t(`install.loginInstructions.${engine.id}` as const)}</p>
         )}
 
         {busy && mode === 'install' && (
@@ -160,7 +154,7 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
             <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
               <span className="inline-flex items-center gap-1.5">
                 <LoaderCircle className="h-3.5 w-3.5 animate-spin text-zinc-500" />
-                {cancelling ? '正在取消安装…' : progress?.detail ?? '正在准备安装…'}
+                {cancelling ? t('install.cancelling') : progress?.detail ?? t('install.preparingShort')}
               </span>
               {pct !== undefined
                 ? <span className="kbd-meta text-zinc-700 font-medium">{pct}%</span>
@@ -191,22 +185,22 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
                 type="button" className={secondaryButton} disabled={cancelling}
                 onClick={busy ? () => void cancelInstall() : onClose}
               >
-                {busy ? '取消安装' : '取消'}
+                {busy ? t('install.cancelInstall') : t('common.cancel')}
               </button>
               <button type="button" className={primaryButton} disabled={busy || !directory.trim()} onClick={() => void install()}>
-                <Download className="h-3.5 w-3.5" /> 开始安装
+                <Download className="h-3.5 w-3.5" /> {t('install.start')}
               </button>
             </>
           ) : (
             <>
-              <button type="button" className={secondaryButton} disabled={busy} onClick={onClose}>稍后登录</button>
+              <button type="button" className={secondaryButton} disabled={busy} onClick={onClose}>{t('install.loginLater')}</button>
               {loginOpened && (
                 <button type="button" className={secondaryButton} disabled={busy} onClick={() => void completeLogin()}>
-                  完成后刷新
+                  {t('install.refreshWhenDone')}
                 </button>
               )}
               <button type="button" autoFocus className={primaryButton} disabled={busy} onClick={() => void login()}>
-                <LogIn className="h-3.5 w-3.5" /> {loginOpened ? '再次打开登录窗口' : '打开登录窗口'}
+                <LogIn className="h-3.5 w-3.5" /> {loginOpened ? t('install.reopenLogin') : t('install.openLogin')}
               </button>
             </>
           )}

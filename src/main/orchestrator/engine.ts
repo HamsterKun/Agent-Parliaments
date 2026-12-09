@@ -6,7 +6,8 @@ import type {
   ChatAttachment, CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
   ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
 } from '../../shared/types';
-import { BUILT_IN_WORKFLOW_PRESETS, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
+import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
+import { t } from '../../shared/i18n';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
@@ -73,9 +74,8 @@ export class ParliamentOrchestrator {
   }
 
   private resolvePreset(id?: string): WorkflowPreset {
-    return this.workflowStore?.resolvePreset(id) ?? structuredClone(
-      BUILT_IN_WORKFLOW_PRESETS.find(preset => preset.id === id) ?? BUILT_IN_WORKFLOW_PRESETS[0],
-    );
+    const builtIns = builtInWorkflowPresets();
+    return this.workflowStore?.resolvePreset(id) ?? (builtIns.find(preset => preset.id === id) ?? builtIns[0]);
   }
 
   private isStandard(preset: WorkflowPreset): boolean {
@@ -101,13 +101,13 @@ export class ParliamentOrchestrator {
   async createSession(input: CreateParliamentInput): Promise<ParliamentSession> {
     const title = input.title.trim();
     const topic = (input.topic ?? '').trim();
-    if (!title) throw new Error('请填写讨论组标题');
+    if (!title) throw new Error(t('error.session.titleRequired'));
     const rawMembers = input.members ?? [];
     const maxRounds = input.maxRounds ?? 5;
     if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) throw new Error('maxRounds must be a positive integer');
     if (input.autoStart) {
-      if (!topic) throw new Error('自动开议需要填写议题内容');
-      if (rawMembers.length < 2) throw new Error('请至少配置 2 位议会成员（含 1 位主持 Agent）');
+      if (!topic) throw new Error(t('error.session.topicRequiredForAutoStart'));
+      if (rawMembers.length < 2) throw new Error(t('error.session.needTwoMembersWithModerator'));
     }
     const modIndex =
       rawMembers.length > 0
@@ -146,11 +146,11 @@ export class ParliamentOrchestrator {
     const session = this.requireSession(sessionId);
     const activeRun = this.runs.get(sessionId);
     const isRunning = Boolean(activeRun && !activeRun.pause && !activeRun.abort.signal.aborted);
-    if (patch.workflowId !== undefined && isRunning) throw new Error('请暂停或结束当前流程后再选择预设。');
+    if (patch.workflowId !== undefined && isRunning) throw new Error(t('error.session.pauseBeforePreset'));
 
     if (patch.title !== undefined) {
       const nextTitle = patch.title.trim();
-      if (!nextTitle) throw new Error('讨论组标题不能为空');
+      if (!nextTitle) throw new Error(t('error.session.titleEmpty'));
       session.title = nextTitle;
     }
     if (patch.topic !== undefined) {
@@ -164,21 +164,21 @@ export class ParliamentOrchestrator {
     }
     if (patch.maxRounds !== undefined) {
       if (!Number.isSafeInteger(patch.maxRounds) || patch.maxRounds < 1) {
-        throw new Error('最大轮次必须为正整数');
+        throw new Error(t('error.session.maxRoundsInvalid'));
       }
       session.maxRounds = patch.maxRounds;
     }
     if (patch.members !== undefined) {
       if (isRunning) {
-        throw new Error('讨论正在进行中，请先暂停或停止后再调整议会席位');
+        throw new Error(t('error.session.pauseBeforeMembers'));
       }
       const nextMembers: MemberConfig[] = patch.members.map((m) => ({
         id: m.id?.trim() || randomUUID(),
-        displayName: m.displayName.trim() || '未命名席位',
+        displayName: m.displayName.trim() || t('member.unnamed'),
         harnessId: m.harnessId,
         modelId: m.modelId,
         effort: m.effort,
-        role: m.role.trim() || '评审专家',
+        role: m.role.trim() || t('member.defaultRole'),
         isModerator: Boolean(m.isModerator),
         sandbox: m.sandbox,
         apiConfig: m.apiConfig
@@ -209,7 +209,7 @@ export class ParliamentOrchestrator {
       session.moderatorId = resolvedModId;
     } else if (patch.moderatorId !== undefined) {
       if (isRunning) {
-        throw new Error('讨论正在进行中，请先暂停或停止后再更换主持 Agent');
+        throw new Error(t('error.session.pauseBeforeModerator'));
       }
       if (session.members.some((m) => m.id === patch.moderatorId)) {
         session.moderatorId = patch.moderatorId;
@@ -229,11 +229,11 @@ export class ParliamentOrchestrator {
     const session = this.requireSession(sessionId);
     const content = input.message.trim();
     const attachments = input.attachments?.length ? input.attachments : undefined;
-    if (!content && !attachments?.length) throw new Error('请输入议题或添加附件后再发送');
+    if (!content && !attachments?.length) throw new Error(t('error.session.emptyPrompt'));
     const newWorkflow = input.workflowId === undefined ? undefined : this.resolvePreset(input.workflowId).id;
     if (newWorkflow && session.phase !== 'idle' && session.phase !== 'paused' && !terminalPhases.has(session.phase)
       && newWorkflow !== (session.workflowId ?? DEFAULT_WORKFLOW_ID)) {
-      throw new Error('请暂停或结束当前流程后再选择预设。');
+      throw new Error(t('error.session.pauseBeforePreset'));
     }
 
     if (input.acceptanceCriteria !== undefined) {
@@ -247,12 +247,12 @@ export class ParliamentOrchestrator {
     }
 
     const effectiveTopic =
-      content || `分析附件：${attachments!.map((att) => att.name).join('、')}`;
+      content || t('session.analyzeAttachments', { names: attachments!.map((att) => att.name).join(t('session.listSeparator')) });
 
     // Case 1: Idle room -> set topic, append user prompt, validate roster, and start council!
     if (session.phase === 'idle') {
       if (session.members.length < 2) {
-        throw new Error('请先在右侧「议会席位」中至少添加 2 位成员（1 位主持 + 至少 1 位成员）后再发布任务');
+        throw new Error(t('error.session.membersBeforeDispatch'));
       }
       this.validateMembersForRun(session);
       if (newWorkflow) session.workflowId = newWorkflow;
@@ -269,7 +269,7 @@ export class ParliamentOrchestrator {
     // Case 2: Completed / Stopped / Error -> start a follow-up refinement wave on the same chamber!
     if (terminalPhases.has(session.phase)) {
       if (session.members.length < 2) {
-        throw new Error('请先在右侧「议会席位」中至少配置 2 位成员后再继续打磨');
+        throw new Error(t('error.session.membersBeforeRefine'));
       }
       this.validateMembersForRun(session);
       if (newWorkflow) session.workflowId = newWorkflow;
@@ -305,10 +305,10 @@ export class ParliamentOrchestrator {
   async startSession(sessionId: string): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     if (!session.topic.trim()) {
-      throw new Error('请先在下方聊天框输入议题或任务后再开启讨论');
+      throw new Error(t('error.session.topicBeforeStart'));
     }
     if (session.members.length < 2 || !session.members.some((m) => m.id === session.moderatorId)) {
-      throw new Error('请先在右侧「议会席位」配置至少 2 位成员并指定主持 Agent');
+      throw new Error(t('error.session.membersBeforeStart'));
     }
     this.validateMembersForRun(session);
     if (!this.runs.has(sessionId) && session.phase !== 'paused' && !terminalPhases.has(session.phase)) {
@@ -367,17 +367,17 @@ export class ParliamentOrchestrator {
   }
 
   private decideHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string, attachments?: ChatAttachment[]): ParliamentSession {
-    if (decision !== 'approve' && decision !== 'reject') throw new Error('人类拍板决定无效。');
+    if (decision !== 'approve' && decision !== 'reject') throw new Error(t('error.humanGate.invalidDecision'));
     const run = this.runs.get(sessionId);
     if (!run?.session.pendingHumanGate || !run.pause || !run.humanDecision || run.abort.signal.aborted) {
-      throw new Error('当前没有等待拍板的节点。');
+      throw new Error(t('error.humanGate.nonePending'));
     }
     const { session } = run;
     const resolve = run.humanDecision;
     run.humanDecision = undefined;
     session.pendingHumanGate = null;
     if (feedback || decision === 'reject' || attachments?.length) {
-      this.addMessage(session, 'user', feedback || (attachments?.length ? '' : '请按反馈继续完善'), attachments);
+      this.addMessage(session, 'user', feedback || (attachments?.length ? '' : t('session.defaultRejectFeedback')), attachments);
       run.userRevision++;
     }
     resolve(decision);
@@ -493,7 +493,7 @@ export class ParliamentOrchestrator {
 
   private async waitForHumanGate(run: Run, node: WorkflowNode): Promise<HumanGateDecision> {
     const { session } = run;
-    const prompt = node.config.humanPrompt?.trim() || '流程已到达人类拍板节点，请确认放行或提出修改意见打回。';
+    const prompt = node.config.humanPrompt?.trim() || t('session.defaultHumanGatePrompt');
     const decision = new Promise<HumanGateDecision>(resolve => { run.humanDecision = resolve; });
     session.pendingHumanGate = { nodeId: node.id, nodeLabel: node.label, prompt, requestedAt: Date.now() };
     this.pause(run, true);
@@ -642,10 +642,10 @@ export class ParliamentOrchestrator {
     for (const member of session.members) {
       if (member.harnessId === 'custom-api') {
         if (!member.apiConfig?.baseUrl?.trim()) {
-          throw new Error(`请先在右侧为席位「${member.displayName}」填写自定义 API 地址`);
+          throw new Error(t('error.member.customApiUrlMissing', { name: member.displayName }));
         }
         if (!member.modelId?.trim()) {
-          throw new Error(`请先在右侧为席位「${member.displayName}」选择或填写模型名称`);
+          throw new Error(t('error.member.modelMissing', { name: member.displayName }));
         }
       }
     }
