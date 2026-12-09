@@ -8,6 +8,8 @@
 
 Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · 任意 OpenAI 兼容 API
 
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 </div>
 
 ![主界面](docs/screenshots/home.png)
@@ -111,7 +113,7 @@ Agent Parliaments 让它们直接开会：每位成员先各自独立写方案�
 
 ### 安装
 
-目前支持 Windows。用打包好的安装包双击安装即可，也可以从源码运行（见下方）。
+目前支持 Windows。从 [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) 下载安装包，双击安装即可；也可以从源码运行（见下方）。
 
 ### 第一次使用
 
