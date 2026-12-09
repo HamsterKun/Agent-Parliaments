@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC_CHANNELS, type ParliamentsApi } from '../shared/ipc';
 import type { HarnessInstallProgress } from '../shared/harness-install';
+import type { UpdateState } from '../shared/update';
 import type {
   AttachmentStageInput,
   ChatAttachment,
@@ -13,6 +14,9 @@ import type {
 } from '../shared/types';
 
 const api: ParliamentsApi = {
+  i18nInit: () => ipcRenderer.invoke(IPC_CHANNELS.I18N_INIT),
+  setLocale: locale => ipcRenderer.invoke(IPC_CHANNELS.I18N_SET_LOCALE, locale),
+  openLocalePacksDir: () => ipcRenderer.invoke(IPC_CHANNELS.I18N_OPEN_PACKS_DIR),
   listWorkflows: () => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_LIST),
   saveWorkflow: input => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_SAVE, input),
   deleteWorkflow: id => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DELETE, id),
@@ -26,6 +30,15 @@ const api: ParliamentsApi = {
   installHarness: (id, directory) => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
   cancelHarnessInstall: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
   openHarnessLogin: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LOGIN, id),
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
+  openReleasesPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_RELEASES),
+  onUpdateState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => listener(state);
+    ipcRenderer.on(IPC_CHANNELS.UPDATE_STATE, handler);
+    return () => { ipcRenderer.off(IPC_CHANNELS.UPDATE_STATE, handler); };
+  },
   onHarnessInstallProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: HarnessInstallProgress) => listener(progress);
     ipcRenderer.on(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler);

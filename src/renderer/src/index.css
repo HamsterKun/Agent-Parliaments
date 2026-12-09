@@ -10,6 +10,12 @@
   --color-zinc-400: oklch(66% 0.015 286.067);
 }
 
+/* CJK fonts differ per language: a Chinese font renders kana with the wrong metrics, so Japanese
+   UI text gets Japanese fonts first. Other languages use the default stack above. */
+:root:lang(ja) {
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Hiragino Sans", "Yu Gothic UI", "Meiryo UI", system-ui, -apple-system, sans-serif;
+}
+
 :root {
   --bg-chrome: #f4f5f7;
   --bg-sheet: #ffffff;
@@ -485,8 +491,8 @@ input[type="number"]::-webkit-inner-spin-button {
 }
 
 /* Dock magnifier (DockStack.tsx). Items sit on a fixed baseline and grow upward; width changes
-   push neighbours apart. Short transitions smooth the per-frame cursor tracking; fanning out and
-   back to the overlapping rest stack eases a little slower. */
+   push neighbours apart. Width, spacing and scale are animated together by DockStack's own frame
+   loop, so there are deliberately no CSS transitions on them here. */
 .dock-stack {
   display: flex;
   align-items: flex-end;
@@ -499,9 +505,6 @@ input[type="number"]::-webkit-inner-spin-button {
   align-items: flex-end;
   justify-content: center;
   height: 100%;
-  transition:
-    width 0.16s var(--ease-out),
-    margin-left 0.3s var(--ease-out);
 }
 
 .dock-item-face {
@@ -509,9 +512,6 @@ input[type="number"]::-webkit-inner-spin-button {
   flex-shrink: 0;
   border-radius: 19px;
   transform-origin: 50% 100%;
-  transition:
-    transform 0.16s var(--ease-out),
-    box-shadow 0.16s var(--ease-out);
 }
 
 .kbd-meta {

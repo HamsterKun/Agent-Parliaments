@@ -1,17 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Download, LogIn, X, RefreshCw, Terminal } from 'lucide-react';
 import type { HarnessInstallOptions, InstallableHarnessId } from '@shared/harness-install';
-import { useParliamentStore } from '../store/useParliamentStore';
+import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { AVAILABILITY_DOT } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
 import { HarnessInstallDialog } from './HarnessInstallDialog';
-
-const STATUS_TEXT = {
-  ready: '已就绪',
-  missing: '未安装 CLI',
-  coming_soon: '即将接入',
-  error: '探测异常',
-} as const;
 
 export const HarnessDrawer: React.FC = () => {
   const {
@@ -21,6 +14,7 @@ export const HarnessDrawer: React.FC = () => {
     setHarnessDrawerOpen,
     refreshHarnesses,
   } = useParliamentStore();
+  const t = useT();
 
   const [options, setOptions] = useState<HarnessInstallOptions>();
   const [optionsError, setOptionsError] = useState('');
@@ -61,10 +55,10 @@ export const HarnessDrawer: React.FC = () => {
         <div className="px-5 py-4 border-b border-zinc-100/90 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-950">
-              本地 Agent Harness 引擎
+              {t('engines.title')}
             </h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              自动探测本机 CLI / App Server 二进制与实时模型清单
+              {t('engines.subtitle')}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -75,7 +69,7 @@ export const HarnessDrawer: React.FC = () => {
               className="btn-secondary inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg disabled:opacity-40 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-zinc-500 ${harnessesLoading ? 'animate-spin' : ''}`} />
-              刷新
+              {t('common.refresh')}
             </button>
             <button
               type="button"
@@ -141,7 +135,7 @@ export const HarnessDrawer: React.FC = () => {
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${AVAILABILITY_DOT[h.availability]}`}
                     />
-                    {isCustomApi ? 'OpenAI 兼容' : STATUS_TEXT[h.availability]}
+                    {isCustomApi ? t('engines.openaiCompatible') : t(`availability.${h.availability}` as const)}
                   </span>
                 </div>
 
@@ -175,7 +169,7 @@ export const HarnessDrawer: React.FC = () => {
                     className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                   >
                     {canLogin ? <LogIn className="h-3.5 w-3.5 text-zinc-500" /> : <Download className="h-3.5 w-3.5 text-zinc-500" />}
-                    {canLogin ? '登录 / 重新登录' : '安装 CLI'}
+                    {canLogin ? t('engines.login') : t('engines.installCli')}
                   </button>
                 )}
 

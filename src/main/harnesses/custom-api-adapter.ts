@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { ChatAttachment, CustomApiConfig, HarnessStatus, ModelInfo } from '../../shared/types';
 import { asRecord, firstString } from './codex-adapter';
+import { t } from '../../shared/i18n';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
@@ -47,16 +48,16 @@ function buildUserContent(prompt: string, attachments: ChatAttachment[]): string
 export function normalizeCustomApiBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
-    throw new Error('请填写自定义 API 的 Base URL');
+    throw new Error(t('error.customApi.baseUrlRequired'));
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`无效的 API 地址: ${trimmed}`);
+    throw new Error(t('error.customApi.invalidUrl', { url: trimmed }));
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('API 地址必须以 http:// 或 https:// 开头');
+    throw new Error(t('error.customApi.urlScheme'));
   }
 
   let pathname = parsed.pathname.replace(/\/+$/, '');
@@ -161,17 +162,17 @@ export async function fetchCustomApiModels(
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(`拉取模型列表失败 (${await readErrorSummary(response)})`);
+      throw new Error(t('error.customApi.listModelsFailed', { detail: await readErrorSummary(response) }));
     }
     const data: unknown = await response.json();
     const models = parseOpenAiModelsResponse(data);
     if (!models.length) {
-      throw new Error('接口返回的模型列表为空，你可以直接手动输入模型名称');
+      throw new Error(t('error.customApi.emptyModelList'));
     }
     return models;
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error('拉取模型列表超时，请检查 API 地址与网络连通性');
+      throw new Error(t('error.customApi.listModelsTimeout'));
     }
     throw error;
   } finally {
@@ -278,7 +279,7 @@ class CustomApiSession implements HarnessAgentSession {
       });
 
       if (!response.ok) {
-        throw new Error(`自定义 API 请求失败 (${await readErrorSummary(response)})`);
+        throw new Error(t('error.customApi.requestFailed', { detail: await readErrorSummary(response) }));
       }
 
       const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
@@ -344,7 +345,7 @@ class CustomApiSession implements HarnessAgentSession {
     } catch (error) {
       if (controller.signal.aborted) {
         if (timedOut) {
-          throw new Error('自定义 API 响应超时');
+          throw new Error(t('error.customApi.responseTimeout'));
         }
         return { ...result, aborted: true };
       }
@@ -371,8 +372,8 @@ class CustomApiSession implements HarnessAgentSession {
 
 export class CustomApiAdapter implements HarnessAdapter {
   readonly id = 'custom-api';
-  readonly name = '自定义 API';
-  readonly shortName = '自定义 API';
+  get name() { return t('harness.customApi.name'); }
+  get shortName() { return t('harness.customApi.name'); }
   private readonly sessions = new Set<CustomApiSession>();
 
   async probe(): Promise<HarnessStatus> {
@@ -380,7 +381,7 @@ export class CustomApiAdapter implements HarnessAdapter {
       id: this.id,
       name: this.name,
       shortName: this.shortName,
-      description: '支持任意 OpenAI 兼容接口，在会议添加席位时填入 Base URL、API Key 并选择模型',
+      description: t('harness.customApi.description'),
       availability: 'ready',
       models: [],
       checkedAt: Date.now(),
@@ -394,10 +395,10 @@ export class CustomApiAdapter implements HarnessAdapter {
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
     const baseUrl = config.apiConfig?.baseUrl?.trim();
     if (!baseUrl) {
-      throw new Error(`席位「${config.memberName}」尚未配置自定义 API 地址`);
+      throw new Error(t('error.customApi.memberUrlMissing', { name: config.memberName }));
     }
     if (!config.modelId.trim()) {
-      throw new Error(`席位「${config.memberName}」尚未选择或填写模型名称`);
+      throw new Error(t('error.customApi.memberModelMissing', { name: config.memberName }));
     }
     const { chatCompletionsUrl } = buildCustomApiEndpoints(baseUrl);
     const session = new CustomApiSession(

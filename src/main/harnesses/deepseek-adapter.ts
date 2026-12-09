@@ -16,6 +16,7 @@ import {
   type HarnessCommand,
 } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
+import { t } from '../../shared/i18n';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
@@ -26,8 +27,7 @@ import type {
 
 const STARTUP_TIMEOUT = 15_000;
 const TURN_TIMEOUT = 5 * 60_000;
-const INSTALL_HINT =
-  '请安装 DeepSeek Harness 桌面端，或运行 npm install -g @deepseek-ai/dsh 后点击刷新';
+const installHint = () => t('harness.deepseek.installHint');
 
 interface DshModelEntry {
   model: ModelInfo;
@@ -762,7 +762,7 @@ export class DeepSeekAdapter implements HarnessAdapter {
       checkedAt: Date.now(),
     } as const;
     if (!binaryPath) {
-      return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
+      return { ...base, availability: 'missing', installHint: installHint(), models: [] };
     }
 
     const cmd = dshCommand(binaryPath, this.managed?.()?.nodePath);

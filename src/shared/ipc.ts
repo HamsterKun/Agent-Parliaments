@@ -14,6 +14,8 @@ import type {
 } from './types';
 import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
 import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
+import type { LocalePack } from './i18n/core';
+import type { UpdateState } from './update';
 
 export const IPC_CHANNELS = {
   HARNESS_LIST: 'parliaments:harness:list',
@@ -46,9 +48,33 @@ export const IPC_CHANNELS = {
   ATTACHMENTS_STAGE: 'parliaments:attachments:stage',
   SHELL_OPEN_PATH: 'parliaments:shell:open-path',
   EVENT_STREAM: 'parliaments:event:stream',
+  I18N_INIT: 'parliaments:i18n:init',
+  I18N_SET_LOCALE: 'parliaments:i18n:set-locale',
+  I18N_OPEN_PACKS_DIR: 'parliaments:i18n:open-packs-dir',
+  UPDATE_GET_STATE: 'parliaments:update:get-state',
+  UPDATE_CHECK: 'parliaments:update:check',
+  UPDATE_INSTALL: 'parliaments:update:install',
+  UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
+  UPDATE_STATE: 'parliaments:update:state',
 } as const;
 
+export interface I18nInit {
+  /** Locale packs found in the user's locales folder (built-in packs are bundled with each process) */
+  externalPacks: LocalePack[];
+  /** OS UI languages, most preferred first */
+  systemLocales: string[];
+}
+
 export interface ParliamentsApi {
+  i18nInit(): Promise<I18nInit>;
+  setLocale(locale: string): Promise<void>;
+  openLocalePacksDir(): Promise<void>;
+  getUpdateState(): Promise<UpdateState>;
+  checkForUpdates(): Promise<UpdateState>;
+  /** Downloads the available update if needed, then restarts the app into the installer */
+  installUpdate(): Promise<UpdateState>;
+  openReleasesPage(): Promise<void>;
+  onUpdateState(listener: (state: UpdateState) => void): () => void;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;

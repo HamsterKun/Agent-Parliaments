@@ -7,8 +7,10 @@ import { StreamJsonSession } from './stream-json-session';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig } from './types';
 
-const INSTALL_HINT = '运行 npm install -g @tencent-ai/codebuddy-code，启动 codebuddy 并完成登录后刷新。';
-const LOGIN_HINT = '请在终端启动 codebuddy 并完成 /login，或为应用进程配置 CODEBUDDY_API_KEY。';
+import { t } from '../../shared/i18n';
+
+const installHint = () => t('harness.workbuddy.installHint');
+const loginHint = () => t('harness.workbuddy.loginHint');
 const EMBEDDED_ENTRY = 'codebuddy-lite-wb.mjs';
 const versionOrder = new Intl.Collator('en', { numeric: true });
 
@@ -37,7 +39,7 @@ function npmEntry(prefix: string): string | undefined {
 function resolveCli(file: string, nodeDirectory = path.dirname(file)): WorkBuddyCli {
   const shim = process.platform === 'win32' && /\.(?:bat|cmd)$/i.test(file);
   const binaryPath = shim ? npmEntry(path.dirname(file)) : file;
-  if (!binaryPath) throw new Error('无法解析 codebuddy 的 npm 启动脚本，请将 CODEBUDDY_BINARY_PATH 指向 CLI 入口或可执行文件。');
+  if (!binaryPath) throw new Error(t('error.workbuddy.launcherUnresolved'));
 
   const embedded = path.basename(binaryPath) === EMBEDDED_ENTRY;
   const isNodeEntry = /\.[cm]?js$/i.test(binaryPath) ||
@@ -53,7 +55,7 @@ function resolveCli(file: string, nodeDirectory = path.dirname(file)): WorkBuddy
     existingExecutable(path.join(nodeDirectory, process.platform === 'win32' ? 'node.exe' : 'node')) ??
     findOnPath('node') ??
     (process.env.ProgramFiles ? existingExecutable(path.join(process.env.ProgramFiles, 'nodejs', 'node.exe')) : undefined);
-  if (!node) throw new Error('找不到启动 WorkBuddy CLI 所需的 Node.js。');
+  if (!node) throw new Error(t('error.workbuddy.nodeMissing'));
   return { binaryPath, command: { file: node, args: [binaryPath] }, embedded };
 }
 
@@ -61,7 +63,7 @@ function findWorkBuddy(): WorkBuddyCli | undefined {
   const configured = process.env.CODEBUDDY_BINARY_PATH?.trim();
   if (configured) {
     const file = existingExecutable(configured) ?? findOnPath(configured, true);
-    if (!file) throw new Error('CODEBUDDY_BINARY_PATH 指向的 CLI 不存在。');
+    if (!file) throw new Error(t('error.workbuddy.binaryPathMissing'));
     return resolveCli(file);
   }
 
@@ -154,7 +156,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
     let cli: WorkBuddyCli | undefined;
     try {
       cli = this.findCli();
-      if (!cli) return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
+      if (!cli) return { ...base, availability: 'missing', installHint: installHint(), models: [] };
 
       const timeout = options?.timeoutMs ?? 15_000;
       const [versionOutput, help] = await Promise.all([
@@ -164,7 +166,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
       const version = versionOutput.trim().split(/\r?\n/)[0];
       const models = discoverModels(help, cli.embedded);
       if (!models.length) {
-        throw new Error(cli.embedded ? '桌面版 CLI 未找到已配置的本地模型。' : '无法从 codebuddy --help 读取模型清单。');
+        throw new Error(cli.embedded ? t('error.workbuddy.noLocalModels') : t('error.workbuddy.modelListUnreadable'));
       }
       return {
         ...base,
@@ -172,7 +174,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
         binaryPath: cli.binaryPath,
         version,
         models,
-        description: cli.embedded ? 'WorkBuddy 桌面版内置 CLI · 本地自定义模型' : `独立 CodeBuddy CLI。云端模型首次使用前，${LOGIN_HINT}`,
+        description: cli.embedded ? t('harness.workbuddy.embeddedDescription') : t('harness.workbuddy.standaloneDescription', { loginHint: loginHint() }),
       };
     } catch (error) {
       return {
@@ -180,7 +182,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
         availability: 'error',
         binaryPath: cli?.binaryPath,
         error: error instanceof Error ? error.message : String(error),
-        installHint: INSTALL_HINT,
+        installHint: installHint(),
         models: [],
       };
     }
@@ -188,8 +190,8 @@ export class WorkBuddyAdapter implements HarnessAdapter {
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
     const cli = this.findCli();
-    if (!cli) throw new Error(INSTALL_HINT);
-    if (cli.embedded && !config.modelId.startsWith('custom-local:')) throw new Error(INSTALL_HINT);
+    if (!cli) throw new Error(installHint());
+    if (cli.embedded && !config.modelId.startsWith('custom-local:')) throw new Error(installHint());
 
     const session = new StreamJsonSession(
       this.id,
@@ -197,7 +199,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
       cli.command,
       config,
       () => this.sessions.delete(session),
-      message => /Authentication required|\/login|\b(?:401|unauthorized)\b/i.test(message) ? `${message}\n${LOGIN_HINT}` : message,
+      message => /Authentication required|\/login|\b(?:401|unauthorized)\b/i.test(message) ? `${message}\n${loginHint()}` : message,
     );
     this.sessions.add(session);
     return session;

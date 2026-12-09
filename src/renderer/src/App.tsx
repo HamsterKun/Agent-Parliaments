@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, PanelRight, SlidersHorizontal, X } from 'lucide-react';
-import { useParliamentStore } from './store/useParliamentStore';
+import { useParliamentStore, useT } from './store/useParliamentStore';
+import { formatClockTime } from './i18n';
+import { LanguageMenu } from './components/LanguageMenu';
+import { UpdateMenu } from './components/UpdateMenu';
 import { Sidebar } from './components/Sidebar';
 import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
@@ -23,6 +26,7 @@ export const App: React.FC = () => {
     harnessDrawerOpen,
     setHarnessDrawerOpen,
   } = useParliamentStore();
+  const t = useT();
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [newTitle, setNewTitle] = useState('');
@@ -48,7 +52,7 @@ export const App: React.FC = () => {
     if (creating) return;
     const title =
       newTitle.trim() ||
-      `新讨论组 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+      t('app.newSessionTitle', { time: formatClockTime(new Date()) });
     setCreating(true);
     try {
       await createSession({
@@ -75,11 +79,13 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 app-no-drag">
+          <UpdateMenu />
+          <LanguageMenu />
           <button
             type="button"
             onClick={() => setHarnessDrawerOpen(!harnessDrawerOpen)}
             aria-pressed={harnessDrawerOpen}
-            title={harnessDrawerOpen ? '收起引擎面板（Esc）' : '本地 Harness 引擎状态'}
+            title={harnessDrawerOpen ? t('app.engines.collapse') : t('app.engines.open')}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
               harnessDrawerOpen
                 ? 'bg-white text-zinc-950 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)]'
@@ -87,13 +93,13 @@ export const App: React.FC = () => {
             }`}
           >
             <SlidersHorizontal className={`w-3.5 h-3.5 ${harnessDrawerOpen ? 'text-zinc-900' : 'text-zinc-500'}`} />
-            <span>引擎</span>
+            <span>{t('app.engines')}</span>
           </button>
           {activeSession && (
             <button
               type="button"
               onClick={() => setInspectorOpen((v) => !v)}
-              title={inspectorOpen ? '收起右侧议会栏' : '展开右侧议会栏'}
+              title={inspectorOpen ? t('app.inspector.collapse') : t('app.inspector.expand')}
               className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                 inspectorOpen
                   ? 'bg-white text-zinc-900 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)]'
@@ -115,6 +121,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => setError(null)}
+            aria-label={t('common.dismiss')}
             className="p-0.5 rounded-md text-rose-500 hover:text-rose-800 hover:bg-rose-100/80 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
@@ -135,7 +142,7 @@ export const App: React.FC = () => {
               {inspectorOpen && <ArtifactPanel session={activeSession} />}
             </>
           ) : (
-            /* Home / New Chamber Start Page — always reachable via "新建讨论组" */
+            /* Home / New Chamber Start Page — always reachable via the sidebar's "new chamber" item */
             <main className="relative flex-1 flex flex-col items-center justify-center p-10 text-center hero-backdrop overflow-hidden">
               <div className="relative z-10 w-full flex flex-col items-center anim-rise-in">
                 <DockStack className="mb-6">
@@ -162,10 +169,10 @@ export const App: React.FC = () => {
                 </DockStack>
 
                 <h2 className="text-[27px] font-semibold tracking-[-0.028em] text-zinc-950">
-                  召集你的 Agent 议会
+                  {t('home.heading')}
                 </h2>
                 <p className="text-[13.5px] text-zinc-500 max-w-[448px] mt-2.5 leading-[1.7]">
-                  起个标题直接进入房间，在右侧自由搭配各家本地模型与思考档位，像常规 Harness 一样直接下发任务，达成共识后自动交付。
+                  {t('home.subtitle')}
                 </p>
 
                 {/* Inline Start-Page Quick-Create Bar */}
@@ -179,7 +186,7 @@ export const App: React.FC = () => {
                       type="text"
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder="给新讨论组起个标题（例如：支付系统架构评审）..."
+                      placeholder={t('home.titlePlaceholder')}
                       className="flex-1 bg-transparent py-2 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
                     />
                     <button
@@ -187,7 +194,7 @@ export const App: React.FC = () => {
                       disabled={creating}
                       className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium shrink-0 cursor-pointer"
                     >
-                      <span>{creating ? '创建中...' : '进入讨论组'}</span>
+                      <span>{creating ? t('home.creating') : t('home.enter')}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>

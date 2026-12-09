@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BUILT_IN_WORKFLOW_PRESETS, DEFAULT_WORKFLOW_ID, validateWorkflowPreset, WorkflowPresetSchema, workflowNodeMetadata,
+  builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, validateWorkflowPreset, WorkflowPresetSchema, workflowNodeMetadata,
   type ApprovalRule, type SaveWorkflowInput, type WorkflowEdge, type WorkflowNode, type WorkflowNodeType,
 } from '../src/shared/workflow';
 import type { CreateParliamentInput, ParliamentSession, ParliamentStreamEvent } from '../src/shared/types';
@@ -83,7 +83,7 @@ const input: CreateParliamentInput = {
 };
 
 describe('workflow edge offsets', () => {
-  const preset = BUILT_IN_WORKFLOW_PRESETS[0];
+  const preset = builtInWorkflowPresets()[0];
   const withOffset = (routeOffsetY: number) => ({
     ...preset, edges: [{ ...preset.edges[0], routeOffsetY }, ...preset.edges.slice(1)],
   });
@@ -240,8 +240,8 @@ describe('computeNodeSnapAlignment', () => {
 
 describe('validateWorkflowPreset', () => {
   it('accepts the four built-ins, including cycles with implicit limits', () => {
-    expect(BUILT_IN_WORKFLOW_PRESETS).toHaveLength(4);
-    for (const preset of BUILT_IN_WORKFLOW_PRESETS) {
+    expect(builtInWorkflowPresets()).toHaveLength(4);
+    for (const preset of builtInWorkflowPresets()) {
       expect(validateWorkflowPreset(preset)).toEqual({ valid: true, issues: [] });
       expect(validateWorkflowPreset({ ...preset, edges: preset.edges.map(edge => ({ ...edge, maxTraversals: undefined })) }).valid).toBe(true);
     }
@@ -313,7 +313,7 @@ describe('workflow storage and execution', () => {
   const completed = (session: ParliamentSession) => session.phase === 'completed';
 
   it('writes versioned custom presets atomically and protects built-ins', () => {
-    expect(store.listPresets().map(preset => preset.id)).toEqual(BUILT_IN_WORKFLOW_PRESETS.map(preset => preset.id));
+    expect(store.listPresets().map(preset => preset.id)).toEqual(builtInWorkflowPresets().map(preset => preset.id));
     const source = store.getPreset(DEFAULT_WORKFLOW_ID)!;
     source.nodes[0].label = 'mutated locally';
     expect(store.getPreset(DEFAULT_WORKFLOW_ID)?.nodes[0].label).toBe('议题立项');

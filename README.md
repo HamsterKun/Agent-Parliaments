@@ -115,6 +115,8 @@ Agent Parliaments 让它们直接开会：每位成员先各自独立写方案�
 
 目前支持 Windows。从 [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) 下载安装包，双击安装即可；也可以从源码运行（见下方）。
 
+安装版会在启动后和运行期间自动检查新版本。有更新时，右上角会出现「新版本」提示，点开后选「下载并重启更新」，下载完成后应用会自动重启并完成安装。
+
 ### 第一次使用
 
 1. 点击右上角的「引擎」，确认至少有两个 Agent 显示「已就绪」。没安装的点「安装 CLI」，装好后点「登录」完成授权。
@@ -159,6 +161,13 @@ npm.cmd run dev
 
 ```powershell
 npm.cmd run package:win
+```
+
+发布新版本：先改 `package.json` 里的版本号，再设置有仓库写权限的 GitHub Token 并运行发布脚本。它会打包并把安装包、`latest.yml` 和 `.blockmap` 上传到对应版本的 Release 草稿，确认无误后在 GitHub 上点发布即可。已安装的应用靠 `latest.yml` 发现新版本，所以发布时这三个文件缺一不可。
+
+```powershell
+$env:GH_TOKEN = "<你的 GitHub Token>"
+npm.cmd run release:win
 ```
 
 > 如果 PowerShell 禁止运行 `.ps1` 脚本，请像上面这样使用 `npm.cmd`，或者在 CMD 里运行 `npm`。

@@ -5,13 +5,14 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, spawnHarness } from './codex-adapter';
+import { t } from '../../shared/i18n';
 import {
   AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES,
   loginShell, runInstallProcess, type DistributionFetch, type InstallUpdate, type ManagedHarness,
 } from './harness-distributions';
 
 function validateId(id: InstallableHarnessId): void {
-  if (!INSTALLABLE_HARNESSES.includes(id)) throw new Error('此引擎没有可安装的 CLI。');
+  if (!INSTALLABLE_HARNESSES.includes(id)) throw new Error(t('install.notInstallable'));
 }
 
 function escapePowerShell(value: string): string {
@@ -65,9 +66,9 @@ export class HarnessInstaller {
     id: InstallableHarnessId, directory: string, notify: (progress: HarnessInstallProgress) => void,
   ): Promise<void> {
     validateId(id);
-    if (!distributionSupported()) throw new Error('内置安装器支持 Windows x64 和 ARM64。');
-    if (typeof directory !== 'string' || !path.isAbsolute(directory.trim())) throw new Error('请选择绝对安装路径。');
-    if (this.active) throw new Error('已有一个引擎正在安装。');
+    if (!distributionSupported()) throw new Error(t('install.unsupportedPlatform'));
+    if (typeof directory !== 'string' || !path.isAbsolute(directory.trim())) throw new Error(t('install.absolutePathRequired'));
+    if (this.active) throw new Error(t('install.alreadyRunning'));
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)]);
     const promise = this.installTo(id, path.resolve(directory.trim()), progress => notify({ id, ...progress }), signal)
@@ -77,7 +78,7 @@ export class HarnessInstaller {
   }
 
   private async installTo(id: InstallableHarnessId, directory: string, update: InstallUpdate, signal: AbortSignal): Promise<void> {
-    update({ phase: 'preparing', detail: '正在准备安装目录…' });
+    update({ phase: 'preparing', detail: t('install.preparing') });
     await mkdir(directory, { recursive: true });
     const engineDir = await mkdtemp(path.join(directory, `${id}-`));
     let runtimeDir: string | undefined;
@@ -92,7 +93,7 @@ export class HarnessInstaller {
         }
       }
       const binaryPath = await this.distributions.install(id, engineDir, nodePath, update, signal);
-      update({ phase: 'checking', detail: '正在验证 CLI 能否启动…' });
+      update({ phase: 'checking', detail: t('install.verifying') });
       await runInstallProcess(
         harnessCommandFor({ binaryPath, nodePath }), ['--version'],
         AbortSignal.any([signal, AbortSignal.timeout(60_000)]), engineDir,
@@ -117,15 +118,15 @@ export class HarnessInstaller {
   }
 
   cancel(id: InstallableHarnessId): void {
-    if (this.active?.id === id) this.active.controller.abort(new Error('安装已取消。'));
+    if (this.active?.id === id) this.active.controller.abort(new Error(t('install.cancelled')));
   }
 
   async openLogin(id: InstallableHarnessId, detectedPath?: string): Promise<void> {
     validateId(id);
-    if (!distributionSupported()) throw new Error('当前系统不支持打开此登录窗口。');
+    if (!distributionSupported()) throw new Error(t('install.loginUnsupported'));
     const installation = this.get(id) ?? this.detectedCli(detectedPath);
-    if (!installation) throw new Error('找不到已安装的 CLI，请先完成安装。');
-    if (this.loginWindows.has(id)) throw new Error('登录窗口已打开，请在该窗口继续。');
+    if (!installation) throw new Error(t('install.cliNotInstalled'));
+    if (this.loginWindows.has(id)) throw new Error(t('install.loginAlreadyOpen'));
 
     const desktop = id === 'deepseek' && /dsh\.cmd$/i.test(installation.binaryPath)
       ? existingExecutable(path.resolve(path.dirname(installation.binaryPath), '../../../../DeepSeek Harness.exe'))
@@ -141,7 +142,7 @@ export class HarnessInstaller {
       '$login.WaitForExit()',
     ].join('\n');
     await mkdir(this.settingsDir, { recursive: true });
-    if (this.loginWindows.has(id)) throw new Error('登录窗口已打开，请在该窗口继续。');
+    if (this.loginWindows.has(id)) throw new Error(t('install.loginAlreadyOpen'));
     const child = spawnHarness({ file: loginShell(), args: [], env: command.env }, [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
     ], this.settingsDir);
@@ -149,7 +150,7 @@ export class HarnessInstaller {
     this.loginWindows.set(id, child);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new Error('打开登录窗口超时。'));
+        reject(new Error(t('install.loginTimeout')));
         void killHarnessTree(child);
       }, 10_000);
       let stdout = '';
@@ -166,7 +167,7 @@ export class HarnessInstaller {
       child.once('close', () => {
         clearTimeout(timer);
         this.loginWindows.delete(id);
-        reject(new Error(stderr.trim() || '无法打开登录窗口。'));
+        reject(new Error(stderr.trim() || t('install.loginFailed')));
       });
     });
   }
@@ -178,12 +179,12 @@ export class HarnessInstaller {
     if (!isNode) return { binaryPath };
     const nodePath = findOnPath('node') ??
       (process.env.ProgramFiles ? existingExecutable(path.join(process.env.ProgramFiles, 'nodejs', 'node.exe')) : undefined);
-    if (!nodePath) throw new Error('此 CLI 需要 Node.js。可以通过引擎面板安装应用管理的 CLI。');
+    if (!nodePath) throw new Error(t('install.nodeRequired'));
     return { binaryPath, nodePath };
   }
 
   async dispose(): Promise<void> {
-    this.active?.controller.abort(new Error('应用正在退出。'));
+    this.active?.controller.abort(new Error(t('install.appQuitting')));
     await Promise.allSettled([this.active?.promise, ...[...this.loginWindows.values()].map(killHarnessTree)]);
   }
 }

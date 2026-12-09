@@ -9,7 +9,9 @@ import {
 import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
-const INSTALL_HINT = 'PowerShell: irm https://antigravity.google/cli/install.ps1 | iex (安装后运行 agy 登录)';
+import { t } from '../../shared/i18n';
+
+const installHint = () => t('harness.agy.installHint');
 const TURN_TIMEOUT = 5 * 60_000;
 
 function findAgy(): string | undefined {
@@ -344,7 +346,7 @@ export class AntigravityAdapter implements HarnessAdapter {
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
     const binaryPath = this.managed?.()?.binaryPath ?? findAgy();
     const base = { id: this.id, name: this.name, shortName: this.shortName, binaryPath, checkedAt: Date.now() } as const;
-    if (!binaryPath) return { ...base, availability: 'missing', installHint: INSTALL_HINT, models: [] };
+    if (!binaryPath) return { ...base, availability: 'missing', installHint: installHint(), models: [] };
 
     const command = { file: binaryPath, args: [] };
     const timeout = options?.timeoutMs ?? 15_000;

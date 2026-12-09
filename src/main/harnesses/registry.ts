@@ -1,4 +1,5 @@
 import type { HarnessId, HarnessStatus } from '../../shared/types';
+import { getLocale } from '../../shared/i18n';
 import { AntigravityAdapter } from './agy-adapter';
 import { ClaudeAdapter } from './claude-adapter';
 import { CodexAdapter } from './codex-adapter';
@@ -11,7 +12,9 @@ import { WorkBuddyAdapter } from './workbuddy-adapter';
 
 export class HarnessRegistry {
   private readonly adapters: Map<HarnessId, HarnessAdapter>;
-  private readonly statuses = new Map<HarnessId, HarnessStatus>();
+  /** Probe results with the UI language they were produced in: names, descriptions, hints and
+   *  errors are localized, so a result from another language is stale. */
+  private readonly statuses = new Map<HarnessId, { status: HarnessStatus; locale: string }>();
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
 
   constructor(adapters?: HarnessAdapter[], managed?: (id: InstallableHarnessId) => ManagedHarness | undefined) {
@@ -54,11 +57,12 @@ export class HarnessRegistry {
       return this.probe(adapter, true);
     }
     const cached = this.statuses.get(id);
-    if (!forceRefresh && cached) return cached;
+    if (!forceRefresh && cached && cached.locale === getLocale()) return cached.status;
+    const locale = getLocale();
     const probe = Promise.resolve().then(() => adapter.probe({ forceRefresh })).catch((error): HarnessStatus => ({
       id, name, shortName, availability: 'error', models: [], error: String(error), checkedAt: Date.now(),
     })).then(status => {
-      this.statuses.set(id, status);
+      this.statuses.set(id, { status, locale });
       return status;
     }).finally(() => this.probes.delete(id));
     this.probes.set(id, probe);

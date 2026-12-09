@@ -1,5 +1,6 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { IPC_CHANNELS } from '../../shared/ipc';
+import { IPC_CHANNELS, type I18nInit } from '../../shared/ipc';
+import { setLocale } from '../../shared/i18n';
 import type { HumanGateDecision, SaveWorkflowInput } from '../../shared/workflow';
 import type { InstallableHarnessId } from '../../shared/harness-install';
 import type {
@@ -16,8 +17,10 @@ import { fetchCustomApiModels } from '../harnesses/custom-api-adapter';
 import type { HarnessInstaller } from '../harnesses/harness-installer';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
-import { ATTACHMENT_DIALOG_FILTERS, type AttachmentManager } from '../storage/attachments';
+import { attachmentDialogFilters, type AttachmentManager } from '../storage/attachments';
 import type { WorkflowStore } from '../storage/workflow-store';
+import { RELEASES_URL, type UpdateService } from '../updater';
+import type { UpdateState } from '../../shared/update';
 
 export function registerIpcHandlers(
   registry: HarnessRegistry,
@@ -25,7 +28,21 @@ export function registerIpcHandlers(
   attachments: AttachmentManager,
   installer: HarnessInstaller,
   workflowStore: WorkflowStore,
+  i18n: { init: () => I18nInit; packsDir: string },
+  updates: UpdateService,
 ): void {
+  ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, () => updates.getState());
+  ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, () => updates.check());
+  ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () => updates.install());
+  ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_RELEASES, () => shell.openExternal(RELEASES_URL));
+  ipcMain.handle(IPC_CHANNELS.I18N_INIT, () => i18n.init());
+  ipcMain.handle(IPC_CHANNELS.I18N_SET_LOCALE, (_event, locale: string) => {
+    if (typeof locale === 'string') setLocale(locale);
+  });
+  ipcMain.handle(IPC_CHANNELS.I18N_OPEN_PACKS_DIR, async () => {
+    const error = await shell.openPath(i18n.packsDir);
+    if (error) throw new Error(error);
+  });
   ipcMain.handle(IPC_CHANNELS.WORKFLOW_LIST, () => workflowStore.listPresets());
   ipcMain.handle(IPC_CHANNELS.WORKFLOW_SAVE, (_event, input: SaveWorkflowInput) => workflowStore.savePreset(input));
   ipcMain.handle(IPC_CHANNELS.WORKFLOW_DELETE, (_event, id: string) => ({ deleted: workflowStore.deletePreset(id) }));
@@ -134,7 +151,7 @@ export function registerIpcHandlers(
     const win = BrowserWindow.getFocusedWindow();
     const options: Electron.OpenDialogOptions = {
       properties: ['openFile', 'multiSelections'],
-      filters: ATTACHMENT_DIALOG_FILTERS,
+      filters: attachmentDialogFilters(),
     };
     const result = win
       ? await dialog.showOpenDialog(win, options)
@@ -157,6 +174,12 @@ export function registerIpcHandlers(
       await shell.openPath(filePath);
     }
   });
+}
+
+export function broadcastUpdateState(state: UpdateState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.UPDATE_STATE, state);
+  }
 }
 
 export function broadcastStreamEvent(event: ParliamentStreamEvent): void {
