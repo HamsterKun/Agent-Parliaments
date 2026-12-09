@@ -39,6 +39,7 @@ import type {
 import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
+import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
 
@@ -248,12 +249,10 @@ const MessageRow: React.FC<{
   return (
     <article className="group py-5 border-b border-zinc-100/90 last:border-b-0">
       <div className="flex items-start gap-3.5">
-        {/* Official Brand Logo Avatar */}
-        <HarnessLogo
-          harnessId={msg.harnessId ?? 'custom-api'}
-          size="md"
-          className={`mt-0.5 transition-shadow ${msg.streaming ? 'ring-2 ring-emerald-500/25' : ''}`}
-        />
+        {/* Official Brand Logo Avatar; a halo orbits it while the seat is still producing output */}
+        <span className={`relative mt-0.5 flex shrink-0 rounded-[10px] ${msg.streaming ? 'live-halo' : ''}`}>
+          <HarnessLogo harnessId={msg.harnessId ?? 'custom-api'} size="md" />
+        </span>
 
         <div className="min-w-0 flex-1 space-y-2.5">
           {/* Meta Header */}
@@ -510,6 +509,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const unconfiguredCustomApi = session.members.find(
     (m) => m.harnessId === 'custom-api' && (!m.apiConfig?.baseUrl?.trim() || !m.modelId?.trim()),
   );
+  const toolbarHintShown = session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi));
 
   const handleTitleCommit = async () => {
     setEditingTitle(false);
@@ -828,22 +828,21 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           {session.messages.length === 0 ? (
             /* Airy Empty Chamber Canvas (inspired by Codex Desktop) */
             <div className="py-12 flex flex-col items-center text-center anim-rise-in">
-              <div className="flex items-center -space-x-1.5 mb-5">
+              <DockStack className="mb-5" restOverlap={-8} interactive={false}>
                 {session.members.map((m) => (
                   <HarnessLogo
                     key={m.id}
                     harnessId={m.harnessId}
-                    size="lg"
-                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(15,23,42,0.12)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
+                    size="xl"
                   />
                 ))}
                 {Array.from({ length: Math.max(0, 2 - session.members.length) }).map((_, idx) => (
                   <div
                     key={`placeholder-${idx}`}
                     title="待添加议会成员"
-                    className="w-11 h-11 rounded-2xl border-[1.5px] border-dashed border-zinc-300/90 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center ring-[2.5px] ring-white shrink-0 select-none"
+                    className="w-14 h-14 rounded-[19px] border-[1.5px] border-dashed border-zinc-300/90 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center shrink-0 select-none"
                   >
-                    <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6" aria-hidden="true">
                       <path
                         d="M9.5 9.25a2.75 2.75 0 0 1 5.25 1.1c0 1.65-2.25 2.15-2.25 3.65"
                         stroke="currentColor"
@@ -855,7 +854,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                     </svg>
                   </div>
                 ))}
-              </div>
+              </DockStack>
 
               <h3 className="text-[25px] font-semibold tracking-[-0.026em] text-zinc-950">
                 我们要一起打磨什么？
@@ -863,26 +862,6 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <p className="text-[13.5px] text-zinc-500 max-w-lg mt-2.5 leading-[1.7]">
                 直接在下方聊天框布置议题或项目目标，各席位 Agent 将独立盲写、交叉评审并共识表决，全员无异议后由主持 Agent 自动交付。
               </p>
-
-              {/* Seated Member Preview Pills */}
-              {session.members.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
-                  {session.members.map((m) => (
-                    <div
-                      key={m.id}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full surface-card text-xs"
-                    >
-                      <HarnessLogo harnessId={m.harnessId} size="xs" />
-                      {m.isModerator && <Crown className="w-3 h-3 text-amber-600" />}
-                      <span className="text-zinc-900 font-medium">{m.displayName}</span>
-                      <span className="text-[11px] kbd-meta text-zinc-400">
-                        {m.modelId || '待配置模型'}
-                        {m.harnessId !== 'custom-api' ? ` · ${EFFORT_SHORT[m.effort]}` : ''}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
 
               {/* Starter Prompt Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full mt-9 text-left">
@@ -1054,6 +1033,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
           />
 
+          {/* Toolbar adapts to the composer's own width (container queries), not the window's:
+              ≤46rem chip labels collapse to icons, ≤29rem the send button collapses to an icon too. */}
+          <div className="@container">
           <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
@@ -1070,10 +1052,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || '选择工作区目录'}
-                className="chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer min-w-0"
+                aria-label={`工作区 · ${formatShortPath(session.workspaceDir)}`}
+                className="chip h-7 inline-flex items-center justify-center gap-1.5 px-2.5 @max-[46rem]:w-7 @max-[46rem]:px-0 rounded-lg text-[11.5px] font-medium cursor-pointer min-w-0 shrink-0"
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
-                <span className="max-w-[160px] truncate">
+                <span className="max-w-[160px] truncate @max-[46rem]:hidden">
                   {formatShortPath(session.workspaceDir)}
                 </span>
               </button>
@@ -1085,36 +1068,42 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 className="chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums cursor-pointer shrink-0"
               >
                 <Repeat className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
-                <span>{usesGraph ? `回环上限 ${session.maxRounds} 次` : `上限 ${session.maxRounds} 轮`}</span>
+                <span className="@max-[46rem]:hidden">{usesGraph ? `回环上限 ${session.maxRounds} 次` : `上限 ${session.maxRounds} 轮`}</span>
+                <span className="hidden @max-[46rem]:inline">{usesGraph ? `${session.maxRounds} 次` : `${session.maxRounds} 轮`}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowCriteria((v) => !v)}
-                className={`chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer shrink-0 ${
+                title="验收标准"
+                aria-pressed={showCriteria}
+                className={`chip h-7 inline-flex items-center justify-center gap-1.5 px-2.5 @max-[46rem]:w-7 @max-[46rem]:px-0 rounded-lg text-[11.5px] font-medium cursor-pointer shrink-0 ${
                   showCriteria ? 'chip-active' : ''
                 }`}
               >
                 <Target className={`w-3.5 h-3.5 shrink-0 ${showCriteria ? 'text-white/80' : 'text-zinc-400'}`} />
-                <span>验收标准</span>
+                <span className="@max-[46rem]:hidden">验收标准</span>
               </button>
               <WorkflowPresetPicker session={session} disabled={isRunning} />
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="ml-auto flex items-center gap-2 shrink-0">
               {session.phase === 'idle' && !rosterReady && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap">
+                <span
+                  title="请在右侧议会席位中至少添加 2 位成员后再开议"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
+                >
                   <Sparkles className="w-3 h-3 shrink-0" />
-                  请至少添加 2 位成员
+                  需 2 位成员
                 </span>
               )}
               {session.phase === 'idle' && rosterReady && unconfiguredCustomApi && (
                 <span
                   title={`请先在右侧完善「${unconfiguredCustomApi.displayName}」的 API 与模型`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
-                  请完善 API 与模型
+                  待完善 API
                 </span>
               )}
               <button
@@ -1126,12 +1115,16 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   stagingFiles ||
                   (session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi)))
                 }
-                className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer disabled:cursor-not-allowed"
+                title={sending ? '发送中...' : sendLabel}
+                aria-label={sending ? '发送中...' : sendLabel}
+                className={`btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 ${toolbarHintShown ? '@max-[29rem]:px-2' : ''} rounded-xl text-xs font-medium cursor-pointer disabled:cursor-not-allowed`}
               >
-                <span>{sending ? '发送中...' : sendLabel}</span>
+                {/* Only the narrowest toolbar with a hint pill needs the send label folded away */}
+                <span className={toolbarHintShown ? '@max-[29rem]:hidden' : undefined}>{sending ? '发送中...' : sendLabel}</span>
                 <ArrowUp className="w-3.5 h-3.5 stroke-[2.2]" />
               </button>
             </div>
+          </div>
           </div>
         </div>
       </div>

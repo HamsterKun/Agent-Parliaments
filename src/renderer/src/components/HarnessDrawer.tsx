@@ -37,6 +37,16 @@ export const HarnessDrawer: React.FC = () => {
     return () => { current = false; };
   }, [harnessDrawerOpen]);
 
+  // Esc closes the drawer (the install/login dialog on top of it handles its own Esc first)
+  useEffect(() => {
+    if (!harnessDrawerOpen || dialog) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setHarnessDrawerOpen(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [harnessDrawerOpen, dialog, setHarnessDrawerOpen]);
+
   if (!harnessDrawerOpen) return null;
 
   return (

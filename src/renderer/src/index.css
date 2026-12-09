@@ -3,6 +3,11 @@
 @theme {
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", "Cascadia Code", Consolas, monospace;
+
+  /* Muted text tone: a touch deeper than stock zinc-400 so 10–11px meta text,
+     section labels and secondary icons stay legible on the #F4F5F7 chrome and on white
+     (~2.6:1 → ~3.1:1 on white). Placeholders keep the lighter #a1a1aa. */
+  --color-zinc-400: oklch(66% 0.015 286.067);
 }
 
 :root {
@@ -16,41 +21,83 @@
   --shadow-card:
     0 0 0 1px rgba(15, 23, 42, 0.06),
     0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover:
+    0 0 0 1px rgba(15, 23, 42, 0.11),
+    0 3px 10px -4px rgba(15, 23, 42, 0.1);
   --shadow-float:
     0 0 0 1px rgba(15, 23, 42, 0.06),
     0 12px 32px -12px rgba(15, 23, 42, 0.18),
     0 4px 10px -4px rgba(15, 23, 42, 0.06);
+
+  /* Focus language: keyboard focus on controls = accent outline; text fields = ink border + soft halo */
+  --focus-ring: rgba(37, 99, 235, 0.55);
+  --field-focus-border: rgba(24, 24, 27, 0.34);
+  --field-focus-halo: 0 0 0 3px rgba(24, 24, 27, 0.07);
+
+  --scrollbar-thumb: rgba(15, 23, 42, 0.14);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
 }
 
 @layer base {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(15, 23, 42, 0.12) transparent;
+  /* Electron/Chromium ≥121 lets the standard `scrollbar-width` override every
+     ::-webkit-scrollbar rule (which brought back the OS arrow buttons), so the standard
+     properties are only applied where the webkit pseudo-elements are unsupported. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
   }
 
   *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
   }
 
-  *::-webkit-scrollbar-track {
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
     background: transparent;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   *::-webkit-scrollbar-thumb {
-    background: rgba(15, 23, 42, 0.12);
+    background: var(--scrollbar-thumb);
     border-radius: 999px;
-    border: 2px solid transparent;
+    border: 3px solid transparent;
     background-clip: padding-box;
+    min-height: 32px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: rgba(15, 23, 42, 0.24);
+    background: var(--scrollbar-thumb-hover);
+    border-width: 2px;
     background-clip: padding-box;
   }
 
-  *::-webkit-scrollbar-corner {
-    background: transparent;
+  *::-webkit-scrollbar-thumb:active {
+    background: rgba(15, 23, 42, 0.36);
+    border-width: 2px;
+    background-clip: padding-box;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  img,
+  svg {
+    -webkit-user-drag: none;
   }
 
   body {
@@ -81,10 +128,21 @@
 
   button:focus-visible,
   [role="button"]:focus-visible,
-  a:focus-visible {
-    outline: 2px solid rgba(37, 99, 235, 0.55);
+  [role="tab"]:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible,
+  summary:focus-visible,
+  a:focus-visible,
+  input[type="checkbox"]:focus-visible,
+  input[type="radio"]:focus-visible {
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
+}
+
+/* Disabled controls stop advertising a click target (utilities often add cursor-pointer) */
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: default;
 }
 
 /* ---------- Unlayered refinements (intentionally win over utilities) ---------- */
@@ -113,8 +171,22 @@ select:not([multiple]):disabled {
     background-color 0.15s ease;
 }
 
+:is(input:not([type="checkbox"]):not([type="radio"]), textarea, select)[class*="border"]:hover:not(:focus):not(:disabled):not([readonly]) {
+  border-color: rgba(24, 24, 27, 0.2);
+}
+
 :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select)[class*="border"]:focus {
-  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.06);
+  border-color: var(--field-focus-border);
+  box-shadow: var(--field-focus-halo);
+}
+
+:is(input:not([type="checkbox"]):not([type="radio"]), textarea)[readonly][class*="border"]:focus {
+  box-shadow: none;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #18181b;
 }
 
 input[type="number"]::-webkit-inner-spin-button {
@@ -162,6 +234,63 @@ input[type="number"]::-webkit-inner-spin-button {
 .anim-pop-in { animation: ap-pop-in 0.2s var(--ease-out) both; }
 .anim-slide-in-right { animation: ap-slide-in-right 0.28s var(--ease-out) both; }
 .live-dot { animation: ap-live-ring 1.8s ease-in-out infinite; }
+
+/* Orbiting halo around a seat's avatar while it is producing output. A registered angle drives
+   the conic gradient, so only the light travels around the rounded border; the box never rotates.
+   ::before is the crisp 2px arc, ::after a blurred copy for the glow. */
+@property --halo-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes ap-halo-orbit {
+  to { --halo-angle: 360deg; }
+}
+
+.live-halo {
+  isolation: isolate; /* keeps the blurred ::after (z-index -1) behind the logo but above the page */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-halo::before,
+  .live-halo::after {
+    animation: none !important;
+  }
+}
+
+.live-halo::before,
+.live-halo::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 13px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--halo-angle),
+    rgba(16, 185, 129, 0) 0deg,
+    rgba(16, 185, 129, 0.12) 120deg,
+    rgba(52, 211, 153, 0.75) 250deg,
+    #10b981 300deg,
+    rgba(16, 185, 129, 0) 360deg
+  );
+  animation: ap-halo-orbit 1.6s linear infinite;
+}
+
+.live-halo::before {
+  padding: 2px;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.live-halo::after {
+  z-index: -1;
+  filter: blur(6px);
+  opacity: 0.55;
+}
 
 /* ---------- Surfaces & controls ---------- */
 
@@ -253,6 +382,19 @@ input[type="number"]::-webkit-inner-spin-button {
     0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
+.btn-secondary:active:not(:disabled) {
+  background: #f4f4f5;
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.06),
+    0 0 0 1px rgba(15, 23, 42, 0.14);
+}
+
+.btn-secondary:disabled {
+  color: #a1a1aa;
+  background: #fafafa;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
 .chip {
   color: #52525b;
   background: #ffffff;
@@ -269,11 +411,29 @@ input[type="number"]::-webkit-inner-spin-button {
   box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.15);
 }
 
+.chip:active:not(:disabled) {
+  background: #f1f1f3;
+}
+
 .chip-active,
-.chip-active:hover:not(:disabled) {
+.chip-active:hover:not(:disabled),
+.chip-active:active:not(:disabled) {
   color: #ffffff;
   background: #18181b;
   box-shadow: inset 0 0 0 1px #18181b;
+}
+
+/* ---------- Loading placeholders ---------- */
+
+@keyframes ap-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #eeeff2 25%, #f7f7f9 50%, #eeeff2 75%);
+  background-size: 200% 100%;
+  animation: ap-shimmer 1.4s ease-in-out infinite;
 }
 
 .composer-dock {
@@ -322,6 +482,36 @@ input[type="number"]::-webkit-inner-spin-button {
   box-shadow:
     0 0 0 1px rgba(15, 23, 42, 0.06),
     0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Dock magnifier (DockStack.tsx). Items sit on a fixed baseline and grow upward; width changes
+   push neighbours apart. Short transitions smooth the per-frame cursor tracking; fanning out and
+   back to the overlapping rest stack eases a little slower. */
+.dock-stack {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.dock-item {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+  transition:
+    width 0.16s var(--ease-out),
+    margin-left 0.3s var(--ease-out);
+}
+
+.dock-item-face {
+  display: flex;
+  flex-shrink: 0;
+  border-radius: 19px;
+  transform-origin: 50% 100%;
+  transition:
+    transform 0.16s var(--ease-out),
+    box-shadow 0.16s var(--ease-out);
 }
 
 .kbd-meta {
@@ -384,8 +574,44 @@ input[type="number"]::-webkit-inner-spin-button {
   background: #f4f4f5;
 }
 
+.workflow-canvas .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+.workflow-canvas .react-flow__controls-button svg {
+  max-width: 11px;
+  max-height: 11px;
+}
+
+.workflow-canvas .react-flow__minimap svg {
+  display: block;
+}
+
 .workflow-canvas .react-flow__minimap-mask {
-  fill: rgb(244 245 247 / 0.7);
+  fill: rgb(244 245 247 / 0.62);
+  stroke: rgba(15, 23, 42, 0.14);
+  stroke-width: 1;
+}
+
+.workflow-canvas .react-flow__edge.selected .react-flow__edge-path,
+.workflow-canvas .react-flow__edge:focus-visible .react-flow__edge-path {
+  filter: drop-shadow(0 0 3px rgb(24 24 27 / 0.18));
+}
+
+.workflow-canvas .react-flow__node:focus-visible {
+  outline: none;
+}
+
+.workflow-canvas .react-flow__node:focus-visible > div {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.workflow-canvas .react-flow__selection,
+.workflow-canvas .react-flow__nodesselection-rect {
+  background: rgb(37 99 235 / 0.05);
+  border: 1px solid rgb(37 99 235 / 0.35);
+  border-radius: 6px;
 }
 
 /* ---------- Markdown ---------- */

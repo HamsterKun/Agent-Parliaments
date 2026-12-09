@@ -1,6 +1,6 @@
 {
   "name": "agent-parliaments",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Local multi-agent harness council desktop app (Antigravity, Codex, Claude Code, DeepSeek Harness, WorkBuddy, Custom API)",
   "main": "./out/main/index.js",
   "author": "Agent Parliaments",

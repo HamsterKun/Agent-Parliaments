@@ -3,7 +3,7 @@ import type { HarnessId } from '@shared/types';
 
 interface HarnessLogoProps {
   harnessId: HarnessId;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }
 
@@ -12,6 +12,7 @@ const BOX_SIZE = {
   sm: 'w-6 h-6 rounded-lg',
   md: 'w-8 h-8 rounded-[10px]',
   lg: 'w-11 h-11 rounded-2xl',
+  xl: 'w-14 h-14 rounded-[19px]',
 } as const;
 
 const ICON_SIZE = {
@@ -19,6 +20,7 @@ const ICON_SIZE = {
   sm: 'w-3.5 h-3.5',
   md: 'w-[18px] h-[18px]',
   lg: 'w-6 h-6',
+  xl: 'w-[30px] h-[30px]',
 } as const;
 
 /** Official OpenAI / Codex hexagonal blossom knot */

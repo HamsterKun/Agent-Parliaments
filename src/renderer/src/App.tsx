@@ -6,6 +6,7 @@ import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { HarnessDrawer } from './components/HarnessDrawer';
 import { HarnessLogo } from './components/HarnessLogo';
+import { DockStack } from './components/DockStack';
 import { AppLogo } from './components/AppLogo';
 import { WorkflowEditor } from './components/workflow/WorkflowEditor';
 
@@ -19,6 +20,7 @@ export const App: React.FC = () => {
     loadInitialData,
     createSession,
     setError,
+    harnessDrawerOpen,
     setHarnessDrawerOpen,
   } = useParliamentStore();
 
@@ -75,11 +77,16 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-1 app-no-drag">
           <button
             type="button"
-            onClick={() => setHarnessDrawerOpen(true)}
-            title="本地 Harness 引擎状态"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.045] transition-colors cursor-pointer"
+            onClick={() => setHarnessDrawerOpen(!harnessDrawerOpen)}
+            aria-pressed={harnessDrawerOpen}
+            title={harnessDrawerOpen ? '收起引擎面板（Esc）' : '本地 Harness 引擎状态'}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
+              harnessDrawerOpen
+                ? 'bg-white text-zinc-950 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)]'
+                : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.045]'
+            }`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500" />
+            <SlidersHorizontal className={`w-3.5 h-3.5 ${harnessDrawerOpen ? 'text-zinc-900' : 'text-zinc-500'}`} />
             <span>引擎</span>
           </button>
           {activeSession && (
@@ -131,33 +138,28 @@ export const App: React.FC = () => {
             /* Home / New Chamber Start Page — always reachable via "新建讨论组" */
             <main className="relative flex-1 flex flex-col items-center justify-center p-10 text-center hero-backdrop overflow-hidden">
               <div className="relative z-10 w-full flex flex-col items-center anim-rise-in">
-                <div className="flex items-center -space-x-2 mb-6">
+                <DockStack className="mb-6">
                   <HarnessLogo
                     harnessId="antigravity"
-                    size="lg"
-                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(15,23,42,0.12)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
+                    size="xl"
                   />
                   <HarnessLogo
                     harnessId="codex"
-                    size="lg"
-                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(15,23,42,0.12)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
+                    size="xl"
                   />
                   <HarnessLogo
                     harnessId="claude"
-                    size="lg"
-                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(217,119,87,0.18)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
+                    size="xl"
                   />
                   <HarnessLogo
                     harnessId="deepseek"
-                    size="lg"
-                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(77,107,254,0.18)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
+                    size="xl"
                   />
                   <HarnessLogo
                     harnessId="workbuddy"
-                    size="lg"
-                    className="ring-[2.5px] ring-white shadow-[0_4px_12px_-3px_rgba(14,199,168,0.18)] transition-transform duration-200 hover:-translate-y-0.5 hover:z-10"
+                    size="xl"
                   />
-                </div>
+                </DockStack>
 
                 <h2 className="text-[27px] font-semibold tracking-[-0.028em] text-zinc-950">
                   召集你的 Agent 议会

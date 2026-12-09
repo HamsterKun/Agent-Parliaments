@@ -4,7 +4,7 @@ import {
   Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow,
   type Connection, type NodeChange, type NodePositionChange, type OnNodeDrag, type OnNodesChange,
 } from '@xyflow/react';
-import { CheckCircle2, CircleAlert, Copy, LayoutPanelTop, LockKeyhole, Plus, Save, Trash2 } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Copy, LayoutPanelTop, LockKeyhole, PanelLeftClose, PanelLeftOpen, Plus, Save, Trash2 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import {
   DEFAULT_WORKFLOW_ID, validateWorkflowPreset, WORKFLOW_COLUMN_STEP, WORKFLOW_NODE_CATALOG,
@@ -24,6 +24,7 @@ import { categoryStyle, nodeIcons, workflowButton, workflowField, workflowIconBa
 const nodeTypes = { workflow: WorkflowNodeCard };
 const edgeTypes = { workflow: WorkflowEdgeLine };
 const dragType = 'application/x-parliament-workflow-node';
+const paletteCollapsedKey = 'ap.workflow.paletteCollapsed';
 const edgeColors = { default: '#94A3B8', approved: '#10B981', rejected: '#F59E0B' };
 const fitOptions = { padding: '24px', maxZoom: 1 } as const;
 const blank = (): WorkflowPreset => ({
@@ -83,6 +84,11 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const [paletteCollapsed, setPaletteCollapsed] = useState(() => localStorage.getItem(paletteCollapsedKey) === '1');
+  const togglePalette = () => setPaletteCollapsed(collapsed => {
+    localStorage.setItem(paletteCollapsedKey, collapsed ? '0' : '1');
+    return !collapsed;
+  });
   const dirty = draft !== savedDraft;
   const readOnly = draft.isBuiltIn;
   const locked = readOnly || busy;
@@ -471,34 +477,56 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
           notice.error ? 'border-rose-200/90 bg-rose-50/95 text-rose-700' : 'border-emerald-200/90 bg-emerald-50/95 text-emerald-700'
         }`}>{notice.text}</div>}
       <div className="flex min-h-0 flex-1">
-        <aside className="w-40 xl:w-56 shrink-0 space-y-4 overflow-y-auto border-r border-zinc-100/90 bg-[#FAFAFB] p-3" aria-label="节点积木">
-          {Object.entries(categoryStyle).map(([category, style]) => (
-            <div key={category}>
-              <h2 className="mb-1.5 flex items-center gap-1.5 px-1 text-[10.5px] font-semibold tracking-[0.02em] text-zinc-400">
-                <span className={`h-1.5 w-1.5 rounded-full ${style.accent}`} />{style.title}
-              </h2>
-              <div className="space-y-1.5">
-                {WORKFLOW_NODE_CATALOG.filter(node => node.category === category).map(node => {
-                  const Icon = nodeIcons[node.type];
-                  return (
-                    <button key={node.type} type="button" disabled={locked} draggable={!locked}
-                      onDragStart={event => {
-                        event.dataTransfer.setData(dragType, node.type);
-                        event.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onClick={() => addNode(node.type)}
-                      className="surface-card flex w-full cursor-grab items-center gap-2.5 rounded-xl p-2 text-left transition-all duration-150 enabled:hover:-translate-y-px enabled:hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_4px_12px_-6px_rgba(15,23,42,0.12)] active:cursor-grabbing disabled:cursor-default disabled:opacity-75">
-                      <span className={`${workflowIconBadge} ${style.icon}`}><Icon size={14} /></span>
-                      <span className="min-w-0">
-                        <span className="block text-[12px] font-medium text-zinc-900">{node.title}</span>
-                        <span className="block truncate text-[10px] text-zinc-400" title={node.shortDesc}>{node.shortDesc}</span>
-                      </span>
-                    </button>
-                  );
-                })}
+        <aside aria-label="节点积木"
+          onTransitionEnd={event => {
+            if (event.target === event.currentTarget && event.propertyName === 'width') void flow.fitView({ ...fitOptions, duration: 220 });
+          }}
+          className={`shrink-0 overflow-x-hidden overflow-y-auto border-r border-zinc-100/90 bg-[#FAFAFB] transition-[width] duration-200 ease-[var(--ease-out)] ${
+            paletteCollapsed ? 'w-14 px-2 py-2.5' : 'w-40 xl:w-56 px-3 py-2.5'
+          }`}>
+          <div className={`mb-2 flex items-center ${paletteCollapsed ? 'justify-center' : 'justify-between pl-1'}`}>
+            {!paletteCollapsed && <span className="whitespace-nowrap text-[11px] font-medium text-zinc-500">节点积木</span>}
+            <button type="button" onClick={togglePalette} aria-expanded={!paletteCollapsed}
+              title={paletteCollapsed ? '展开积木栏' : '折叠积木栏，腾出画布空间'}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-800 cursor-pointer">
+              {paletteCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            </button>
+          </div>
+          <div className={paletteCollapsed ? 'space-y-2.5' : 'space-y-4'}>
+            {Object.entries(categoryStyle).map(([category, style], index) => (
+              <div key={category}>
+                {paletteCollapsed
+                  ? index > 0 && <div className="mx-auto mb-2.5 h-px w-6 bg-zinc-200/90" aria-hidden="true" />
+                  : <h2 className="mb-1.5 flex items-center gap-1.5 whitespace-nowrap px-1 text-[10.5px] font-semibold tracking-[0.02em] text-zinc-400">
+                      <span className={`h-1.5 w-1.5 rounded-full ${style.accent}`} />{style.title}
+                    </h2>}
+                <div className={paletteCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1.5'}>
+                  {WORKFLOW_NODE_CATALOG.filter(node => node.category === category).map(node => {
+                    const Icon = nodeIcons[node.type];
+                    return (
+                      <button key={node.type} type="button" disabled={locked} draggable={!locked}
+                        aria-label={paletteCollapsed ? `${node.title}：${node.shortDesc}` : undefined}
+                        title={paletteCollapsed ? `${style.title} · ${node.title}\n${node.shortDesc}` : undefined}
+                        onDragStart={event => {
+                          event.dataTransfer.setData(dragType, node.type);
+                          event.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        onClick={() => addNode(node.type)}
+                        className={`surface-card flex cursor-grab items-center rounded-xl text-left transition-all duration-150 enabled:hover:-translate-y-px enabled:hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_4px_12px_-6px_rgba(15,23,42,0.12)] active:cursor-grabbing disabled:cursor-default disabled:opacity-75 ${
+                          paletteCollapsed ? 'justify-center p-1.5' : 'w-full gap-2.5 p-2'
+                        }`}>
+                        <span className={`${workflowIconBadge} ${style.icon}`}><Icon size={14} /></span>
+                        {!paletteCollapsed && <span className="min-w-0">
+                          <span className="block truncate text-[12px] font-medium text-zinc-900">{node.title}</span>
+                          <span className="block truncate text-[10px] text-zinc-400" title={node.shortDesc}>{node.shortDesc}</span>
+                        </span>}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </aside>
         <div className="workflow-canvas relative min-w-0 flex-1 bg-[#fafafb]" onDrop={drop} onDragOver={event => {
           if (!locked && event.dataTransfer.types.includes(dragType)) {

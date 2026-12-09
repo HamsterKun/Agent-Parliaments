@@ -42,9 +42,10 @@ export function WorkflowPresetPicker({ session, disabled }: { session: Parliamen
     <div className="relative min-w-0 shrink" ref={picker}>
       <button type="button" title={title} aria-label={`流程预设 · ${current.name}`} aria-expanded={open} ref={trigger}
         disabled={disabled} onClick={() => setOpen(value => !value)}
-        className="chip flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium cursor-pointer disabled:cursor-default disabled:opacity-60">
+        className="chip flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2.5 @max-[46rem]:gap-1 @max-[46rem]:px-2 text-[11.5px] font-medium cursor-pointer disabled:cursor-default disabled:opacity-60">
         <Workflow className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        <span className="truncate">{current.name}</span>
+        {/* Label collapses with the rest of the composer toolbar (container query on the toolbar) */}
+        <span className="truncate @max-[46rem]:hidden">{current.name}</span>
         <ChevronDown className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && !disabled && (

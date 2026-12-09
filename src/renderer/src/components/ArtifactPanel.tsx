@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -33,6 +33,7 @@ import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, HARNESS_VISUAL, ROLE_PRESETS } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
+import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 
 interface ArtifactPanelProps {
   session: ParliamentSession;
@@ -321,6 +322,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
   const [tab, setTab] = useState<'members' | 'deliverable'>('members');
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  // Removing a seat drops its model / role / API settings, so it asks first
+  const [pendingRemoval, setPendingRemoval] = useState<MemberConfig | null>(null);
+  const cancelRemoval = useCallback(() => setPendingRemoval(null), []);
   const [customModelsByMember, setCustomModelsByMember] = useState<Record<string, ModelInfo[]>>({});
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -600,7 +604,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 return (
                   <div
                     key={member.id}
-                    className={`rounded-xl bg-white transition-all duration-150 ${
+                    className={`flow-root rounded-xl bg-white transition-all duration-150 ${
                       liveState
                         ? 'shadow-[0_0_0_1px_rgba(16,185,129,0.45),0_0_0_4px_rgba(16,185,129,0.08),0_2px_8px_-2px_rgba(15,23,42,0.06)]'
                         : customApiIncomplete
@@ -928,7 +932,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => void handleRemoveMember(member.id)}
+                              onClick={() => setPendingRemoval(member)}
                               className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1012,6 +1016,27 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             )}
           </div>
         </div>
+      )}
+
+      {pendingRemoval && (
+        <WorkflowConfirmDialog
+          dialog={{
+            title: `移除席位「${pendingRemoval.displayName}」？`,
+            description: `${
+              pendingRemoval.isModerator ? '它是当前的主持席位，移除后请重新指定主持。' : ''
+            }该席位的模型、思考档位与角色设定${
+              pendingRemoval.harnessId === 'custom-api' ? '，以及 API 地址、密钥和模型配置' : ''
+            }都会一并清除，之后可以重新添加。`,
+            confirmLabel: '移除席位',
+            destructive: true,
+            onConfirm: () => {
+              const memberId = pendingRemoval.id;
+              setPendingRemoval(null);
+              void handleRemoveMember(memberId);
+            },
+          }}
+          onCancel={cancelRemoval}
+        />
       )}
     </aside>
   );

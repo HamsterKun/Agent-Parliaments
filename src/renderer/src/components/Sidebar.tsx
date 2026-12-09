@@ -1,14 +1,23 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, SquarePen, Trash2, Workflow } from 'lucide-react';
 import type { ParliamentSession } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
 import { AVAILABILITY_DOT, PHASE_VISUAL } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
+import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 
 const VISIBLE_ENGINES = 4;
 const DRAG_THRESHOLD = 4;
+/** Velocity older than this at release (the pointer stopped before letting go) no longer counts */
 const FLICK_WINDOW_MS = 100;
-const MOMENTUM_MS = 120;
+/** Friction time constant of the free glide: velocity decays as e^(-t/τ), so travel ≈ v₀·τ */
+const GLIDE_TAU_MS = 325;
+/** Glide stops once it slows below this speed (px/ms) */
+const GLIDE_MIN_SPEED = 0.02;
+/** Accumulated wheel delta that counts as one notch (a mouse notch is ~100) */
+const WHEEL_NOTCH = 40;
+/** Duration of the eased one-slot step a wheel notch triggers */
+const WHEEL_STEP_MS = 220;
 
 interface EngineDrag {
   pointerId: number;
@@ -40,7 +49,12 @@ export const Sidebar: React.FC = () => {
   const engineDrag = useRef<EngineDrag | null>(null);
   const engineAnimation = useRef(0);
   const movedEngineStrip = useRef(false);
+  const wheelTarget = useRef<number | null>(null);
+  const wheelCarry = useRef(0);
   const canScrollEngines = harnesses.length > VISIBLE_ENGINES;
+  // Deleting a chamber is irreversible (transcript, votes, deliverable), so it always asks first
+  const [pendingDelete, setPendingDelete] = useState<ParliamentSession | null>(null);
+  const cancelDelete = useCallback(() => setPendingDelete(null), []);
 
   useEffect(() => () => cancelAnimationFrame(engineAnimation.current), []);
 
@@ -50,6 +64,7 @@ export const Sidebar: React.FC = () => {
     const strip = engineStrip.current;
     if (event.pointerType !== 'mouse' || !canScrollEngines || !strip || strip.scrollWidth <= strip.clientWidth) return;
     cancelAnimationFrame(engineAnimation.current);
+    wheelTarget.current = null;
     engineDrag.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -83,41 +98,68 @@ export const Sidebar: React.FC = () => {
     if (!drag || drag.pointerId !== event.pointerId) return;
     engineDrag.current = null;
     const strip = engineStrip.current;
-    if (!strip) return;
-    const slot = strip.clientWidth / VISIBLE_ENGINES;
-    if (!slot) return;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const freshness = Math.max(0, 1 - (event.timeStamp - drag.lastTime) / FLICK_WINDOW_MS);
-    const shouldGlide = movedEngineStrip.current && !reducedMotion && event.type === 'pointerup';
-    const momentum = shouldGlide ? drag.velocity * MOMENTUM_MS * freshness : 0;
-    const glide = Math.max(-2 * slot, Math.min(2 * slot, momentum));
-    const start = strip.scrollLeft;
-    const snapped = Math.round((start + glide) / slot) * slot;
-    const target = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, snapped));
-    const distance = target - start;
-    if (reducedMotion || Math.abs(distance) < 1) {
-      strip.scrollLeft = target;
-      return;
-    }
+    if (!strip || !movedEngineStrip.current || event.type !== 'pointerup') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const duration = Math.max(160, Math.min(380, Math.abs(distance) * 3));
-    const began = performance.now();
-    const glideToTarget = (now: number) => {
-      const progress = Math.min(Math.max(0, now - began) / duration, 1);
-      strip.scrollLeft = start + distance * (1 - (1 - progress) ** 3);
-      if (progress < 1) engineAnimation.current = requestAnimationFrame(glideToTarget);
+    // Free inertial glide, no snapping: keep the release velocity and let friction bring it to rest.
+    const freshness = Math.max(0, 1 - (event.timeStamp - drag.lastTime) / FLICK_WINDOW_MS);
+    let velocity = drag.velocity * freshness;
+    if (Math.abs(velocity) < GLIDE_MIN_SPEED) return;
+    let position = strip.scrollLeft;
+    let last = performance.now();
+    const glide = (now: number) => {
+      const dt = Math.min(32, now - last);
+      last = now;
+      const maxScroll = strip.scrollWidth - strip.clientWidth;
+      position = Math.max(0, Math.min(maxScroll, position + velocity * dt));
+      strip.scrollLeft = position;
+      velocity *= Math.exp(-dt / GLIDE_TAU_MS);
+      const atEdge = position <= 0 || position >= maxScroll;
+      if (!atEdge && Math.abs(velocity) >= GLIDE_MIN_SPEED) {
+        engineAnimation.current = requestAnimationFrame(glide);
+      }
     };
-    engineAnimation.current = requestAnimationFrame(glideToTarget);
+    engineAnimation.current = requestAnimationFrame(glide);
   };
 
-  const navigateEngines = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    const strip = engineStrip.current;
-    if (!canScrollEngines || !strip || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
-    event.preventDefault();
+  const glideEnginesTo = (strip: HTMLDivElement, target: number) => {
     cancelAnimationFrame(engineAnimation.current);
+    const start = strip.scrollLeft;
+    const distance = target - start;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(distance) < 1) {
+      strip.scrollLeft = target;
+      wheelTarget.current = null;
+      return;
+    }
+    const began = performance.now();
+    const step = (now: number) => {
+      const progress = Math.min(Math.max(0, now - began) / WHEEL_STEP_MS, 1);
+      strip.scrollLeft = start + distance * (1 - (1 - progress) ** 3);
+      if (progress < 1) engineAnimation.current = requestAnimationFrame(step);
+      else wheelTarget.current = null;
+    };
+    engineAnimation.current = requestAnimationFrame(step);
+  };
+
+  // Wheel moves one engine slot per notch. Small trackpad deltas accumulate until they add up to a notch.
+  const wheelEngines = (event: React.WheelEvent<HTMLButtonElement>) => {
+    const strip = engineStrip.current;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!canScrollEngines || !strip || !delta || engineDrag.current) return;
+    if (Math.sign(delta) !== Math.sign(wheelCarry.current)) wheelCarry.current = 0;
+    wheelCarry.current += delta;
+    if (Math.abs(wheelCarry.current) < WHEEL_NOTCH) return;
+    const direction = Math.sign(wheelCarry.current);
+    wheelCarry.current = 0;
+
     const slot = strip.clientWidth / VISIBLE_ENGINES;
-    const step = event.key === 'ArrowRight' ? 1 : -1;
-    strip.scrollLeft = (Math.round(strip.scrollLeft / slot) + step) * slot;
+    if (!slot) return;
+    // Step from where an in-flight step is heading, so quick notches chain instead of getting lost
+    const from = (wheelTarget.current ?? strip.scrollLeft) / slot;
+    const index = direction > 0 ? Math.floor(from + 0.01) + 1 : Math.ceil(from - 0.01) - 1;
+    const target = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, index * slot));
+    wheelTarget.current = target;
+    glideEnginesTo(strip, target);
   };
 
   const renderSessionItem = (session: ParliamentSession) => {
@@ -144,10 +186,11 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              void deleteSession(session.id);
+              setPendingDelete(session);
             }}
             title="删除讨论组"
-            className="opacity-0 group-hover:opacity-100 p-1 -mr-0.5 rounded-md hover:bg-rose-100/80 text-zinc-400 hover:text-rose-600 transition-all cursor-pointer shrink-0"
+            aria-label={`删除讨论组「${session.title}」`}
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 -mr-0.5 rounded-md hover:bg-rose-100/80 text-zinc-400 hover:text-rose-600 transition-all cursor-pointer shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -224,7 +267,7 @@ export const Sidebar: React.FC = () => {
           >
             <span>本地引擎</span>
             <span className="kbd-meta text-[10.5px] text-zinc-400">
-              {readyCount}/{harnesses.length}
+              {harnesses.length === 0 ? '…' : `${readyCount}/${harnesses.length}`}
             </span>
           </button>
           <button
@@ -248,10 +291,16 @@ export const Sidebar: React.FC = () => {
           onPointerMove={moveEngineDrag}
           onPointerUp={finishEngineDrag}
           onLostPointerCapture={finishEngineDrag}
-          onKeyDown={navigateEngines}
-          className={`relative w-full px-2.5 py-2 rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.1),0_3px_10px_-4px_rgba(15,23,42,0.1)] transition-shadow overflow-hidden ${canScrollEngines ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+          onWheel={wheelEngines}
+          className={`relative w-full px-2 py-1.5 rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.1),0_3px_10px_-4px_rgba(15,23,42,0.1)] transition-shadow overflow-hidden ${canScrollEngines ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
         >
-          <div ref={engineStrip} className="flex overflow-hidden pb-0.5">
+          <div ref={engineStrip} className="flex overflow-hidden py-1">
+            {harnesses.length === 0 &&
+              Array.from({ length: VISIBLE_ENGINES }, (_, index) => (
+                <div key={index} className="flex basis-1/4 shrink-0 items-center justify-center" aria-hidden="true">
+                  <span className="skeleton block w-8 h-8 rounded-[10px]" />
+                </div>
+              ))}
             {harnesses.map((h) => (
               <div
                 key={h.id}
@@ -267,11 +316,11 @@ export const Sidebar: React.FC = () => {
                 <div className="relative flex">
                   <HarnessLogo
                     harnessId={h.id}
-                    size="sm"
+                    size="md"
                     className={h.availability === 'ready' ? '' : 'opacity-45 grayscale'}
                   />
                   <span
-                    className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white ${AVAILABILITY_DOT[h.availability]}`}
+                    className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${AVAILABILITY_DOT[h.availability]}`}
                   />
                 </div>
               </div>
@@ -279,6 +328,25 @@ export const Sidebar: React.FC = () => {
           </div>
         </button>
       </div>
+
+      {pendingDelete && (
+        <WorkflowConfirmDialog
+          dialog={{
+            title: `删除「${pendingDelete.title}」？`,
+            description: `${
+              PHASE_VISUAL[pendingDelete.phase].active ? '讨论仍在进行中，删除会先中止所有席位。' : ''
+            }该讨论组的全部发言、表决结果和交付文档都会被永久删除，无法恢复。`,
+            confirmLabel: '删除讨论组',
+            destructive: true,
+            onConfirm: () => {
+              const sessionId = pendingDelete.id;
+              setPendingDelete(null);
+              void deleteSession(sessionId);
+            },
+          }}
+          onCancel={cancelDelete}
+        />
+      )}
     </aside>
   );
 };
