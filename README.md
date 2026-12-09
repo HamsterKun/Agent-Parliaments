@@ -1,64 +1,172 @@
+<div align="center">
+
+<img src="resources/icon.png" width="88" alt="Agent Parliaments" />
+
 # Agent Parliaments
 
-本地多 Agent Harness 圆桌议会桌面端应用。将本机的 **Antigravity (`agy`)**、**OpenAI Codex (`codex app-server`)**、**Claude Code (`claude`)**、**DeepSeek Harness (`dsh`)**、**WorkBuddy (`codebuddy`)** 和 **自定义 API** 编入同一个讨论组，自由搭配模型与思考档位，由指定的主持 Agent 驱动多轮盲写、交叉评审与共识表决，达成一致后自动交付并停止。
+**把你电脑上的 AI Agent 请到同一张圆桌上，让它们讨论、互评、表决，再交给你一份它们都同意的答案。**
 
-## 核心特性
+Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · 任意 OpenAI 兼容 API
 
-- **统一 Harness 适配层 (`src/main/harnesses/`)**
-  - **Codex Adapter (`codex-adapter.ts`)**：自动探测 Windows AppX (`OpenAI.Codex`)、`CODEX_BINARY_PATH`、`@openai/codex` 与 `PATH`，使用原生 `codex app-server --stdio` JSON-RPC 2.0 双向流式通信（支持动态拉取 `model/list`、多轮 Thread 复用、思考流与工具事件推送、自动拒绝非授权审批防卡死、进程树清理）。
-  - **Antigravity Adapter (`agy-adapter.ts`)**：自动探测 `AGY_BINARY_PATH`、`%LOCALAPPDATA%\agy\bin\agy.exe`、`~/.local/bin/agy` 与 `PATH`，使用 `agy models` 动态获取模型清单，并通过 `agy --input-format stream-json --output-format stream-json --model <id> --effort <level>` 实现多轮持久会话流式交互。
-  - **Claude Code / DeepSeek Harness**：探测本机 CLI，支持多轮流式会话。
-  - **WorkBuddy Adapter (`workbuddy-adapter.ts`)**：优先使用独立 `codebuddy`，从 CLI 读取模型清单，通过双向 `stream-json` 传输多轮对话、思考增量和工具事件。
-- **议会有限状态机编排引擎 (`src/main/orchestrator/`)**
-  - 流程：`briefing` → `blind_draft`（独立盲写防盲从）→ `critique_refine`（主持统筹与交叉打磨）→ `consensus_gate`（全员结构化表决）→ `finalizing` → `completed`（全员无阻塞异议后自动停机并释放子进程）。
-  - 支持人工随时**暂停 / 恢复 / 插话引导 / 提前终审 / 手动停止**，以及 `maxRounds` 硬熔断与协议解析安全降级。
-  - 本地原子化持久化（会话 JSON 快照 + JSONL 事件日志）。
-- **三栏桌面端 UI (`src/renderer/`)**
-  - 左侧：本地 Harness 健康状态指示 + 讨论组列表 + 新建讨论组弹窗（模型、思考档位、角色、沙箱权限、主持席位自由选配）。
-  - 中间：多 Agent 实时流式辩论窗（可折叠思考过程、工具调用日志、共识表决徽章、人工插话栏）。
-  - 右侧：实时演进的中央交付产物（支持版本切换与一键复制）与全员共识矩阵。
+</div>
 
-## 快速开始
+![主界面](docs/screenshots/home.png)
 
-> Windows PowerShell 默认策略若禁用 `.ps1` 脚本，请使用 `npm.cmd` / `npx.cmd`（或在 CMD 中执行 `npm`）。
+---
 
-```powershell
-# 1. 安装依赖
-npm.cmd install
+## 一个 Agent 的答案，常常只是它的第一反应
 
-# 2. 启动桌面端开发模式
-npm.cmd run dev
+问同一个问题，不同的 Agent 会给出不同的答案。各有各的长处，也各有各的盲点。以前你得在几个窗口之间来回复制粘贴，自己当裁判。
 
-# 3. 类型检查 / 单元测试 / 生产构建
-npm.cmd run typecheck
-npm.cmd test
-npm.cmd run build
-```
+Agent Parliaments 让它们直接开会：每位成员先各自独立写方案，互不偷看；再由主持人汇总成一份草稿；然后全体投票。有人反对，就带着意见回去重新评审、修改，直到所有人都点头。最后交到你手上的，是一份经过几轮推敲、大家都认可的成果。
 
-### 本地 CLI 准备
+整个过程在你自己的电脑上运行，用的是你已经安装、已经登录的那些 Agent。
 
-Windows x64 和 ARM64 可在「本地 Agent Harness 引擎」中点击「安装 CLI」。选择下载和安装目录，再点击「开始安装」。安装完成后可打开官方登录窗口，完成授权后返回面板刷新。已经安装的 CLI 也可在面板打开登录窗口。
+## 看它们怎么开会
 
-安装器从各引擎的官方发布源下载程序，DeepSeek 和 WorkBuddy 会按需下载并共用应用专用的 Node.js 24，无需预装 Node.js 或修改系统 PATH。
+下面是一次真实的讨论。议题只有一句话：**「给出一个最有人类感的一句问候」**。Antigravity 担任主持，Codex 和 DeepSeek 作为成员参加。
 
-- **Codex**：已安装 Windows AppX 版 Codex 或 `codex` CLI 并登录即可自动识别。
-- **Antigravity CLI (`agy`)**：若尚未安装独立 CLI，可在 PowerShell 运行：
+### 各自独立写方案
+
+议题发出后，每位成员先独立给出自己的方案，谁也看不到别人写了什么，避免一开始就跟风。右侧的议会席位会实时显示每位成员是在思考、在输出，还是已经完成。
+
+![讨论现场](docs/screenshots/chamber.png)
+
+### 投票，直到所有人都同意
+
+主持人把大家的观点整理成一份草稿，再请全体投票。每一票都写明理由。如果有人反对，讨论会回到评审环节，带着反对意见继续修改，最多来回几轮由你决定。这一次，两位成员都投了同意票，主持人定稿，讨论自动结束。
+
+![达成共识](docs/screenshots/consensus.png)
+
+### 拿到最终的交付文档
+
+最终成果放在「交付文档」里，每一轮修订都会留下一个版本，可以随时切回去看它是怎么一步步变好的，也可以一键复制。
+
+> 这次大家选定的问候是：**「没啥事，就问问你最近过得怎么样。」**
+> 文档里也写明了理由：先用「没啥事」打消对方「是不是有事相求」的戒备，再把重点放在对方身上，自然又不给人压力。还附上了适用场合、要避开的情况，以及怎么验证它真的有人情味。
+
+![交付文档](docs/screenshots/deliverable.png)
+
+## 会议怎么开，由你来定
+
+不同的问题适合不同的开会方式：有的需要反复挑刺，有的只要大家轮流说一句就够了。在**流程编辑器**里，你可以像搭积木一样设计自己的会议流程：
+
+- **议题立项 / 终审定稿**：会议的起点和终点
+- **意见盲提**：每人独立提方案
+- **轮流发言**：一个接一个，接着上一位的观点往下说
+- **交叉评审**：互相审阅方案，提出修改建议
+- **红蓝攻防**：红队专门找问题，蓝队负责回应
+- **主持综合**：主持人汇总发言，更新草稿
+- **方案表决**：可选全票一致、过半通过或至少三分之二，没通过就打回
+- **人类拍板**：在关键节点停下来，等你来决定放行还是打回
+- **自定义环节**：用你自己的提示词定义这一步要做什么
+
+![流程编辑器](docs/screenshots/workflow.png)
+
+应用内置了几套现成的流程，可以直接用：
+
+| 流程 | 适合什么 |
+|---|---|
+| **标准共识议会** | 独立提案，主持整合，全票通过后定稿。适合大多数需要认真打磨的问题 |
+| **红蓝攻防 · 人类拍板** | 先攻防再修订，由你决定是否交付。适合方案评审、风险排查 |
+| **极速圆桌模式** | 逐席发言，主持汇总后直接交付。适合快速听听大家的意见 |
+| **深度直连打磨** | 盲提、交叉挑刺、圆桌补充，层层推进。适合复杂的设计问题 |
+
+内置流程可以一键复制后修改，改好的流程会自动检查有没有走不通的分支。
+
+## 你始终在场
+
+讨论是 Agent 们在进行，但方向盘一直在你手里：
+
+- **随时插话**：讨论进行中，在输入框里补充要求、纠正方向，或者附上参考资料
+- **暂停与继续**：想先看看大家目前的观点？随时暂停
+- **提前终审**：觉得已经够好了，直接让主持人收尾交付
+- **随时停止**：不想继续了，一键结束，所有 Agent 进程都会被干净地关闭
+- **验收标准**：事先写下「怎样才算完成」，所有成员都会按这个标准来评判
+- **带上材料**：图片、视频、文档都可以直接拖进输入框或粘贴进去
+- **指定工作区**：给讨论组指定一个项目文件夹，Agent 们可以读你的代码来讨论；每个席位还可以单独设成只读或可写
+
+## 自由组建你的议会
+
+每个席位都可以单独配置：用哪个 Agent、哪个模型、思考深度开到多高、担任什么角色（架构师、红队审稿、产品体验……）。可以几家混搭，也可以让同一家的不同模型同场讨论。不想一个个配，点「一键配双席」就能马上开会。
+
+支持的 Agent：
+
+| Agent | 说明 |
+|---|---|
+| **Google Antigravity** | 使用本机的 `agy` 命令行 |
+| **OpenAI Codex** | 自动识别 Codex 桌面版或 `codex` 命令行 |
+| **Claude Code** | 使用本机的 `claude` 命令行 |
+| **DeepSeek Harness** | 自动识别 DSH 桌面版或 `dsh` 命令行 |
+| **WorkBuddy** | 使用 `codebuddy` 命令行 |
+| **自定义 API** | 任何兼容 OpenAI 接口的模型服务，填上地址和密钥即可 |
+
+左下角能看到每个 Agent 是否已就绪。打开「引擎」面板，可以查看安装位置、可用模型，并直接登录；**还没装的 Agent 可以在应用里一键安装**，不需要自己配环境。
+
+![引擎面板](docs/screenshots/engines.png)
+
+---
+
+## 开始使用
+
+### 安装
+
+目前支持 Windows。用打包好的安装包双击安装即可，也可以从源码运行（见下方）。
+
+### 第一次使用
+
+1. 点击右上角的「引擎」，确认至少有两个 Agent 显示「已就绪」。没安装的点「安装 CLI」，装好后点「登录」完成授权。
+2. 在首页给讨论组起个名字，点「进入讨论组」。
+3. 在右侧点「一键配双席」，或者逐个添加你想要的成员。
+4. 在下方输入框写下议题，按回车发布，会议就开始了。
+
+<details>
+<summary><b>手动安装各家 Agent</b></summary>
+
+<br>
+
+应用内的一键安装会从各家官方渠道下载程序，DeepSeek 和 WorkBuddy 需要的 Node.js 也会自动准备好，不会改动你的系统环境。如果你更习惯自己安装：
+
+- **Codex**：安装 Codex 桌面版或 `codex` 命令行并登录，应用会自动识别。
+- **Antigravity**：在 PowerShell 中运行下面的命令，装好后在新终端里执行一次 `agy` 完成登录。
   ```powershell
   irm https://antigravity.google/cli/install.ps1 | iex
   ```
-  安装完成后重新打开终端并执行 `agy` 完成登录，在软件内点击「本地 Harness 引擎 -> 刷新」即可使用。
+- **WorkBuddy**：安装官方命令行，启动后按提示登录（或在会话里输入 `/login`）。
+  ```powershell
+  npm.cmd install -g @tencent-ai/codebuddy-code
+  codebuddy.cmd
+  ```
+  使用 API Key 时，设置环境变量 `CODEBUDDY_API_KEY`；中国站还需设置 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`。详见 [官方安装指南](https://www.codebuddy.cn/docs/cli/installation) 和 [认证说明](https://www.codebuddy.cn/docs/cli/iam)。
 
-#### WorkBuddy
+装好后回到应用，在「引擎」面板里点「刷新」即可。如果 Agent 装在不常见的位置，可以用 `CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH` 等环境变量告诉应用去哪里找。
 
-在 Windows PowerShell 中安装并启动官方独立 CLI。macOS / Linux 使用 `npm` 和 `codebuddy`。
+</details>
+
+<details>
+<summary><b>从源码运行</b></summary>
+
+<br>
 
 ```powershell
-npm.cmd install -g @tencent-ai/codebuddy-code
-codebuddy.cmd
+npm.cmd install
+npm.cmd run dev
 ```
 
-按 CLI 提示完成首次登录，或在交互会话内使用 `/login`。随后在 Agent Parliaments 中打开「本地 Agent Harness 引擎」并点击「刷新」，在席位的 Harness 下拉框中选择 WorkBuddy，再选择模型和思考档位。云端模型清单随 CLI 版本及账号可用权限而异。
+打包 Windows 安装包：
 
-使用 API Key 时，在启动 Agent Parliaments 的环境中设置 `CODEBUDDY_API_KEY`。中国站还需设置 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`。自定义 CLI 安装位置可通过 `CODEBUDDY_BINARY_PATH` 指定入口或可执行文件。Windows 在找不到独立 CLI 时可探测常见安装目录及 `D:\Workbuddy` 下的桌面内置 CLI，并显示其已配置的 `custom-local:*` 模型。云端席位使用独立 CLI 的登录态。
+```powershell
+npm.cmd run package:win
+```
 
-[官方安装指南](https://www.codebuddy.cn/docs/cli/installation) · [官方认证说明](https://www.codebuddy.cn/docs/cli/iam)
+> 如果 PowerShell 禁止运行 `.ps1` 脚本，请像上面这样使用 `npm.cmd`，或者在 CMD 里运行 `npm`。
+
+</details>
+
+## 隐私
+
+所有讨论记录、交付文档和流程设置都只保存在你自己的电脑上。各个 Agent 使用的是你本机已登录的账号，Agent Parliaments 本身不经过任何中间服务器。
+
+## 许可证
+
+[MIT](LICENSE)
