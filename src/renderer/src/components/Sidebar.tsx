@@ -218,10 +218,10 @@ export const Sidebar: React.FC = () => {
         className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all duration-150 cursor-pointer ${
           isHome
             ? 'nav-item-active'
-            : 'text-zinc-600 hover:bg-black/[0.035] hover:text-zinc-950'
+            : 'text-zinc-950 hover:bg-black/[0.045]'
         }`}
       >
-        <SquarePen className={`w-4 h-4 transition-colors ${isHome ? 'text-zinc-900' : 'text-zinc-400'}`} />
+        <SquarePen className="w-4 h-4 text-zinc-900" />
         <span>{t('sidebar.newSession')}</span>
       </button>
       <button
@@ -231,14 +231,10 @@ export const Sidebar: React.FC = () => {
         className={`mt-1 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium cursor-pointer transition-all duration-150 ${
           activeView === 'workflow-editor'
             ? 'nav-item-active'
-            : 'text-zinc-600 hover:bg-black/[0.035] hover:text-zinc-950'
+            : 'text-zinc-950 hover:bg-black/[0.045]'
         }`}
       >
-        <Workflow
-          className={`w-4 h-4 transition-colors ${
-            activeView === 'workflow-editor' ? 'text-zinc-900' : 'text-zinc-400'
-          }`}
-        />
+        <Workflow className="w-4 h-4 text-zinc-900" />
         <span>{t('sidebar.workflowEditor')}</span>
       </button>
 
