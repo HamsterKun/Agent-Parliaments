@@ -238,7 +238,8 @@ describe('ParliamentOrchestrator', () => {
     expect(store.getSession(id)).toEqual(JSON.parse(JSON.stringify(session)));
     const journal = readFileSync(path.join(dir, 'events', `${id}.jsonl`), 'utf8').trim().split('\n')
       .map(line => JSON.parse(line).event.type);
-    expect(journal).toEqual(events.map(event => event.type));
+    // The activity log keeps every event except streamed text, which the finished messages already hold.
+    expect(journal).toEqual(events.map(event => event.type).filter(type => type !== 'message_delta' && type !== 'thinking_delta'));
   });
 
   it('keeps blind drafts independent and reaches the hard limit if the moderator emits only prose', async () => {

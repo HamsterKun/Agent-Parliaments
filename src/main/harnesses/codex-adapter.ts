@@ -1,3 +1,4 @@
+import { readTokenUsage, usageSince, type TokenUsage } from '../../shared/usage';
 import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
@@ -10,7 +11,8 @@ import type { ManagedHarnessLookup } from './harness-distributions';
 
 const runFile = promisify(execFile);
 const STARTUP_TIMEOUT = 15_000;
-const TURN_TIMEOUT = 5 * 60_000;
+// An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
+const TURN_TIMEOUT = 30 * 60_000;
 const childClosures = new WeakMap<ChildProcess, Promise<void>>();
 
 export interface HarnessCommand {
@@ -290,11 +292,15 @@ interface CodexTurn {
   finish: (error?: Error) => void;
   interrupting?: Promise<void>;
   interruptTimer?: NodeJS.Timeout;
+  /** The thread's running token total when this turn started */
+  usageBaseline?: TokenUsage;
 }
 
 class CodexSession implements HarnessAgentSession {
   readonly harnessId = 'codex';
   private active?: CodexTurn;
+  /** Running token total Codex reports for the thread (thread/tokenUsage/updated) */
+  private threadUsage?: TokenUsage;
 
   constructor(
     private readonly rpc: CodexConnection, private readonly threadId: string,
@@ -308,6 +314,14 @@ class CodexSession implements HarnessAgentSession {
   get effort() { return this.config.effort; }
 
   private onNotification(method: string, params: RpcObject): void {
+    if (method === 'thread/tokenUsage/updated' && params.threadId === this.threadId) {
+      const total = readTokenUsage(asRecord(params.tokenUsage).total);
+      if (total) {
+        this.threadUsage = total;
+        if (this.active) this.active.result.usage = usageSince(total, this.active.usageBaseline);
+      }
+      return;
+    }
     const active = this.active;
     if (!active || params.threadId !== this.threadId) return;
     const turn = asRecord(params.turn);
@@ -375,7 +389,7 @@ class CodexSession implements HarnessAgentSession {
         void this.dispose();
       }, TURN_TIMEOUT);
       const active: CodexTurn = {
-        callbacks, result, streamedItems: new Set(),
+        callbacks, result, streamedItems: new Set(), usageBaseline: this.threadUsage,
         finish: (error) => {
           if (this.active !== active) return;
           this.active = undefined;

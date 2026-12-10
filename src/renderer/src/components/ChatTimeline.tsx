@@ -31,11 +31,16 @@ export const ChatTimeline: React.FC<{
   const anchor = useCallback((segment: TimelineSegment) =>
     scroller.current?.querySelector<HTMLElement>(`[${anchorAttribute}="${CSS.escape(segment.messageId)}"]`) ?? null, [scroller]);
 
+  // Read through a ref so streaming text (which rebuilds the segments) does not re-subscribe or re-measure.
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
+
   const track = useCallback(() => {
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       const container = scroller.current;
       if (!container) return;
+      const segments = segmentsRef.current;
       const top = container.getBoundingClientRect().top + ACTIVE_OFFSET;
       let current = 0;
       segments.forEach((segment, index) => {
@@ -46,18 +51,20 @@ export const ChatTimeline: React.FC<{
       if (container.scrollHeight - container.scrollTop - container.clientHeight < 4) current = segments.length - 1;
       setActive(current);
     });
-  }, [anchor, scroller, segments]);
+  }, [anchor, scroller]);
 
   useEffect(() => {
     const container = scroller.current;
     if (!container) return;
-    track();
     container.addEventListener('scroll', track, { passive: true });
     return () => {
       container.removeEventListener('scroll', track);
       cancelAnimationFrame(frame.current);
     };
   }, [scroller, track]);
+
+  // A new stop (not every streamed token) is what can move the current one.
+  useEffect(track, [segments.length, track]);
 
   if (segments.length < 2) return null;
 
@@ -66,8 +73,20 @@ export const ChatTimeline: React.FC<{
     const element = anchor(segment);
     if (!container || !element) return;
     onJump?.();
-    const offset = element.getBoundingClientRect().top - container.getBoundingClientRect().top;
-    container.scrollTo({ top: container.scrollTop + offset - 16, behavior: 'smooth' });
+    // Rows off screen skip layout (content-visibility) and only have estimated heights. Lay every row out once
+    // for the jump so the target's position is exact; afterwards each row keeps its measured height.
+    container.classList.add('chat-rows-measure');
+    container.scrollTop += element.getBoundingClientRect().top - container.getBoundingClientRect().top - 16;
+    container.classList.remove('chat-rows-measure');
+    // Images or late layout can still move it by a little; settle on the anchor over the next frames.
+    let attempts = 0;
+    const settle = () => {
+      const offset = element.getBoundingClientRect().top - container.getBoundingClientRect().top - 16;
+      if (Math.abs(offset) < 2 || attempts++ > 3) return;
+      container.scrollTop += offset;
+      requestAnimationFrame(settle);
+    };
+    requestAnimationFrame(settle);
   };
 
   const title = (segment: TimelineSegment) => segment.kind === 'user'

@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, nativeImage, net } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, net, session, shell } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
 import { HarnessInstaller } from './harnesses/harness-installer';
 import { ParliamentOrchestrator } from './orchestrator/engine';
 import { AttachmentManager } from './storage/attachments';
 import { ParliamentStore } from './storage/store';
 import { WorkflowStore } from './storage/workflow-store';
+import { StorageService } from './storage/storage-report';
 import { autoUpdater } from 'electron-updater';
 import { broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
 import { UpdateService } from './updater';
@@ -121,10 +122,26 @@ app.whenReady().then(() => {
     onState: broadcastUpdateState,
   });
 
+  const userData = app.getPath('userData');
+  const storage = new StorageService({
+    store,
+    attachments: path.join(dataDir, 'attachments'),
+    engines: path.join(userData, 'engines'),
+    // electron-updater keeps downloads in <local app data>/<app name>-updater
+    updateCache: path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local'), `${app.getName()}-updater`),
+    webCaches: ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache'].map(name => path.join(userData, name)),
+    clearWebCache: async () => {
+      await session.defaultSession.clearCache();
+      await session.defaultSession.clearCodeCaches({});
+    },
+    canClearUpdateCache: () => !['downloading', 'downloaded'].includes(updates?.getState().status ?? ''),
+    openPath: target => shell.openPath(target),
+  });
+
   registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller, workflowStore, {
     init: () => ({ externalPacks, systemLocales }),
     packsDir,
-  }, updates);
+  }, updates, storage);
   createMainWindow();
   updates.start();
 

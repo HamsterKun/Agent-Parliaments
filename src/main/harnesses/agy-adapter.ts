@@ -10,9 +10,11 @@ import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 import { t } from '../../shared/i18n';
+import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 
 const installHint = () => t('harness.agy.installHint');
-const TURN_TIMEOUT = 5 * 60_000;
+// An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
+const TURN_TIMEOUT = 30 * 60_000;
 
 function findAgy(): string | undefined {
   const configured = process.env.AGY_BINARY_PATH;
@@ -147,6 +149,7 @@ export interface AgyStreamEvent {
   response?: string;
   aborted?: boolean;
   error?: string;
+  usage?: TokenUsage;
 }
 
 export function parseAgyStreamLine(line: string): AgyStreamEvent | null {
@@ -168,6 +171,7 @@ export function parseAgyStreamLine(line: string): AgyStreamEvent | null {
       || Boolean(error) || payload.is_error === true || message.is_error === true;
     return {
       done: true,
+      usage: readTokenUsage(payload) ?? readTokenUsage(message),
       response: firstString(payload.response, payload.text, payload.content, message.response, message.text, message.result),
       ...(aborted ? { aborted: true } : failed ? {
         error: firstString(error, asRecord(error).message, payload.message, message.message) ?? 'Antigravity turn failed',
@@ -272,6 +276,7 @@ class AgySession implements HarnessAgentSession {
       active.callbacks.onToolActivity?.(activity);
     }
     if (event.aborted) active.result.aborted = true;
+    if (event.usage) active.result.usage = event.usage;
     if (event.done) {
       if (event.response !== undefined) active.result.text = event.response;
       active.finish();

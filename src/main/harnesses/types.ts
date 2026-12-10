@@ -7,6 +7,7 @@ import type {
   SandboxMode,
   ToolActivity,
 } from '../../shared/types';
+import type { TokenUsage } from '../../shared/usage';
 
 export interface HarnessSessionConfig {
   sessionKey: string;
@@ -31,6 +32,8 @@ export interface TurnResult {
   thinking: string;
   toolEvents: ToolActivity[];
   aborted?: boolean;
+  /** Tokens this turn used, when the engine reports them */
+  usage?: TokenUsage;
 }
 
 export interface HarnessAgentSession {

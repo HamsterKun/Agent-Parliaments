@@ -21,6 +21,7 @@ import type { HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
 import { attachmentDialogFilters, type AttachmentManager } from '../storage/attachments';
 import type { WorkflowStore } from '../storage/workflow-store';
+import type { StorageService } from '../storage/storage-report';
 import { RELEASES_URL, type UpdateService } from '../updater';
 import type { UpdateState } from '../../shared/update';
 
@@ -32,7 +33,11 @@ export function registerIpcHandlers(
   workflowStore: WorkflowStore,
   i18n: { init: () => I18nInit; packsDir: string },
   updates: UpdateService,
+  storage: StorageService,
 ): void {
+  ipcMain.handle(IPC_CHANNELS.STORAGE_REPORT, () => storage.report());
+  ipcMain.handle(IPC_CHANNELS.STORAGE_CLEAR, (_event, id: unknown) => storage.clear(id));
+  ipcMain.handle(IPC_CHANNELS.STORAGE_OPEN, (_event, target: unknown) => storage.open(target));
   ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, () => updates.getState());
   ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, () => updates.check());
   ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () => updates.install());

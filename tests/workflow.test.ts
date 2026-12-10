@@ -575,6 +575,60 @@ describe('workflow storage and execution', () => {
     release();
   });
 
+  it('accepts a reply whose CLI never ends the turn once its protocol block is written and output goes quiet', async () => {
+    const test = scripted();
+    const send = test.adapter.createSession.bind(test.adapter);
+    let hung = 0;
+    test.adapter.createSession = async config => {
+      const session = await send(config);
+      const sendTurn = session.sendTurn.bind(session);
+      session.sendTurn = async (prompt, callbacks, signal, attachments) => {
+        if (prompt.startsWith('Parliament task: vote') && config.memberName === '红队') {
+          // Writes a complete vote, then never reports the end of the turn.
+          hung += 1;
+          callbacks?.onDelta?.(`看过了。\n${vote(true)}`);
+          return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+        }
+        return sendTurn(prompt, callbacks, signal, attachments);
+      };
+      return session;
+    };
+    const engine = useAdapter(test.adapter);
+    engine.timing.settleMs = 30;
+    const preset = store.savePreset(addVote('unanimous'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const session = await state(id, completed);
+    expect(hung).toBe(1);
+    const accepted = session.messages.find(message => message.senderName === '红队' && message.phase === 'consensus_gate');
+    expect(accepted?.error).toBeUndefined();
+    expect(session.votes[accepted!.memberId!]?.verdict).toBe('approve');
+    expect(test.dispose).toHaveBeenCalled();
+  });
+
+  it('gives up on a turn that produces no output at all', async () => {
+    const test = scripted();
+    const send = test.adapter.createSession.bind(test.adapter);
+    test.adapter.createSession = async config => {
+      const session = await send(config);
+      const sendTurn = session.sendTurn.bind(session);
+      session.sendTurn = async (prompt, callbacks, signal, attachments) => {
+        if (prompt.startsWith('Parliament task: blind_draft') && config.memberName === '蓝队') {
+          return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+        }
+        return sendTurn(prompt, callbacks, signal, attachments);
+      };
+      return session;
+    };
+    const engine = useAdapter(test.adapter);
+    engine.timing.settleMs = 20;
+    engine.timing.stallMs = 60;
+    const preset = store.savePreset(linear('start', 'blind_draft', 'finalize'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const session = await state(id, completed);
+    const stalled = session.messages.find(message => message.senderName === '蓝队' && message.phase === 'blind_draft');
+    expect(stalled?.error).toContain('蓝队');
+  });
+
   it('enforces the global step cap even without a cycle', async () => {
     const test = scripted();
     const engine = useAdapter(test.adapter);

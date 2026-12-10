@@ -37,6 +37,8 @@ import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
+import { memberUsage, usageTooltip } from './RunStats';
+import { formatTokenCount, type TokenUsage } from '@shared/usage';
 import { CHAT_MIN_WIDTH, INSPECTOR_MIN_WIDTH, PanelResizeHandle, useInspectorWidth } from './PanelResizeHandle';
 
 interface ArtifactPanelProps {
@@ -325,7 +327,7 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
 export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   useT();
   const panelRef = useRef<HTMLElement>(null);
-  const { width: panelWidth, setWidth: setPanelWidth, commit: commitPanelWidth } = useInspectorWidth();
+  const { width: panelWidth, commit: commitPanelWidth } = useInspectorWidth();
   const { harnesses, updateSession } = useParliamentStore();
 
   const [tab, setTab] = useState<'members' | 'deliverable'>('members');
@@ -361,6 +363,17 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     }
     return map;
   }, [session.messages]);
+
+  // Tokens per seat; recomputed only when a turn finishes (streamed text never changes any usage).
+  const finishedCount = session.messages.filter((msg) => !msg.streaming).length;
+  const seatUsage = useMemo(() => {
+    const map = new Map<string, TokenUsage>();
+    for (const member of session.members) {
+      const usage = memberUsage(session.messages, member.id);
+      if (usage) map.set(member.id, usage);
+    }
+    return map;
+  }, [session.members, finishedCount, session.id]);
 
   const activeDeliverable =
     selectedVersion !== null
@@ -489,7 +502,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
       className={`inspector-panel relative shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full ${panelWidth === null ? 'w-[348px] xl:w-[392px]' : ''}`}
       style={{ width: panelWidth ?? undefined, maxWidth: `calc(100% - ${CHAT_MIN_WIDTH}px)`, minWidth: INSPECTOR_MIN_WIDTH }}
     >
-      <PanelResizeHandle panel={panelRef} width={panelWidth} onResize={setPanelWidth} onCommit={commitPanelWidth} />
+      <PanelResizeHandle panel={panelRef} width={panelWidth} onCommit={commitPanelWidth} />
       {/* Segmented Switcher */}
       <div className="px-4 h-12 border-b border-zinc-100/90 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="segmented flex items-center p-0.5 rounded-xl">
@@ -715,7 +728,19 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         </div>
 
                         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                          <span className="truncate">{member.role}</span>
+                          <span className="min-w-0 truncate">
+                            {member.role}
+                            {seatUsage.has(member.id) && (
+                              <span
+                                title={`${t('stats.usage.member')}\n${usageTooltip(seatUsage.get(member.id)!, t)}`}
+                                className="ml-1.5 text-zinc-400 tabular-nums"
+                              >
+                                · {t('stats.usage.total', {
+                                  count: formatTokenCount(seatUsage.get(member.id)!.input + seatUsage.get(member.id)!.output),
+                                })}
+                              </span>
+                            )}
+                          </span>
                           {liveState && (
                             <span className="inline-flex items-center gap-1.5 text-emerald-600 font-medium text-[10.5px] shrink-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />

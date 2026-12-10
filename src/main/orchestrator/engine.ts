@@ -12,7 +12,7 @@ import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
 import type { WorkflowStore } from '../storage/workflow-store';
-import { parseMemberVote, parseModeratorDecision } from './parser';
+import { hasCompleteProtocolBlock, parseMemberVote, parseModeratorDecision } from './parser';
 import { ensureDeliverableFromMessages, WorkflowRunner } from './workflow-runner';
 import {
   blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, moderatorPrompt,
@@ -47,6 +47,14 @@ interface Run {
 
 const terminalPhases = new Set<ParliamentPhase>(['completed', 'stopped', 'error']);
 
+/**
+ * Some CLIs finish writing a reply, protocol block included, and then never report the end of the turn.
+ * Once a complete block has been written and the agent has gone quiet this long, the turn is taken as done.
+ */
+export const TURN_SETTLE_MS = 15_000;
+/** A turn with no output of any kind (text, thinking or tool activity) for this long is treated as stalled. */
+export const TURN_STALL_MS = 5 * 60_000;
+
 function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
@@ -58,6 +66,8 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export class ParliamentOrchestrator {
   private readonly runs = new Map<string, Run>();
+  /** How long a quiet turn is given before it is accepted (complete block) or abandoned (no output at all). */
+  readonly timing = { settleMs: TURN_SETTLE_MS, stallMs: TURN_STALL_MS };
 
   constructor(
     private readonly registry: HarnessRegistry,
@@ -131,14 +141,20 @@ export class ParliamentOrchestrator {
       isModerator: index === modIndex,
     }));
     const now = Date.now();
+    const id = randomUUID();
+    // Without a chosen folder, each discussion gets its own folder in the app's data, so whatever the agents
+    // write stays together, is counted under Storage, and is removed with the discussion.
+    const chosenDir = input.workspaceDir?.trim();
+    const managedDir = chosenDir ? undefined : this.store.managedWorkspace(id) ?? undefined;
     const session: ParliamentSession = {
-      id: randomUUID(),
+      id,
       title,
       topic,
       members,
       moderatorId: modIndex >= 0 ? members[modIndex].id : '',
       acceptanceCriteria: input.acceptanceCriteria?.trim() ?? '',
-      workspaceDir: path.resolve(input.workspaceDir?.trim() || this.defaultWorkspaceDir),
+      workspaceDir: path.resolve(chosenDir || managedDir || this.defaultWorkspaceDir),
+      ...(managedDir ? { workspaceManaged: true } : {}),
       phase: 'idle',
       workflowId: input.workflowId ? this.resolvePreset(input.workflowId).id : DEFAULT_WORKFLOW_ID,
       currentRound: 0,
@@ -173,6 +189,7 @@ export class ParliamentOrchestrator {
     }
     if (patch.workspaceDir !== undefined && patch.workspaceDir.trim()) {
       session.workspaceDir = path.resolve(patch.workspaceDir.trim());
+      session.workspaceManaged = session.workspaceDir === this.store.managedWorkspacePath(session.id) || undefined;
     }
     if (patch.maxRounds !== undefined) {
       if (!Number.isSafeInteger(patch.maxRounds) || patch.maxRounds < 1) {
@@ -257,6 +274,7 @@ export class ParliamentOrchestrator {
     }
     if (input.workspaceDir?.trim()) {
       session.workspaceDir = path.resolve(input.workspaceDir.trim());
+      session.workspaceManaged = session.workspaceDir === this.store.managedWorkspacePath(session.id) || undefined;
     }
     if (input.maxRounds !== undefined && Number.isSafeInteger(input.maxRounds) && input.maxRounds >= 1) {
       session.maxRounds = input.maxRounds;
@@ -305,6 +323,7 @@ export class ParliamentOrchestrator {
       session.error = undefined;
       session.stopReason = undefined;
       session.completedAt = undefined;
+      session.runStartedAt = undefined;
       session.finalSummary = undefined;
       session.currentNodeId = undefined;
       session.currentNodeLabel = undefined;
@@ -443,6 +462,8 @@ export class ParliamentOrchestrator {
     session.workflowId = preset.id;
     session.workflowSnapshot = structuredClone(preset);
     session.pendingHumanGate = null;
+    // A resumed run keeps its start; a first start or a refinement (which clears it) begins timing here.
+    session.runStartedAt ??= Date.now();
     const run: Run = {
       session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
       messageOffset: session.messages.length, freshStandard,
@@ -746,6 +767,30 @@ export class ParliamentOrchestrator {
 
     let agent: Promise<HarnessAgentSession> | undefined;
     const streaming = () => message.streaming && !signal.aborted;
+    // Quiet watchdog: every bit of output re-arms it. When it fires, a reply that already holds a complete
+    // protocol block is accepted as it is; a turn that has produced nothing for TURN_STALL_MS is given up on.
+    let lastActivity = Date.now();
+    let quietTimer: ReturnType<typeof setTimeout> | undefined;
+    let settleTurn!: (outcome: 'settled' | Error) => void;
+    const watchdog = new Promise<'settled'>((resolve, reject) => {
+      settleTurn = outcome => (outcome instanceof Error ? reject(outcome) : resolve(outcome));
+    });
+    const checkQuiet = () => {
+      if (hasCompleteProtocolBlock(message.content)) settleTurn('settled');
+      else if (Date.now() - lastActivity >= this.timing.stallMs) {
+        settleTurn(new Error(t('error.turn.stalled', {
+          name: member.displayName, minutes: Math.max(1, Math.round(this.timing.stallMs / 60_000)),
+        })));
+      } else armQuiet();
+    };
+    const armQuiet = () => {
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(checkQuiet, Math.min(this.timing.settleMs, this.timing.stallMs));
+    };
+    const touch = () => {
+      lastActivity = Date.now();
+      armQuiet();
+    };
     const allAttachments = collectSessionAttachments(session);
     const sentSet = run.sentAttachments.get(member.id) ?? new Set<string>();
     const unsentAttachments = allAttachments.filter(att => !sentSet.has(att.id));
@@ -757,44 +802,61 @@ export class ParliamentOrchestrator {
         return handle.sendTurn(prompt, {
           onDelta: delta => {
             if (!streaming()) return;
+            touch();
             message.content += delta;
             this.publish(session, { type: 'message_delta', sessionId: session.id, messageId: message.id, delta });
           },
           onThinking: delta => {
             if (!streaming()) return;
+            touch();
             message.thinking += delta;
             this.publish(session, { type: 'thinking_delta', sessionId: session.id, messageId: message.id, delta });
           },
           onToolActivity: activity => {
             if (!streaming()) return;
+            touch();
             message.toolEvents.push(activity);
             this.publish(session, { type: 'tool_activity', sessionId: session.id, messageId: message.id, activity });
           },
         }, signal, unsentAttachments);
       });
-      const result = await withAbort(operation, signal);
+      // The harness may still settle after the watchdog has; that late outcome is not wanted.
+      operation.catch(() => undefined);
+      armQuiet();
+      const result = await withAbort(Promise.race([operation, watchdog]), signal);
       for (const att of unsentAttachments) sentSet.add(att.id);
       run.sentAttachments.set(member.id, sentSet);
-      message.content = result.text || message.content;
-      message.thinking = result.thinking || message.thinking;
-      if (result.toolEvents.length) message.toolEvents = result.toolEvents;
-      if (result.aborted) throw new Error('Turn interrupted');
+      if (result === 'settled') {
+        // The CLI never closed its turn: drop that session so the member's next turn starts on a clean one.
+        // Prompts are self-contained, so nothing the member needs is lost.
+        await this.dropAgent(run, member, agent);
+      } else {
+        message.content = result.text || message.content;
+        message.thinking = result.thinking || message.thinking;
+        if (result.toolEvents.length) message.toolEvents = result.toolEvents;
+        if (result.usage) message.usage = result.usage;
+        if (result.aborted) throw new Error('Turn interrupted');
+      }
     } catch (error) {
       message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
-      if (!signal.aborted && agent) {
-        await Promise.allSettled([agent.then(handle => handle.dispose())]);
-        if (run.agents.get(member.id) === agent) {
-          run.agents.delete(member.id);
-          run.sentAttachments.delete(member.id);
-        }
-      }
+      if (!signal.aborted && agent) await this.dropAgent(run, member, agent);
     } finally {
+      clearTimeout(quietTimer);
       message.streaming = false;
       message.completedAt = Date.now();
       this.save(session);
       this.publish(session, { type: 'message_completed', sessionId: session.id, message });
     }
     return message;
+  }
+
+  /** Closes one member's harness session after a failed or unfinished turn, if it is still the member's current one. */
+  private async dropAgent(run: Run, member: MemberConfig, agent: Promise<HarnessAgentSession>): Promise<void> {
+    if (run.agents.get(member.id) === agent) {
+      run.agents.delete(member.id);
+      run.sentAttachments.delete(member.id);
+    }
+    await Promise.allSettled([agent.then(handle => handle.dispose())]);
   }
 
   /** Ends the given members' harness sessions; their next turn starts a fresh one from a self-contained prompt. */

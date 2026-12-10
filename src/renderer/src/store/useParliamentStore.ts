@@ -12,9 +12,20 @@ import type {
   UpdateParliamentInput,
 } from '@shared/types';
 import { applyLocale, persistLocale, preferredLocale } from '../i18n';
+import { applyDeltaBatch, DeltaBatcher } from '@shared/stream-batch';
 
 // Module-level singleton guard prevents duplicate IPC listeners under React StrictMode or Vite HMR
 let activeStreamUnsubscribe: (() => void) | null = null;
+
+/**
+ * Streamed text is applied at most once per frame. While the window is hidden or minimized there are no frames,
+ * so a slower timer keeps the conversation current without re-rendering it for every token in the background.
+ */
+const deltaBatcher = new DeltaBatcher();
+let deltaFrame: number | null = null;
+let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+const VISIBLE_FLUSH_FALLBACK_MS = 120;
+const HIDDEN_FLUSH_MS = 1_000;
 
 /** Built-in presets are generated in the UI language; user presets keep the names they were saved with. */
 function localizeWorkflows(workflows: WorkflowPreset[]): WorkflowPreset[] {
@@ -142,9 +153,40 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
       activeStreamUnsubscribe();
       activeStreamUnsubscribe = null;
     }
-    const unsub = window.parliaments.onEvent((event) => {
+    const flushDeltas = () => {
+      if (deltaFrame !== null) cancelAnimationFrame(deltaFrame);
+      if (deltaTimer !== null) clearTimeout(deltaTimer);
+      deltaFrame = null;
+      deltaTimer = null;
+      if (!deltaBatcher.size) return;
+      const entries = deltaBatcher.take();
+      set(state => ({ sessions: applyDeltaBatch(state.sessions, entries) }));
+    };
+    const scheduleFlush = () => {
+      if (deltaTimer !== null) return;
+      const hidden = document.visibilityState === 'hidden';
+      deltaTimer = setTimeout(flushDeltas, hidden ? HIDDEN_FLUSH_MS : VISIBLE_FLUSH_FALLBACK_MS);
+      if (!hidden) deltaFrame = requestAnimationFrame(flushDeltas);
+    };
+    const onVisibility = () => {
+      // Coming back from the background: show everything that streamed meanwhile in one update.
+      if (document.visibilityState === 'visible') flushDeltas();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const stop = window.parliaments.onEvent((event) => {
+      if (deltaBatcher.add(event)) {
+        scheduleFlush();
+        return;
+      }
+      // Anything else (a message completing, a phase change) lands after the text that preceded it.
+      flushDeltas();
       get().applyStreamEvent(event);
     });
+    const unsub = () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushDeltas();
+    };
     activeStreamUnsubscribe = unsub;
     return () => {
       if (activeStreamUnsubscribe === unsub) {

@@ -4,6 +4,7 @@ import { useParliamentStore, useT } from './store/useParliamentStore';
 import { formatClockTime } from './i18n';
 import { LanguageMenu } from './components/LanguageMenu';
 import { UpdateMenu } from './components/UpdateMenu';
+import { StorageMenu } from './components/StorageMenu';
 import { Sidebar } from './components/Sidebar';
 import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
@@ -81,6 +82,7 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-1 app-no-drag">
           <UpdateMenu />
           <LanguageMenu />
+          <StorageMenu />
           <button
             type="button"
             onClick={() => setHarnessDrawerOpen(!harnessDrawerOpen)}

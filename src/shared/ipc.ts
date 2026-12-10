@@ -16,6 +16,7 @@ import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessI
 import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
 import type { LocalePack } from './i18n/core';
 import type { UpdateState } from './update';
+import type { StorageItemId, StorageReport } from './storage';
 
 export const IPC_CHANNELS = {
   HARNESS_LIST: 'parliaments:harness:list',
@@ -46,6 +47,9 @@ export const IPC_CHANNELS = {
   DIALOG_SELECT_DIR: 'parliaments:dialog:select-dir',
   DIALOG_SELECT_FILES: 'parliaments:dialog:select-files',
   DIALOG_SAVE_MARKDOWN: 'parliaments:dialog:save-markdown',
+  STORAGE_REPORT: 'parliaments:storage:report',
+  STORAGE_CLEAR: 'parliaments:storage:clear',
+  STORAGE_OPEN: 'parliaments:storage:open',
   ATTACHMENTS_STAGE: 'parliaments:attachments:stage',
   SHELL_OPEN_PATH: 'parliaments:shell:open-path',
   EVENT_STREAM: 'parliaments:event:stream',
@@ -108,6 +112,12 @@ export interface ParliamentsApi {
   selectDirectory(defaultPath?: string): Promise<string | null>;
   /** Asks where to save and writes the Markdown there; resolves to the saved path, or null when cancelled */
   saveMarkdown(fileName: string, markdown: string, directory?: string): Promise<string | null>;
+  /** Sizes of everything the app keeps on disk */
+  storageReport(): Promise<StorageReport>;
+  /** Empties a cache that is safe to empty; returns the new report */
+  clearStorage(id: StorageItemId): Promise<StorageReport>;
+  /** Opens 'data', a storage kind's folder, or `workspace:<sessionId>` in the file manager */
+  openStorage(target: StorageItemId | 'data' | `workspace:${string}`): Promise<void>;
   selectFiles(): Promise<AttachmentStageResult>;
   stageAttachments(items: AttachmentStageInput[]): Promise<AttachmentStageResult>;
   getFilePath(file: File): string;

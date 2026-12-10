@@ -1,3 +1,4 @@
+import type { TokenUsage } from './usage';
 import type { WorkflowPreset } from './workflow';
 
 export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'custom-api';
@@ -135,6 +136,8 @@ export interface ParliamentMessage {
   floor?: FloorMarker;
   streaming?: boolean;
   error?: string;
+  /** Tokens the engine reported for this turn */
+  usage?: TokenUsage;
   createdAt: number;
   completedAt?: number;
 }
@@ -170,6 +173,8 @@ export interface ParliamentSession {
   topic: string;
   acceptanceCriteria: string;
   workspaceDir: string;
+  /** The workspace is the discussion's own folder in the app's data (no folder was chosen) */
+  workspaceManaged?: boolean;
   maxRounds: number;
   currentRound: number;
   phase: ParliamentPhase;
@@ -184,6 +189,8 @@ export interface ParliamentSession {
   error?: string;
   createdAt: number;
   updatedAt: number;
+  /** When the latest council run (a first start or a refinement) began; direct replies do not count */
+  runStartedAt?: number;
   completedAt?: number;
 }
 

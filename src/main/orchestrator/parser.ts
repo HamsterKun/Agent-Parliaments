@@ -72,3 +72,11 @@ export function parseMemberVote(text: string) {
   }
   return null;
 }
+
+/**
+ * True once the reply carries a complete, valid protocol block (vote, moderator control or floor turn).
+ * Every council turn that ends with a block has said all the app needs once that block is closed.
+ */
+export function hasCompleteProtocolBlock(text: string): boolean {
+  return parseMemberVote(text) !== null || parseModeratorDecision(text) !== null || parseFloorTurn(text) !== null;
+}
