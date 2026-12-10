@@ -13,27 +13,38 @@ import type {
   UpdateParliamentInput,
 } from '../shared/types';
 
+/**
+ * ipcRenderer.invoke reports main-process errors as "Error invoking remote method '<channel>': Error: <message>".
+ * Strip that wrapper so every caller (and the user) sees the message the main process wrote.
+ */
+function invoke(channel: string, ...args: unknown[]): Promise<any> {
+  return ipcRenderer.invoke(channel, ...args).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(message.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, ''));
+  });
+}
+
 const api: ParliamentsApi = {
-  i18nInit: () => ipcRenderer.invoke(IPC_CHANNELS.I18N_INIT),
-  setLocale: locale => ipcRenderer.invoke(IPC_CHANNELS.I18N_SET_LOCALE, locale),
-  openLocalePacksDir: () => ipcRenderer.invoke(IPC_CHANNELS.I18N_OPEN_PACKS_DIR),
-  listWorkflows: () => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_LIST),
-  saveWorkflow: input => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_SAVE, input),
-  deleteWorkflow: id => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DELETE, id),
-  duplicateWorkflow: (id, name) => ipcRenderer.invoke(IPC_CHANNELS.WORKFLOW_DUPLICATE, id, name),
+  i18nInit: () => invoke(IPC_CHANNELS.I18N_INIT),
+  setLocale: locale => invoke(IPC_CHANNELS.I18N_SET_LOCALE, locale),
+  openLocalePacksDir: () => invoke(IPC_CHANNELS.I18N_OPEN_PACKS_DIR),
+  listWorkflows: () => invoke(IPC_CHANNELS.WORKFLOW_LIST),
+  saveWorkflow: input => invoke(IPC_CHANNELS.WORKFLOW_SAVE, input),
+  deleteWorkflow: id => invoke(IPC_CHANNELS.WORKFLOW_DELETE, id),
+  duplicateWorkflow: (id, name) => invoke(IPC_CHANNELS.WORKFLOW_DUPLICATE, id, name),
   resolveHumanGate: (id, decision, feedback) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, id, decision, feedback),
-  listHarnesses: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LIST),
+    invoke(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, id, decision, feedback),
+  listHarnesses: () => invoke(IPC_CHANNELS.HARNESS_LIST),
   refreshHarnesses: (harnessId?: HarnessId) =>
-    ipcRenderer.invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),
-  harnessInstallOptions: () => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
-  installHarness: (id, directory) => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
-  cancelHarnessInstall: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
-  openHarnessLogin: id => ipcRenderer.invoke(IPC_CHANNELS.HARNESS_LOGIN, id),
-  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
-  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
-  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
-  openReleasesPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_RELEASES),
+    invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),
+  harnessInstallOptions: () => invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
+  installHarness: (id, directory) => invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
+  cancelHarnessInstall: id => invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
+  openHarnessLogin: id => invoke(IPC_CHANNELS.HARNESS_LOGIN, id),
+  getUpdateState: () => invoke(IPC_CHANNELS.UPDATE_GET_STATE),
+  checkForUpdates: () => invoke(IPC_CHANNELS.UPDATE_CHECK),
+  installUpdate: () => invoke(IPC_CHANNELS.UPDATE_INSTALL),
+  openReleasesPage: () => invoke(IPC_CHANNELS.UPDATE_OPEN_RELEASES),
   onUpdateState: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => listener(state);
     ipcRenderer.on(IPC_CHANNELS.UPDATE_STATE, handler);
@@ -50,38 +61,40 @@ const api: ParliamentsApi = {
     return () => { ipcRenderer.off(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler); };
   },
   listCustomApiModels: (config: CustomApiConfig) =>
-    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, config),
-  listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_LIST),
+    invoke(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, config),
+  testCustomApi: (config: CustomApiConfig, modelId: string) =>
+    invoke(IPC_CHANNELS.CUSTOM_API_TEST, config, modelId),
+  listSessions: () => invoke(IPC_CHANNELS.SESSION_LIST),
   getSession: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET, sessionId),
+    invoke(IPC_CHANNELS.SESSION_GET, sessionId),
   createSession: (input: CreateParliamentInput) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_CREATE, input),
+    invoke(IPC_CHANNELS.SESSION_CREATE, input),
   updateSession: (sessionId: string, patch: UpdateParliamentInput) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_UPDATE, sessionId, patch),
+    invoke(IPC_CHANNELS.SESSION_UPDATE, sessionId, patch),
   dispatchPrompt: (sessionId: string, input: DispatchPromptInput) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_DISPATCH_PROMPT, sessionId, input),
+    invoke(IPC_CHANNELS.SESSION_DISPATCH_PROMPT, sessionId, input),
   startSession: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_START, sessionId),
+    invoke(IPC_CHANNELS.SESSION_START, sessionId),
   pauseSession: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_PAUSE, sessionId),
+    invoke(IPC_CHANNELS.SESSION_PAUSE, sessionId),
   resumeSession: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_RESUME, sessionId),
+    invoke(IPC_CHANNELS.SESSION_RESUME, sessionId),
   stopSession: (sessionId: string, reason?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_STOP, sessionId, reason),
+    invoke(IPC_CHANNELS.SESSION_STOP, sessionId, reason),
   interjectSession: (sessionId: string, message: string, attachments?: ChatAttachment[]) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_INTERJECT, sessionId, message, attachments),
+    invoke(IPC_CHANNELS.SESSION_INTERJECT, sessionId, message, attachments),
   forceFinalizeSession: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_FORCE_FINALIZE, sessionId),
+    invoke(IPC_CHANNELS.SESSION_FORCE_FINALIZE, sessionId),
   deleteSession: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
-  selectDirectory: defaultPath => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
-  selectFiles: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES),
-  saveMarkdown: (fileName, markdown, directory) => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SAVE_MARKDOWN, fileName, markdown, directory),
-  storageReport: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE_REPORT),
-  clearStorage: id => ipcRenderer.invoke(IPC_CHANNELS.STORAGE_CLEAR, id),
-  openStorage: target => ipcRenderer.invoke(IPC_CHANNELS.STORAGE_OPEN, target),
+    invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
+  selectDirectory: defaultPath => invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
+  selectFiles: () => invoke(IPC_CHANNELS.DIALOG_SELECT_FILES),
+  saveMarkdown: (fileName, markdown, directory) => invoke(IPC_CHANNELS.DIALOG_SAVE_MARKDOWN, fileName, markdown, directory),
+  storageReport: () => invoke(IPC_CHANNELS.STORAGE_REPORT),
+  clearStorage: id => invoke(IPC_CHANNELS.STORAGE_CLEAR, id),
+  openStorage: target => invoke(IPC_CHANNELS.STORAGE_OPEN, target),
   stageAttachments: (items: AttachmentStageInput[]) =>
-    ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENTS_STAGE, items),
+    invoke(IPC_CHANNELS.ATTACHMENTS_STAGE, items),
   getFilePath: (file: File) => {
     try {
       return webUtils.getPathForFile(file);
@@ -89,7 +102,7 @@ const api: ParliamentsApi = {
       return '';
     }
   },
-  openPath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.SHELL_OPEN_PATH, filePath),
+  openPath: (filePath: string) => invoke(IPC_CHANNELS.SHELL_OPEN_PATH, filePath),
   onEvent: (listener: (event: ParliamentStreamEvent) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: ParliamentStreamEvent) => {
       listener(payload);

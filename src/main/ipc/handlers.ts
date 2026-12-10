@@ -16,7 +16,7 @@ import type {
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from '../../shared/types';
-import { fetchCustomApiModels } from '../harnesses/custom-api-adapter';
+import { listCustomApiModels, testCustomApiConnection } from '../harnesses/custom-api-adapter';
 import type { HarnessInstaller } from '../harnesses/harness-installer';
 import { HarnessAuthError, type HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
@@ -89,7 +89,10 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, async (_event, config: CustomApiConfig) => {
-    return fetchCustomApiModels(config);
+    return listCustomApiModels(config);
+  });
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_API_TEST, async (_event, config: CustomApiConfig, modelId: string) => {
+    return testCustomApiConnection(config, String(modelId ?? ''));
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_LIST, async () => {

@@ -1,6 +1,6 @@
 import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 import fs from 'node:fs';
-import type { ChatAttachment, CustomApiConfig, HarnessStatus, ModelInfo } from '../../shared/types';
+import type { ChatAttachment, CustomApiConfig, CustomApiModelList, CustomApiTestResult, HarnessStatus, ModelInfo } from '../../shared/types';
 import { asRecord, firstString } from './codex-adapter';
 import { t } from '../../shared/i18n';
 import type {
@@ -12,6 +12,9 @@ import type {
 } from './types';
 
 const MODELS_TIMEOUT = 15_000;
+const TEST_TIMEOUT = 30_000;
+/** Statuses meaning the service has no GET /models route (rather than a bad key or a server fault) */
+const NO_MODELS_ROUTE = new Set([404, 405, 501]);
 // An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
 const TURN_TIMEOUT = 30 * 60_000;
 
@@ -150,6 +153,76 @@ async function readErrorSummary(response: Response): Promise<string> {
   }
 }
 
+/** The service answered, but has no model-list endpoint: the user can still type a model ID. */
+export class ModelListUnavailableError extends Error {
+  constructor(readonly detail: string) {
+    super(t('error.customApi.listModelsFailed', { detail }));
+    this.name = 'ModelListUnavailableError';
+  }
+}
+
+/** For the UI: a missing /models route is a normal outcome, not a failure. */
+export async function listCustomApiModels(config: CustomApiConfig): Promise<CustomApiModelList> {
+  try {
+    return { models: await fetchCustomApiModels(config) };
+  } catch (error) {
+    if (error instanceof ModelListUnavailableError) return { unsupported: true, detail: error.detail };
+    throw error;
+  }
+}
+
+/** Network failures surface as "fetch failed"; the cause (ENOTFOUND, ECONNREFUSED, a TLS error...) says why */
+function networkErrorText(error: unknown): string {
+  const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+  const detail = cause?.code ?? cause?.message ?? (error instanceof Error ? error.message : String(error));
+  return t('error.customApi.network', { detail });
+}
+
+/**
+ * Sends the smallest real request a council turn would make: one user message to {base}/chat/completions
+ * with the same headers, so it checks the URL, key and model ID together. Not streamed and capped at a
+ * few tokens. Newer models that reject max_tokens get one retry with max_completion_tokens.
+ */
+export async function testCustomApiConnection(
+  config: CustomApiConfig,
+  modelId: string,
+  timeoutMs = TEST_TIMEOUT,
+): Promise<CustomApiTestResult> {
+  const model = modelId.trim();
+  if (!model) return { ok: false, error: t('error.customApi.testModelRequired') };
+  let url: string;
+  try {
+    url = buildCustomApiEndpoints(config.baseUrl).chatCompletionsUrl;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const started = Date.now();
+  const send = (limit: 'max_tokens' | 'max_completion_tokens') => fetch(url, {
+    method: 'POST',
+    headers: { ...buildAuthHeaders(config.apiKey), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK.' }], stream: false, [limit]: 16 }),
+    signal: controller.signal,
+  });
+  try {
+    let response = await send('max_tokens');
+    if (response.status === 400) {
+      const detail = await readErrorSummary(response);
+      if (!/max_tokens/i.test(detail)) return { ok: false, error: detail };
+      response = await send('max_completion_tokens');
+    }
+    if (!response.ok) return { ok: false, error: await readErrorSummary(response) };
+    await response.text();
+    return { ok: true, latencyMs: Date.now() - started };
+  } catch (error) {
+    if (controller.signal.aborted) return { ok: false, error: t('error.customApi.testTimeout') };
+    return { ok: false, error: networkErrorText(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchCustomApiModels(
   config: CustomApiConfig,
   timeoutMs = MODELS_TIMEOUT,
@@ -164,7 +237,9 @@ export async function fetchCustomApiModels(
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(t('error.customApi.listModelsFailed', { detail: await readErrorSummary(response) }));
+      const detail = await readErrorSummary(response);
+      if (NO_MODELS_ROUTE.has(response.status)) throw new ModelListUnavailableError(detail);
+      throw new Error(t('error.customApi.listModelsFailed', { detail }));
     }
     const data: unknown = await response.json();
     const models = parseOpenAiModelsResponse(data);
@@ -176,6 +251,8 @@ export async function fetchCustomApiModels(
     if (controller.signal.aborted) {
       throw new Error(t('error.customApi.listModelsTimeout'));
     }
+    // fetch() rejects with a bare TypeError("fetch failed") when the host cannot be reached
+    if (error instanceof TypeError) throw new Error(networkErrorText(error));
     throw error;
   } finally {
     clearTimeout(timer);

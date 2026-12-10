@@ -4,6 +4,8 @@ import type {
   ChatAttachment,
   CreateParliamentInput,
   CustomApiConfig,
+  CustomApiModelList,
+  CustomApiTestResult,
   DispatchPromptInput,
   HarnessId,
   HarnessStatus,
@@ -27,6 +29,7 @@ export const IPC_CHANNELS = {
   HARNESS_INSTALL_PROGRESS: 'parliaments:harness:install-progress',
   HARNESS_LOGIN: 'parliaments:harness:login',
   CUSTOM_API_LIST_MODELS: 'parliaments:custom-api:list-models',
+  CUSTOM_API_TEST: 'parliaments:custom-api:test',
   SESSION_LIST: 'parliaments:session:list',
   SESSION_GET: 'parliaments:session:get',
   SESSION_CREATE: 'parliaments:session:create',
@@ -97,7 +100,8 @@ export interface ParliamentsApi {
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
   openHarnessLogin(id: InstallableHarnessId): Promise<void>;
   onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
-  listCustomApiModels(config: CustomApiConfig): Promise<ModelInfo[]>;
+  listCustomApiModels(config: CustomApiConfig): Promise<CustomApiModelList>;
+  testCustomApi(config: CustomApiConfig, modelId: string): Promise<CustomApiTestResult>;
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
   createSession(input: CreateParliamentInput): Promise<SessionLaunchReply>;

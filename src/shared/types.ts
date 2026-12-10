@@ -8,6 +8,16 @@ export interface CustomApiConfig {
   apiKey: string;
 }
 
+/** GET {base}/models: a list, or a note that the service has no such endpoint (many "compatible" APIs don't) */
+export type CustomApiModelList =
+  | { models: ModelInfo[] }
+  | { unsupported: true; detail: string };
+
+/** A one-message chat completion that checks the URL, key and model together */
+export type CustomApiTestResult =
+  | { ok: true; latencyMs: number }
+  | { ok: false; error: string };
+
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
 export type SandboxMode = 'read-only' | 'workspace-write';

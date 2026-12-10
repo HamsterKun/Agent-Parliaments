@@ -542,7 +542,7 @@
     "customApi.filterModels": "取得した {count} 個のモデルを絞り込む...",
     "customApi.chooseModel": "— API が返した {count} 個のモデルから選択 —",
     "customApi.noMatch": "一致するモデルがありません。下で直接入力できます",
-    "customApi.modelPlaceholder": "モデル ID を入力または選択（例：gpt-4o / deepseek-chat）",
+    "customApi.modelPlaceholder": "モデル ID（例：gpt-4o / deepseek-chat）",
     "artifact.seats": "席",
     "artifact.deliverable": "成果物",
     "artifact.addMember": "メンバーを追加",
@@ -635,6 +635,14 @@
     "tray.quitRunningTitle": "{count} 件の議論が進行中です。終了しますか？",
     "tray.quitRunningDetail": "終了すると議論は中断されます。これまでの発言と成果物は保存されます。",
     "tray.tooltipRunning": "{count} 件の議論が進行中",
-    "tray.hiddenHint": "Agent Parliaments はバックグラウンドで動作中で、進行中の議論も続きます。トレイアイコンをクリックすると戻れます。終了するには右クリックしてください。"
+    "tray.hiddenHint": "Agent Parliaments はバックグラウンドで動作中で、進行中の議論も続きます。トレイアイコンをクリックすると戻れます。終了するには右クリックしてください。",
+    "error.customApi.network": "API に接続できませんでした（{detail}）。アドレスとネットワークを確認してください。",
+    "error.customApi.testModelRequired": "先にモデル ID を入力してください。",
+    "error.customApi.testTimeout": "テストリクエストがタイムアウトしました。応答がありません。",
+    "customApi.modelsUnsupported": "このサービスはモデル一覧を提供していません。下にモデル ID を直接入力してください（プロバイダーのコンソールで確認できます）。入力後「接続テスト」で使えるか確認できます。",
+    "customApi.test": "接続テスト",
+    "customApi.testing": "テスト中…",
+    "customApi.testOk": "接続できました。モデルは使えます（{ms} ms）",
+    "customApi.testFailed": "テストに失敗しました：{error}"
   }
 }

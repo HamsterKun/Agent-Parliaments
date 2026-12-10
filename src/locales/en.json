@@ -653,6 +653,14 @@
     "tray.hiddenHint": "Agent Parliaments is still running in the background, and running discussions continue. Click the tray icon to come back, or right-click it to quit.",
     "tray.quitRunningTitle#one": "{count} discussion is still running. Quit anyway?",
     "tray.quitRunningDetail#one": "Quitting interrupts it. Messages and deliverables so far are kept.",
-    "tray.tooltipRunning#one": "{count} discussion running"
+    "tray.tooltipRunning#one": "{count} discussion running",
+    "error.customApi.network": "Couldn't reach the API ({detail}). Check the address and your network.",
+    "error.customApi.testModelRequired": "Enter a model ID first.",
+    "error.customApi.testTimeout": "The test request timed out without a reply.",
+    "customApi.modelsUnsupported": "This service doesn't offer a model list. Type the model ID below (your provider's console shows it), then use Test connection to check it works.",
+    "customApi.test": "Test connection",
+    "customApi.testing": "Testing…",
+    "customApi.testOk": "Connected. The model works ({ms} ms).",
+    "customApi.testFailed": "Test failed: {error}"
   }
 }
