@@ -69,7 +69,14 @@ export interface MemberVote {
   summary: string;
   blockingObjections: string[];
   updatedAt: number;
+  /** 'advance' = an advance vote (move on vs. refine again); absent = a consensus vote on the deliverable */
+  kind?: 'advance';
 }
+
+/** Open-floor bookkeeping on a message: a member who passed, or the memo that closes the floor */
+export type FloorMarker =
+  | { kind: 'pass' }
+  | { kind: 'memo'; passes: number; speeches: number; inputChanged: boolean };
 
 export interface ToolActivity {
   id: string;
@@ -123,6 +130,7 @@ export interface ParliamentMessage {
   toolEvents: ToolActivity[];
   attachments?: ChatAttachment[];
   vote?: MemberVote;
+  floor?: FloorMarker;
   streaming?: boolean;
   error?: string;
   createdAt: number;

@@ -1,13 +1,14 @@
-import type { MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase, ParliamentSession } from '../../shared/types';
+import type { FloorMarker, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase, ParliamentSession } from '../../shared/types';
+import { stripProtocolBlocks } from '../../shared/protocol-text';
 import {
-  DEFAULT_RED_TEAM_KEYWORDS,
+  DEFAULT_RED_TEAM_KEYWORDS, FREE_DISCUSSION_DEFAULT_MAX_PASSES,
   type ApprovalRule, type HumanGateDecision, type WorkflowEdge, type WorkflowNode,
   type WorkflowPreset, type WorkflowSourceHandle,
 } from '../../shared/workflow';
-import { parseModeratorDecision } from './parser';
+import { parseFloorTurn, parseModeratorDecision } from './parser';
 import { t } from '../../shared/i18n';
 import {
-  blindDraftStagePrompt, customStagePrompt, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
+  advanceVotePrompt, blindDraftStagePrompt, customStagePrompt, freeDiscussionPrompt, type OpenFloorState, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
   finalizeStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt,
 } from './prompts';
 
@@ -16,7 +17,13 @@ interface WorkflowExecution {
   enter(node: WorkflowNode, phase?: ParliamentPhase): void;
   brief(): void;
   turn(member: MemberConfig, phase: ParliamentPhase, prompt: string): Promise<ParliamentMessage>;
-  vote(members: MemberConfig[], prompt: string): Promise<MemberVote[]>;
+  vote(members: MemberConfig[], prompt: string, kind?: MemberVote['kind']): Promise<MemberVote[]>;
+  /** Attach open-floor bookkeeping to a finished message and republish it */
+  annotate(message: ParliamentMessage, floor: FloorMarker): void;
+  /** Post the memo that closes an open floor */
+  floorMemo(content: string, floor: FloorMarker): ParliamentMessage;
+  /** Drop these members' harness sessions, so what was said in a stage does not linger in their context */
+  resetContext(members: MemberConfig[]): Promise<void>;
   humanGate(node: WorkflowNode): Promise<HumanGateDecision>;
   updateDeliverable(markdown: string | undefined, memberId: string): void;
 }
@@ -41,9 +48,9 @@ function passes(votes: MemberVote[], rule: ApprovalRule): boolean {
 }
 
 const phases = {
-  start: 'briefing', blind_draft: 'blind_draft', round_robin: 'critique_refine', peer_critique: 'critique_refine',
+  start: 'briefing', blind_draft: 'blind_draft', round_robin: 'critique_refine', free_discussion: 'critique_refine', peer_critique: 'critique_refine',
   adversarial_debate: 'critique_refine', custom_stage: 'critique_refine', moderator_synthesize: 'critique_refine',
-  consensus_vote: 'consensus_gate', human_gate: undefined, finalize: 'finalizing',
+  consensus_vote: 'consensus_gate', advance_vote: 'consensus_gate', human_gate: undefined, finalize: 'finalizing',
 } as const satisfies Record<WorkflowNode['type'], ParliamentPhase | undefined>;
 
 export class WorkflowRunner {
@@ -190,6 +197,17 @@ export class WorkflowRunner {
         this.gateApproved = passes(votes, rule);
         return this.gateApproved ? 'approved' : 'rejected';
       }
+      case 'advance_vote': {
+        const rule = node.config.approvalRule ?? 'majority';
+        const start = session.messages.length;
+        const votes = await execution.vote(this.voters, advanceVotePrompt(session, this.lastStageMessages, rule), 'advance');
+        // Votes ride along with what was voted on, so the next stage sees both the material and the gaps named.
+        this.lastStageMessages = [...this.lastStageMessages, ...session.messages.slice(start).filter(message => message.vote)];
+        return passes(votes, rule) ? 'approved' : 'rejected';
+      }
+      case 'free_discussion':
+        await this.openFloor(node);
+        return 'default';
       case 'human_gate':
         this.ensureCandidate();
         this.gateApproved = await execution.humanGate(node) === 'approve';
@@ -211,6 +229,67 @@ export class WorkflowRunner {
         return 'default';
       }
     }
+  }
+
+  /**
+   * Open floor: members take turns, each either passing or speaking freely (and optionally rewriting the input
+   * or the shared memo). The floor closes after a full pass with no speaker, or at the pass cap. Only the input
+   * and the memo flow on; the conversation itself stays here.
+   */
+  private async openFloor(node: WorkflowNode): Promise<void> {
+    const { session, execution } = this;
+    const last = this.lastStageMessages;
+    const members = this.participants(node);
+    const custom = expandWorkflowPrompt(node.config.promptTemplate, session, last);
+    const plain = (messages: ParliamentMessage[]) => messages
+      .map(message => ({ ...message, content: stripProtocolBlocks(message.content) }))
+      .filter(message => !message.error && message.content.trim());
+    const floor: OpenFloorState = {
+      input: session.deliverable?.markdown
+        ?? plain(last).map(message => `## ${message.senderName}\n\n${message.content.trim()}`).join('\n\n'),
+      memo: '', speeches: [], pass: 0, maxPasses: node.config.maxPasses ?? FREE_DISCUSSION_DEFAULT_MAX_PASSES,
+    };
+    let inputEditor: string | undefined;
+    let speeches = 0;
+
+    while (floor.pass < floor.maxPasses) {
+      floor.pass++;
+      let spoke = false;
+      for (const member of members) {
+        const message = await execution.turn(member, 'critique_refine', freeDiscussionPrompt(session, floor, custom));
+        await execution.checkpoint();
+        if (message.error) continue;
+        const turn = parseFloorTurn(message.content);
+        const input = turn?.input?.trim() ? turn.input : undefined;
+        const memo = turn?.memo !== undefined && turn.memo !== floor.memo ? turn.memo : undefined;
+        const speaks = turn ? turn.speak || input !== undefined || memo !== undefined : Boolean(stripProtocolBlocks(message.content));
+        if (!speaks) {
+          execution.annotate(message, { kind: 'pass' });
+          continue;
+        }
+        spoke = true;
+        speeches++;
+        floor.speeches = plain([...floor.speeches, message]);
+        if (input !== undefined && input !== floor.input) {
+          floor.input = input;
+          inputEditor = member.id;
+        }
+        if (memo !== undefined) floor.memo = memo;
+      }
+      if (!spoke) break;
+    }
+
+    if (inputEditor) {
+      this.fallbackMarkdown = undefined;
+      execution.updateDeliverable(floor.input, inputEditor);
+    }
+    const memo = execution.floorMemo(floor.memo.trim() || t('chat.floor.emptyMemo'), {
+      kind: 'memo', passes: floor.pass, speeches, inputChanged: Boolean(inputEditor),
+    });
+    // With a deliverable the input lives there; without one, the previous stage's output is the input and passes through.
+    this.lastStageMessages = session.deliverable ? [memo] : [...last, memo];
+    this.lastCollaborationMessages = this.lastStageMessages;
+    await execution.resetContext(members);
   }
 
   private ensureCandidate(): string {

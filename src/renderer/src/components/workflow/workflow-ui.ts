@@ -1,4 +1,4 @@
-import { Flag, GitPullRequest, Layers3, ListOrdered, MessageSquare, Play, Shield, UserCheck, Vote, WandSparkles } from 'lucide-react';
+import { ChevronsRight, Flag, GitPullRequest, Layers3, ListOrdered, MessageSquare, MessagesSquare, Play, Shield, UserCheck, Vote, WandSparkles } from 'lucide-react';
 import type { ApprovalRule, ParticipantScope } from '@shared/workflow';
 import { t } from '@shared/i18n';
 
@@ -24,8 +24,8 @@ export const categoryStyle = {
 export const workflowIconBadge = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border shadow-[0_1px_2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.85)]';
 
 export const nodeIcons = {
-  start: Play, finalize: Flag, blind_draft: MessageSquare, round_robin: ListOrdered, peer_critique: GitPullRequest,
-  adversarial_debate: Shield, custom_stage: WandSparkles, moderator_synthesize: Layers3, consensus_vote: Vote, human_gate: UserCheck,
+  start: Play, finalize: Flag, blind_draft: MessageSquare, round_robin: ListOrdered, free_discussion: MessagesSquare, peer_critique: GitPullRequest,
+  adversarial_debate: Shield, custom_stage: WandSparkles, moderator_synthesize: Layers3, consensus_vote: Vote, advance_vote: ChevronsRight, human_gate: UserCheck,
 };
 
 export function participantLabels(): Record<ParticipantScope, string> {

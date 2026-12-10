@@ -33,5 +33,15 @@ export const MemberVotePayloadSchema = z.object({
 
 export type MemberVotePayload = z.infer<typeof MemberVotePayloadSchema>;
 
+/** One member's turn on an open floor: pass, or speak and optionally rewrite the input and/or the shared memo. */
+export const FloorTurnSchema = z.object({
+  speak: z.boolean(),
+  input: z.string().optional(),
+  memo: z.string().optional(),
+});
+
+export type FloorTurn = z.infer<typeof FloorTurnSchema>;
+
 export const CONTROL_BLOCK_FENCE = 'parliament_control';
+export const FLOOR_BLOCK_FENCE = 'parliament_floor';
 export const VOTE_BLOCK_FENCE = 'parliament_vote';

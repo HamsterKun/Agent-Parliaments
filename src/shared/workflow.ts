@@ -2,12 +2,15 @@ import { z } from 'zod';
 import { t, type MessageKey } from './i18n';
 
 const nodeTypes = [
-  'start', 'blind_draft', 'round_robin', 'peer_critique', 'adversarial_debate', 'custom_stage',
-  'moderator_synthesize', 'consensus_vote', 'human_gate', 'finalize',
+  'start', 'blind_draft', 'round_robin', 'free_discussion', 'peer_critique', 'adversarial_debate', 'custom_stage',
+  'moderator_synthesize', 'consensus_vote', 'advance_vote', 'human_gate', 'finalize',
 ] as const;
 
 export type WorkflowNodeType = typeof nodeTypes[number];
 export type WorkflowNodeCategory = 'lifecycle' | 'collaboration' | 'governance' | 'control';
+
+export const FREE_DISCUSSION_MAX_PASSES_LIMIT = 10;
+export const FREE_DISCUSSION_DEFAULT_MAX_PASSES = 5;
 
 const configSchema = z.object({
   participants: z.enum(['non_moderators', 'all', 'moderator', 'role_match']).optional(),
@@ -22,6 +25,8 @@ const configSchema = z.object({
   approvalRule: z.enum(['unanimous', 'majority', 'supermajority']).optional(),
   humanPrompt: z.string().optional(),
   runModeratorSignoff: z.boolean().optional(),
+  /** Open floor: safety cap on how many times the floor goes round before it closes anyway */
+  maxPasses: z.number().int().min(1).max(FREE_DISCUSSION_MAX_PASSES_LIMIT).optional(),
 });
 
 const sourceHandleSchema = z.enum(['default', 'approved', 'rejected']);
@@ -115,11 +120,13 @@ export const WORKFLOW_NODE_CATALOG: WorkflowNodeMetadata[] = [
   catalogEntry('finalize', 'lifecycle', { runModeratorSignoff: true }, true, () => []),
   catalogEntry('blind_draft', 'collaboration', parallel, true, next),
   catalogEntry('round_robin', 'collaboration', { ...parallel, executionMode: 'sequential' }, true, next),
+  catalogEntry('free_discussion', 'collaboration', { participants: 'non_moderators', maxPasses: FREE_DISCUSSION_DEFAULT_MAX_PASSES }, true, next),
   catalogEntry('peer_critique', 'collaboration', { ...parallel, critiqueTarget: 'deliverable_and_last', strictness: 'constructive' }, true, next),
   catalogEntry('adversarial_debate', 'collaboration', { redTeamKeyword: DEFAULT_RED_TEAM_KEYWORDS, debateExchanges: 1 }, true, next),
   catalogEntry('custom_stage', 'collaboration', { ...parallel, updateDeliverable: false }, true, next),
   catalogEntry('moderator_synthesize', 'governance', { updateDeliverable: true }, true, next),
   catalogEntry('consensus_vote', 'governance', { approvalRule: 'unanimous' }, true, branches('workflow.output.passed', 'workflow.output.failed')),
+  catalogEntry('advance_vote', 'governance', { approvalRule: 'majority' }, true, branches('workflow.output.advance', 'workflow.output.refine')),
   catalogEntry('human_gate', 'control', {}, true, branches('workflow.output.release', 'workflow.output.sendBack')),
 ];
 
@@ -214,7 +221,7 @@ export function validateWorkflowPreset({ nodes, edges }: Pick<WorkflowPreset, 'n
     }
   }
 
-  for (const node of nodes.filter(node => node.type === 'consensus_vote' || node.type === 'human_gate')) {
+  for (const node of nodes.filter(node => workflowNodeMetadata(node.type).outputs.length === 2)) {
     const links = outgoing.get(node.id) ?? [];
     if (!links.some(edge => edge.sourceHandle === 'approved')) report('error', 'missing_approved_branch', t('workflow.issue.missingApprovedBranch', { label: node.label }), node.id);
     if (!links.some(edge => edge.sourceHandle === 'rejected')) report('warning', 'missing_rejected_branch', t('workflow.issue.missingRejectedBranch', { label: node.label }), node.id);

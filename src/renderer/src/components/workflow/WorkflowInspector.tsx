@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
-import { workflowNodeMetadata, type WorkflowEdge, type WorkflowNode, type WorkflowNodeConfig, type WorkflowPreset, type WorkflowValidationResult } from '@shared/workflow';
+import { FREE_DISCUSSION_DEFAULT_MAX_PASSES, FREE_DISCUSSION_MAX_PASSES_LIMIT, workflowNodeMetadata, type WorkflowEdge, type WorkflowNode, type WorkflowNodeConfig, type WorkflowPreset, type WorkflowValidationResult } from '@shared/workflow';
 import type { MessageKey } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowDangerButton, workflowField } from './workflow-ui';
 import { useT } from '../../store/useParliamentStore';
@@ -148,7 +148,7 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
 function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: boolean; edit: (node: WorkflowNode) => void }) {
   const t = useT();
   const { type, config } = node;
-  const participants = type === 'blind_draft' || type === 'round_robin' || type === 'peer_critique' || type === 'custom_stage';
+  const participants = type === 'blind_draft' || type === 'round_robin' || type === 'free_discussion' || type === 'peer_critique' || type === 'custom_stage';
   const update = (patch: WorkflowNodeConfig) => edit({ ...node, config: { ...config, ...patch } });
   return (
     <>
@@ -161,7 +161,7 @@ function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: bo
         <input className={workflowField} placeholder={t('workflow.inspector.commaSeparated')} value={config.roleKeyword ?? ''}
           onChange={event => update({ roleKeyword: event.target.value })} />
       </Field>}
-      {participants && type !== 'round_robin' && <Choice label={t('workflow.inspector.executionMode')} value={config.executionMode ?? 'parallel'}
+      {participants && type !== 'round_robin' && type !== 'free_discussion' && <Choice label={t('workflow.inspector.executionMode')} value={config.executionMode ?? 'parallel'}
         options={{ parallel: t('workflow.execution.parallel'), sequential: t('workflow.execution.sequential') }} change={value => update({ executionMode: value })} />}
       {type === 'peer_critique' && <>
         <Choice label={t('workflow.inspector.critiqueTarget')} value={config.critiqueTarget ?? 'deliverable_and_last'}
@@ -180,8 +180,16 @@ function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: bo
             onChange={event => update({ debateExchanges: event.target.value ? event.target.valueAsNumber : undefined })} />
         </Field>
       </>}
-      {type === 'consensus_vote' && <Choice label={t('workflow.inspector.approvalRule')} value={config.approvalRule ?? 'unanimous'} options={approvalLabels()}
+      {(type === 'consensus_vote' || type === 'advance_vote') && <Choice label={t('workflow.inspector.approvalRule')}
+        value={config.approvalRule ?? (type === 'advance_vote' ? 'majority' : 'unanimous')} options={approvalLabels()}
         change={value => update({ approvalRule: value })} />}
+      {type === 'free_discussion' && <Field label={t('workflow.inspector.maxPasses')}>
+        <input type="number" min={1} max={FREE_DISCUSSION_MAX_PASSES_LIMIT} className={workflowField}
+          value={config.maxPasses ?? FREE_DISCUSSION_DEFAULT_MAX_PASSES}
+          onChange={event => update({ maxPasses: Number.isFinite(event.target.valueAsNumber)
+            ? Math.min(FREE_DISCUSSION_MAX_PASSES_LIMIT, Math.max(1, Math.round(event.target.valueAsNumber))) : undefined })} />
+        <span className="block text-[10.5px] font-normal leading-relaxed text-zinc-400">{t('workflow.inspector.maxPassesHint')}</span>
+      </Field>}
       {type === 'human_gate' && <Field label={t('workflow.inspector.humanPrompt')}>
         <textarea rows={4} className={workflowField} value={config.humanPrompt ?? ''}
           onChange={event => update({ humanPrompt: event.target.value })} />

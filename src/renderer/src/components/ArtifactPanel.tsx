@@ -366,6 +366,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   const approvedCount = nonModerators.filter(
     (m) => session.votes[m.id]?.verdict === 'approve',
   ).length;
+  // The latest round of votes came from an advance vote (move on vs. refine), not the final consensus vote
+  const advanceRound = Object.values(session.votes).some((vote) => vote.kind === 'advance');
 
   const getHarness = (id: HarnessId) => harnesses.find((h) => h.id === id);
 
@@ -540,9 +542,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             (Object.keys(session.votes).length > 0 || session.phase === 'completed') && (
               <div className="rounded-xl px-3.5 py-2.5 surface-card space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-500 font-medium">{t('artifact.consensusProgress')}</span>
+                  <span className="text-zinc-500 font-medium">{t(advanceRound ? 'artifact.advanceProgress' : 'artifact.consensusProgress')}</span>
                   <span className="kbd-meta text-[11px] font-semibold text-emerald-700">
-                    {t('artifact.approvedCount', { approved: approvedCount, total: nonModerators.length })}
+                    {t(advanceRound ? 'artifact.advanceCount' : 'artifact.approvedCount', { approved: approvedCount, total: nonModerators.length })}
                   </span>
                 </div>
                 <div className="h-[3px] w-full rounded-full bg-zinc-100 overflow-hidden">
@@ -721,12 +723,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           {vote.verdict === 'approve' ? (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              {t('artifact.vote.approved')}
+                              {vote.kind === 'advance' ? t('artifact.vote.advance') : t('artifact.vote.approved')}
                             </>
                           ) : (
                             <>
                               <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              {t('artifact.vote.changes', { count: vote.blockingObjections.length })}
+                              {t(vote.kind === 'advance' ? 'artifact.vote.refine' : 'artifact.vote.changes', { count: vote.blockingObjections.length })}
                             </>
                           )}
                         </div>

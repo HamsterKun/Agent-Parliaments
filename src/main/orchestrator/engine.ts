@@ -3,7 +3,7 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  ChatAttachment, CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
+  ChatAttachment, CreateParliamentInput, DispatchPromptInput, FloorMarker, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
   ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
 } from '../../shared/types';
 import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
@@ -481,7 +481,14 @@ export class ParliamentOrchestrator {
         if (!session.messages.some(message => message.senderType === 'user')) this.addMessage(session, 'system', session.topic);
       },
       turn: (member, phase, prompt) => this.turn(run, member, phase, prompt),
-      vote: (members, prompt) => this.recordVotes(run, members, prompt),
+      vote: (members, prompt, kind) => this.recordVotes(run, members, prompt, kind),
+      annotate: (message, floor) => {
+        message.floor = floor;
+        this.save(session);
+        this.publish(session, { type: 'message_completed', sessionId: session.id, message });
+      },
+      floorMemo: (content, floor) => this.addMessage(session, 'system', content, undefined, floor),
+      resetContext: members => this.resetAgents(run, members),
       humanGate: node => this.waitForHumanGate(run, node),
       updateDeliverable: (markdown, memberId) => this.updateDeliverable(session, markdown, memberId),
     });
@@ -619,7 +626,7 @@ export class ParliamentOrchestrator {
     return votes.every(vote => vote.verdict === 'approve' && vote.blockingObjections.length === 0);
   }
 
-  private async recordVotes(run: Run, voters: MemberConfig[], prompt: string): Promise<MemberVote[]> {
+  private async recordVotes(run: Run, voters: MemberConfig[], prompt: string, kind?: MemberVote['kind']): Promise<MemberVote[]> {
     const { session } = run;
     session.votes = {};
     this.sync(session);
@@ -629,7 +636,7 @@ export class ParliamentOrchestrator {
       const payload = (message.error ? null : parseMemberVote(message.content)) ?? {
         verdict: 'abstain', summary: 'No valid structured vote was received.', blockingObjections: [],
       };
-      const vote: MemberVote = { ...payload, memberId: member.id, round: session.currentRound, updatedAt: Date.now() };
+      const vote: MemberVote = { ...payload, memberId: member.id, round: session.currentRound, updatedAt: Date.now(), ...(kind ? { kind } : {}) };
       message.vote = vote;
       session.votes[member.id] = vote;
       this.sync(session);
@@ -733,6 +740,17 @@ export class ParliamentOrchestrator {
     return message;
   }
 
+  /** Ends the given members' harness sessions; their next turn starts a fresh one from a self-contained prompt. */
+  private async resetAgents(run: Run, members: MemberConfig[]): Promise<void> {
+    const agents = members.flatMap(member => {
+      const agent = run.agents.get(member.id);
+      run.agents.delete(member.id);
+      run.sentAttachments.delete(member.id);
+      return agent ? [agent] : [];
+    });
+    await Promise.allSettled(agents.map(agent => agent.then(handle => handle.dispose())));
+  }
+
   private releaseAgents(run: Run): Promise<void> {
     if (run.cleanup) return run.cleanup;
     const agents = [...run.agents.values()];
@@ -791,18 +809,21 @@ export class ParliamentOrchestrator {
     senderType: 'system' | 'user',
     content: string,
     attachments?: ChatAttachment[],
-  ): void {
+    floor?: FloorMarker,
+  ): ParliamentMessage {
     const now = Date.now();
     const message: ParliamentMessage = {
       id: randomUUID(), sessionId: session.id, phase: session.phase, round: session.currentRound,
       nodeId: session.currentNodeId, nodeLabel: session.currentNodeLabel,
-      senderType, senderName: senderType === 'user' ? 'User' : 'Parliament', content, thinking: '',
+      senderType, senderName: senderType === 'user' ? 'User' : floor?.kind === 'memo' ? t('chat.floor.memo') : 'Parliament', content, thinking: '',
       toolEvents: [], attachments: attachments?.length ? attachments : undefined, streaming: false, createdAt: now, completedAt: now,
+      ...(floor ? { floor } : {}),
     };
     session.messages.push(message);
     this.save(session);
     this.publish(session, { type: 'message_started', sessionId: session.id, message });
     this.publish(session, { type: 'message_completed', sessionId: session.id, message });
+    return message;
   }
 
   private ensureDeliverable(session: ParliamentSession): void {

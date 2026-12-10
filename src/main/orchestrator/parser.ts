@@ -1,5 +1,6 @@
 import {
-  CONTROL_BLOCK_FENCE, MemberVotePayloadSchema, ModeratorDecisionSchema, VOTE_BLOCK_FENCE,
+  CONTROL_BLOCK_FENCE, FLOOR_BLOCK_FENCE, FloorTurnSchema, MemberVotePayloadSchema, ModeratorDecisionSchema, VOTE_BLOCK_FENCE,
+  type FloorTurn,
 } from '../../shared/protocol';
 
 function parseJson(text: string): unknown {
@@ -51,6 +52,14 @@ function* protocolPayloads(text: string, name: string): Generator<unknown> {
 export function parseModeratorDecision(text: string) {
   for (const payload of protocolPayloads(text, CONTROL_BLOCK_FENCE)) {
     const parsed = ModeratorDecisionSchema.safeParse(payload);
+    if (parsed.success) return parsed.data;
+  }
+  return null;
+}
+
+export function parseFloorTurn(text: string): FloorTurn | null {
+  for (const payload of protocolPayloads(text, FLOOR_BLOCK_FENCE)) {
+    const parsed = FloorTurnSchema.safeParse(payload);
     if (parsed.success) return parsed.data;
   }
   return null;

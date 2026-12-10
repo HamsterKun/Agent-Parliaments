@@ -9,9 +9,11 @@ import {
   Crown,
   FileCode2,
   FileSpreadsheet,
+  FilePenLine,
   FileText,
   Film,
   Flag,
+  NotebookPen,
   FolderOpen,
   Image as ImageIcon,
   Paperclip,
@@ -205,6 +207,38 @@ const MessageRow: React.FC<{
     prevThinkingActive.current = active;
   }, [msg.streaming, msg.thinking, msg.content]);
 
+  // Open floor: the memo that closes it, as a card (it is what flows on to the next stage)
+  if (msg.floor?.kind === 'memo') {
+    return (
+      <div className="my-5 rounded-2xl border border-blue-200/70 bg-blue-50/35 px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+          <NotebookPen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+          <span className="font-semibold text-zinc-900">{t('chat.floor.memo')}</span>
+          {msg.nodeLabel && <span className="text-zinc-400">· {msg.nodeLabel}</span>}
+          <span className="kbd-meta ml-auto text-[10.5px] text-zinc-400">
+            {t('chat.floor.memoStats', { passes: msg.floor.passes, speeches: msg.floor.speeches })}
+          </span>
+        </div>
+        <MarkdownView content={msg.content} className="text-[13px]" />
+        {msg.floor.inputChanged && (
+          <p className="mt-2.5 flex items-center gap-1.5 border-t border-blue-100 pt-2 text-[11.5px] font-medium text-blue-700">
+            <FilePenLine className="w-3.5 h-3.5 shrink-0" />{t('chat.floor.inputChanged')}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // Open floor: a member who had nothing to add this time round
+  if (msg.floor?.kind === 'pass' && !msg.streaming) {
+    return (
+      <div className="flex items-center gap-2 py-1.5 pl-1 text-[11.5px] text-zinc-400">
+        <HarnessLogo harnessId={msg.harnessId ?? 'custom-api'} size="xs" />
+        {t('chat.floor.pass', { name: msg.senderName })}
+      </div>
+    );
+  }
+
   if (msg.senderType === 'system') {
     return (
       <div className="flex items-center gap-3 my-5">
@@ -362,12 +396,12 @@ const MessageRow: React.FC<{
                 {msg.vote.verdict === 'approve' ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    {t('chat.vote.approve')}
+                    {msg.vote.kind === 'advance' ? t('chat.vote.advance') : t('chat.vote.approve')}
                   </>
                 ) : (
                   <>
                     <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    {t('chat.vote.requestChanges', { count: msg.vote.blockingObjections.length })}
+                    {t(msg.vote.kind === 'advance' ? 'chat.vote.refine' : 'chat.vote.requestChanges', { count: msg.vote.blockingObjections.length })}
                   </>
                 )}
               </div>
