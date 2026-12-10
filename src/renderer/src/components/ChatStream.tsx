@@ -14,6 +14,7 @@ import {
   Flag,
   NotebookPen,
   FolderOpen,
+  MessageCircle,
   Image as ImageIcon,
   Paperclip,
   Pause,
@@ -42,6 +43,7 @@ import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
 import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure';
+import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { HarnessLogo } from './HarnessLogo';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
@@ -717,6 +719,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   // Direct chat: after a run, a message goes to the moderator (or the @-mentioned member) instead of the council
   const directMode = isTerminal && session.conversationMode === 'direct';
   const moderator = session.members.find((m) => m.id === session.moderatorId) ?? session.members[0];
+  // Shown until the first direct question, so the switch to direct chat after delivery is noticed
+  const [directHintDismissed, setDirectHintDismissed] = useState(false);
+  const showDirectHint = directMode && !directHintDismissed && !session.messages.some((m) => m.phase === 'direct_reply');
   const directTarget = directMode ? findMentionedMember(input, session.members) ?? moderator : undefined;
   const mentionCandidates = directMode && mention
     ? session.members.filter((m) => m.displayName.toLowerCase().includes(mention.query.toLowerCase()))
@@ -889,7 +894,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
         </div>
       </header>
 
-      {/* Main Scroll Canvas */}
+      {/* Main Scroll Canvas, with the timeline rail on its left edge */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <ChatTimeline
+        messages={session.messages}
+        scroller={scrollContainerRef}
+        onJump={() => { shouldAutoFollowRef.current = false; }}
+      />
       <div
         ref={scrollContainerRef}
         onScroll={handleMessagesScroll}
@@ -963,6 +974,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             <div>
               {session.messages.map((msg, index) => (
                 <React.Fragment key={msg.id}>
+                  <div {...{ [anchorAttribute]: msg.id }} aria-hidden="true" className="h-0" />
                   <MessageRow msg={msg} onPreviewImage={setLightboxImage} />
                   {/* The run's outcome sits right after the run; direct follow-up questions come below it */}
                   {showCompletion && index === completionAnchor && completionCard}
@@ -979,6 +991,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
           <div ref={endRef} />
         </div>
+      </div>
       </div>
 
       {/* Floating Light Composer Dock */}
@@ -998,6 +1011,32 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <button type="button" disabled={sending} onClick={() => void handleHumanGate('approve')}
                 className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_1px_2px_rgba(4,120,87,0.25)] hover:bg-emerald-800 transition-colors cursor-pointer disabled:opacity-50">{t('chat.humanGate.approve')}</button>
             </div>
+          </div>
+        )}
+        {showDirectHint && (
+          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex items-center gap-3 rounded-2xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-2.5">
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white text-sky-600 ring-1 ring-sky-200/80">
+              <MessageCircle className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-sky-950">{t('chat.directHint.title')}</div>
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-sky-900/80">{t('chat.directHint.body')}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void updateSession(session.id, { conversationMode: 'council' }).catch(() => {})}
+              className="btn-secondary shrink-0 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium cursor-pointer"
+            >
+              {t('chat.directHint.backToCouncil')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectHintDismissed(true)}
+              aria-label={t('common.dismiss')}
+              className="shrink-0 rounded-md p-1 text-sky-700/70 transition-colors hover:bg-sky-100 hover:text-sky-900 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
         <div className="relative max-w-3xl mx-auto composer-dock rounded-2xl">

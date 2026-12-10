@@ -518,8 +518,9 @@ describe('workflow storage and execution', () => {
     const finished = await state(id, completed);
     const deliverable = finished.deliverable?.markdown;
     const councilCalls = test.calls.length;
+    // The first delivery switches the chamber to direct chat on its own
+    expect(finished.conversationMode).toBe('direct');
 
-    await engine.updateSession(id, { conversationMode: 'direct' });
     await engine.dispatchPrompt(id, { message: '为什么这么设计？' });
     await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：主持');
     await engine.dispatchPrompt(id, { message: '@红队 你同意吗' });
@@ -535,6 +536,10 @@ describe('workflow storage and execution', () => {
 
     await engine.updateSession(id, { workflowId: preset.id });
     expect(engine.getSession(id)?.conversationMode).toBe('council');
+    // A council run the user asked for again does not flip the chamber back to direct chat
+    await engine.dispatchPrompt(id, { message: '再完整打磨一轮' });
+    const rerun = await state(id, session => session.phase === 'completed' && test.calls.length > councilCalls + 2);
+    expect(rerun.conversationMode).toBe('council');
   });
 
   it('stops a direct reply without ending the finished run', async () => {

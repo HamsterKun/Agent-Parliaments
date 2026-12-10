@@ -499,12 +499,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
               tab === 'members'
                 ? 'segmented-active'
-                : 'text-zinc-500 hover:text-zinc-800'
+                : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
             <span>{t('artifact.seats')}</span>
-            <span className="kbd-meta text-[10.5px] text-zinc-400">{session.members.length}</span>
+            <span className="kbd-meta text-[10.5px] text-zinc-500">{session.members.length}</span>
           </button>
           <button
             type="button"
@@ -512,7 +512,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
               tab === 'deliverable'
                 ? 'segmented-active'
-                : 'text-zinc-500 hover:text-zinc-800'
+                : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -914,7 +914,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                     className={`py-1 rounded-md text-[10.5px] kbd-meta transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
                                       active
                                         ? 'segmented-active font-semibold'
-                                        : 'text-zinc-500 hover:text-zinc-800'
+                                        : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
                                     }`}
                                   >
                                     {EFFORT_SHORT[ef]}
@@ -968,7 +968,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   className={`px-2.5 py-1 rounded-md text-[10.5px] transition-all cursor-pointer ${
                                     member.sandbox === sb.id
                                       ? 'segmented-active font-medium'
-                                      : 'text-zinc-500 hover:text-zinc-800'
+                                      : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
                                   }`}
                                 >
                                   {sb.label}

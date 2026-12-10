@@ -914,6 +914,9 @@ export class ParliamentOrchestrator {
     session.finalSummary = summary;
     session.stopReason = stopReason;
     session.completedAt = Date.now();
+    // The first delivery hands the chamber over to direct chat, so follow-up questions do not rerun the council.
+    // A mode the user has chosen before (including switching back to the council) is left alone.
+    session.conversationMode ??= 'direct';
     this.setPhase(session, 'completed', stopReason);
     this.publish(session, { type: 'session_completed', sessionId: session.id, summary, stopReason });
     this.sync(session);
