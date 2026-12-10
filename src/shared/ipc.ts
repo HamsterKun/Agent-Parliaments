@@ -4,6 +4,8 @@ import type {
   ChatAttachment,
   CreateParliamentInput,
   CustomApiConfig,
+  CustomApiModelList,
+  CustomApiTestResult,
   DispatchPromptInput,
   HarnessId,
   HarnessStatus,
@@ -27,6 +29,7 @@ export const IPC_CHANNELS = {
   HARNESS_INSTALL_PROGRESS: 'parliaments:harness:install-progress',
   HARNESS_LOGIN: 'parliaments:harness:login',
   CUSTOM_API_LIST_MODELS: 'parliaments:custom-api:list-models',
+  CUSTOM_API_TEST: 'parliaments:custom-api:test',
   SESSION_LIST: 'parliaments:session:list',
   SESSION_GET: 'parliaments:session:get',
   SESSION_CREATE: 'parliaments:session:create',
@@ -62,6 +65,7 @@ export const IPC_CHANNELS = {
   UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
   UPDATE_STATE: 'parliaments:update:state',
   APP_OPEN_SESSION: 'parliaments:app:open-session',
+  LOG_RENDERER_ERROR: 'parliaments:log:renderer-error',
 } as const;
 
 export interface I18nInit {
@@ -85,6 +89,8 @@ export interface ParliamentsApi {
   onUpdateState(listener: (state: UpdateState) => void): () => void;
   /** The tray menu asks the window to show one of the running discussions */
   onOpenSession(listener: (sessionId: string) => void): () => void;
+  /** Writes an error from the window (script error, rejected promise) to the system log */
+  logRendererError(message: string, details?: string): void;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;
@@ -97,7 +103,8 @@ export interface ParliamentsApi {
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
   openHarnessLogin(id: InstallableHarnessId): Promise<void>;
   onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
-  listCustomApiModels(config: CustomApiConfig): Promise<ModelInfo[]>;
+  listCustomApiModels(config: CustomApiConfig): Promise<CustomApiModelList>;
+  testCustomApi(config: CustomApiConfig, modelId: string): Promise<CustomApiTestResult>;
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
   createSession(input: CreateParliamentInput): Promise<SessionLaunchReply>;

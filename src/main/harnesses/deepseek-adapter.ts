@@ -18,7 +18,8 @@ import {
 } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { t } from '../../shared/i18n';
-import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { logger } from '../logger';
+import type { HarnessAuthResult } from '../../shared/harness-install';
 import { checkCredentialTurn } from './auth-check';
 import type {
   HarnessAdapter,
@@ -245,14 +246,22 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
   let pendingId: string | undefined;
   let pendingName: string | undefined;
   let pendingEfforts: EffortLevel[] = [];
+  const duplicates: string[] = [];
 
   const flushModel = () => {
     if (!pendingId) return;
     const id = pendingId.trim();
-    if (id) {
+    // The same model ID can be listed under several providers. The one DSH itself is set to use
+    // (agent-default-model) wins, otherwise the first listing does; later ones would silently switch accounts.
+    const existing = results.get(id);
+    const claimedElsewhere = Boolean(existing?.provider && currentProvider && existing.provider !== currentProvider);
+    if (id && claimedElsewhere && !(id === defaultModel && existing?.provider === defaultProvider)) {
+      duplicates.push(`${id}: ${existing?.provider} / ${currentProvider}`);
+    }
+    if (id && !claimedElsewhere) {
       const efforts: EffortLevel[] = pendingEfforts.length ? pendingEfforts : ['low', 'medium', 'high'];
       results.set(id, {
-        provider: currentProvider,
+        provider: currentProvider ?? existing?.provider,
         model: {
           id,
           displayName: pendingName?.trim() || id,
@@ -317,14 +326,15 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
     }
 
     if (!inModels) {
-      const providerMatch = /^([a-zA-Z0-9_.-]+)\s*:\s*$/.exec(trimmed);
+      // Provider IDs are YAML keys: possibly quoted, with spaces or non-ASCII characters (e.g. "火山方舟")
+      const providerMatch = /^("[^"]+"|'[^']+'|[^\s"'#:][^:#]*?)\s*:\s*$/.exec(trimmed);
       if (providerMatch && (providerIndent < 0 || indent <= providerIndent || !currentProvider)) {
         if (providerMatch[1] === 'models' && currentProvider) {
           inModels = true;
           modelsIndent = indent;
           modelItemIndent = -1;
         } else {
-          currentProvider = providerMatch[1];
+          currentProvider = unquote(providerMatch[1]);
           providerIndent = indent;
         }
         continue;
@@ -388,7 +398,31 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
   }
   flushModel();
 
+  if (duplicates.length) {
+    logger.warn('dsh', 'Model IDs listed under more than one DSH provider; using the first (or the DSH default)', duplicates);
+  }
   return [...results.values()];
+}
+
+const dshHomeDir = () => process.env.DSH_HOME || path.join(homedir(), '.dsh');
+
+/** Provider IDs declared in an llm-pi-ai block, for the log */
+function providerNames(block: string): string[] {
+  const lines = block.split(/\r?\n/);
+  const start = lines.findIndex(line => /^\s*providers\s*:\s*$/.test(line));
+  if (start < 0) return [];
+  const indent = lines[start].search(/\S/);
+  let childIndent = -1;
+  const names: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const at = line.search(/\S/);
+    if (at <= indent) break;
+    if (childIndent < 0) childIndent = at;
+    const key = /^\s*("[^"]+"|'[^']+'|[^\s"'#:][^:#]*?)\s*:\s*$/.exec(line);
+    if (at === childIndent && key) names.push(key[1].replace(/^['"]|['"]$/g, ''));
+  }
+  return names;
 }
 
 export function discoverDshCatalog(dshHome = process.env.DSH_HOME || path.join(homedir(), '.dsh')): {
@@ -603,6 +637,9 @@ class DeepSeekSession implements HarnessAgentSession {
     // Pass '-' so dsh headless reads the full prompt from stdin (avoids Windows 8KB argv limit).
     args.push('-');
 
+    logger.info('dsh', `Turn: model ${this.modelId} via ${this.provider ? `provider ${this.provider}` : 'the DSH default provider'}`, {
+      profile: 'headless', customProviders: this.llmPiAiBlock ? providerNames(this.llmPiAiBlock) : [], resumed: Boolean(this.dshSessionId),
+    });
     const child = spawnHarness(this.command, args, this.config.cwd);
     this.activeChild = child;
 
@@ -700,6 +737,9 @@ class DeepSeekSession implements HarnessAgentSession {
           return;
         }
         if (jsonError) {
+          logger.error('dsh', `Turn failed: model ${this.modelId}, provider ${this.provider ?? '(DSH default)'}`, {
+            error: jsonError, stderr: rawStderr.trim().slice(-1500) || undefined,
+          });
           finish(new Error(jsonError));
           return;
         }
@@ -709,6 +749,7 @@ class DeepSeekSession implements HarnessAgentSession {
           return;
         }
         const detail = rawStderr.trim();
+        logger.error('dsh', `DeepSeek Harness exited (${sig ?? code}): model ${this.modelId}, provider ${this.provider ?? '(DSH default)'}`, detail.slice(-1500) || undefined);
         finish(
           new Error(
             `DeepSeek Harness exited (${sig ?? code})${detail ? `\n${detail}` : ''}`,
@@ -811,7 +852,20 @@ export class DeepSeekAdapter implements HarnessAdapter {
       this.modelProviders = catalog.providers;
       this.llmPiAiBlock = catalog.llmPiAiBlock;
     }
-    const provider = this.modelProviders.get(config.modelId);
+    let provider = this.modelProviders.get(config.modelId);
+    if (!provider && config.modelId && config.modelId !== 'default') {
+      // The DSH config may have changed since the last probe (a provider added in DSH Desktop)
+      const catalog = discoverDshCatalog();
+      this.modelProviders = catalog.providers;
+      this.llmPiAiBlock = catalog.llmPiAiBlock;
+      provider = catalog.providers.get(config.modelId);
+      if (!provider && !catalog.models.some(model => model.id === config.modelId)) {
+        // Without a provider DSH would send the model to its default account, which then answers with a
+        // misleading "model not activated" error: say what is actually wrong instead.
+        logger.error('dsh', `Model ${config.modelId} is not configured in DeepSeek Harness`, { configDir: dshHomeDir() });
+        throw new Error(t('error.dsh.unknownModel', { model: config.modelId }));
+      }
+    }
     const session = new DeepSeekSession(
       dshCommand(binary, this.managed?.()?.nodePath),
       config,
@@ -823,7 +877,7 @@ export class DeepSeekAdapter implements HarnessAdapter {
     return session;
   }
 
-  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthStatus> {
+  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthResult> {
     if (!await this.findBinary(STARTUP_TIMEOUT, true)) return 'missing';
     return checkCredentialTurn(target, config => this.createSession(config));
   }

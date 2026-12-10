@@ -3,6 +3,10 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  CircleAlert,
+  Info,
+  LoaderCircle,
+  PlugZap,
   ChevronUp,
   ClipboardCheck,
   Copy,
@@ -22,6 +26,7 @@ import {
 } from 'lucide-react';
 import type {
   CustomApiConfig,
+  CustomApiTestResult,
   EffortLevel,
   HarnessId,
   HarnessStatus,
@@ -143,15 +148,26 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
   const [showKey, setShowKey] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  /** The service answered but has no /models route: the model ID is typed by hand */
+  const [modelsUnsupported, setModelsUnsupported] = useState(false);
   const [modelFilter, setModelFilter] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<CustomApiTestResult | null>(null);
 
   useEffect(() => {
     setBaseUrl(member.apiConfig?.baseUrl ?? '');
     setApiKey(member.apiConfig?.apiKey ?? '');
     setModelId(member.modelId ?? '');
     setFetchError(null);
+    setModelsUnsupported(false);
     setModelFilter('');
+    setTestResult(null);
   }, [member.id]);
+
+  // Any change to what the test covered makes its result stale
+  useEffect(() => {
+    setTestResult(null);
+  }, [baseUrl, apiKey, modelId]);
 
   const persistApi = async (nextUrl = baseUrl, nextKey = apiKey, nextModel = modelId) => {
     await onChange({
@@ -168,12 +184,19 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
     }
     setLoadingModels(true);
     setFetchError(null);
+    setModelsUnsupported(false);
     try {
       await persistApi(trimmedUrl, apiKey, modelId);
-      const models = await window.parliaments.listCustomApiModels({
+      const result = await window.parliaments.listCustomApiModels({
         baseUrl: trimmedUrl,
         apiKey: apiKey.trim(),
       });
+      if ('unsupported' in result) {
+        setModelsUnsupported(true);
+        onModelsFetched([]);
+        return;
+      }
+      const { models } = result;
       onModelsFetched(models);
       if (!modelId.trim() && models[0]) {
         setModelId(models[0].id);
@@ -183,6 +206,20 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
       setFetchError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingModels(false);
+    }
+  };
+
+  const handleTest = async () => {
+    if (!baseUrl.trim() || !modelId.trim() || testing) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      await persistApi(baseUrl, apiKey, modelId);
+      setTestResult(await window.parliaments.testCustomApi({ baseUrl: baseUrl.trim(), apiKey: apiKey.trim() }, modelId.trim()));
+    } catch (err) {
+      setTestResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -269,8 +306,15 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
         </div>
 
         {fetchError && (
-          <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1.5 leading-relaxed break-all">
+          <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1.5 leading-relaxed break-words">
             {fetchError}
+          </div>
+        )}
+
+        {modelsUnsupported && (
+          <div className="flex items-start gap-1.5 text-[11px] text-zinc-600 bg-zinc-50 border border-zinc-200/80 rounded-lg px-2 py-1.5 leading-relaxed">
+            <Info className="mt-px h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <span>{t('customApi.modelsUnsupported')}</span>
           </div>
         )}
 
@@ -312,6 +356,30 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
           placeholder={t('customApi.modelPlaceholder')}
           className="w-full rounded-lg bg-zinc-50/60 border border-zinc-200 px-2.5 py-1.5 text-xs font-mono text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
         />
+
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => void handleTest()}
+            disabled={testing || !baseUrl.trim() || !modelId.trim()}
+            className="btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {testing ? <LoaderCircle className="h-3.5 w-3.5 animate-spin text-zinc-500" /> : <PlugZap className="h-3.5 w-3.5 text-zinc-500" />}
+            {testing ? t('customApi.testing') : t('customApi.test')}
+          </button>
+          {testResult?.ok && (
+            <span role="status" className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              {t('customApi.testOk', { ms: testResult.latencyMs })}
+            </span>
+          )}
+        </div>
+        {testResult && !testResult.ok && (
+          <div role="alert" className="flex items-start gap-1.5 text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1.5 leading-relaxed">
+            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 break-words">{t('customApi.testFailed', { error: testResult.error })}</span>
+          </div>
+        )}
       </div>
     </div>
   );

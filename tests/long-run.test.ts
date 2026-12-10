@@ -116,11 +116,15 @@ describe('storage', () => {
     writeFileSync(path.join(chosen, 'keep.txt'), 'keep');
     store.saveSession({ ...session('s2', []), workspaceDir: chosen });
 
+    const logs = path.join(directory, 'logs');
+    mkdirSync(logs);
+    writeFileSync(path.join(logs, 'main.log'), 'y'.repeat(300));
     const report = await buildStorageReport({
       store, attachments: path.join(directory, 'attachments'), engines: path.join(directory, 'engines'),
-      updateCache: path.join(directory, 'updater'), webCaches: [],
+      logs, updateCache: path.join(directory, 'updater'), webCaches: [],
     });
     expect(report.items.find(item => item.id === 'sessions')).toMatchObject({ count: 2 });
+    expect(report.items.find(item => item.id === 'systemLogs')).toMatchObject({ count: 1, bytes: 300, path: logs });
     expect(report.items.find(item => item.id === 'workspaces')?.bytes).toBe(2048);
     expect(report.sessions[0]).toMatchObject({ id: 's1', workspaceBytes: 2048 });
     expect(report.sessions[0].bytes).toBeGreaterThan(2048);

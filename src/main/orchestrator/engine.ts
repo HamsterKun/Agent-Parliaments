@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types';
 import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
 import { t } from '../../shared/i18n';
+import { logger } from '../logger';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
@@ -32,6 +33,8 @@ interface Run {
   session: ParliamentSession;
   abort: AbortController;
   agents: Map<string, Promise<HarnessAgentSession>>;
+  /** What each member's agent session was created with: an edited seat gets a fresh session */
+  agentConfigs: Map<string, string>;
   sentAttachments: Map<string, Set<string>>;
   work: Promise<void>;
   userRevision: number;
@@ -46,6 +49,15 @@ interface Run {
 }
 
 const terminalPhases = new Set<ParliamentPhase>(['completed', 'stopped', 'error']);
+
+/** Turns skipped because the member's seat was removed while the discussion was paused: never shown or counted */
+const vacatedTurns = new WeakSet<ParliamentMessage>();
+
+/** Everything an agent session is created from; when it changes the session has to be replaced */
+function agentSignature(member: MemberConfig): string {
+  return JSON.stringify([member.harnessId, member.modelId, member.effort, member.sandbox,
+    member.apiConfig?.baseUrl ?? '', member.apiConfig?.apiKey ?? '', systemInstructions(member)]);
+}
 
 /**
  * Some CLIs finish writing a reply, protocol block included, and then never report the end of the turn.
@@ -490,7 +502,7 @@ export class ParliamentOrchestrator {
     // A resumed run keeps its start; a first start or a refinement (which clears it) begins timing here.
     session.runStartedAt ??= Date.now();
     const run: Run = {
-      session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
       messageOffset: session.messages.length, freshStandard,
     };
     setMaxListeners(0, run.abort.signal);
@@ -500,6 +512,7 @@ export class ParliamentOrchestrator {
       await this.releaseAgents(run);
       if (run.abort.signal.aborted) return;
       session.error = error instanceof Error ? error.message : String(error);
+      logger.error('session', `Discussion "${session.title}" stopped with an error`, error);
       session.pendingHumanGate = null;
       session.completedAt = Date.now();
       this.setPhase(session, 'error', session.error);
@@ -516,7 +529,7 @@ export class ParliamentOrchestrator {
   private launchDirect(session: ParliamentSession, member: MemberConfig, content: string, attachments?: ChatAttachment[]): void {
     const restore = session.phase;
     const run: Run = {
-      session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
       messageOffset: session.messages.length, freshStandard: false, direct: { restore },
     };
     setMaxListeners(0, run.abort.signal);
@@ -553,6 +566,9 @@ export class ParliamentOrchestrator {
   private resume(run: Run): void {
     const pause = run.pause;
     if (!pause || run.abort.signal.aborted) return;
+    const seated = new Set(run.session.members.map(member => member.id));
+    const removed = [...run.agents.keys()].filter(id => !seated.has(id));
+    if (removed.length) void this.resetAgents(run, removed.map(id => ({ id }) as MemberConfig));
     run.pause = undefined;
     this.setPhase(run.session, pause.from);
     pause.release();
@@ -612,12 +628,18 @@ export class ParliamentOrchestrator {
     return withAbort(decision, run.abort.signal);
   }
 
-  private async runStandardCouncil(run: Run): Promise<void> {
-    const { session } = run;
+  /** The moderator and voters as seated right now: seats can be removed, added or edited while paused */
+  private seats(session: ParliamentSession): { moderator: MemberConfig; voters: MemberConfig[] } {
     const moderator = session.members.find(member => member.id === session.moderatorId);
     if (!moderator) throw new Error('Session moderator is missing');
     const voters = session.members.filter(member => member.id !== moderator.id);
     if (!voters.length) throw new Error('Session has no voting members');
+    return { moderator, voters };
+  }
+
+  private async runStandardCouncil(run: Run): Promise<void> {
+    const { session } = run;
+    this.seats(session);
 
     await this.checkpoint(run);
     if (session.currentRound === 0) {
@@ -631,7 +653,7 @@ export class ParliamentOrchestrator {
       const history = run.freshStandard ? session.messages.slice(run.messageOffset) : session.messages;
       const drafted = new Set(history.filter(message => message.phase === 'blind_draft' && message.completedAt && !message.error)
         .map(message => message.memberId));
-      const remaining = voters.filter(member => !drafted.has(member.id));
+      const remaining = this.seats(session).voters.filter(member => !drafted.has(member.id));
       if (remaining.length) {
         this.selectWorkflowNode(session, 'blind_draft');
         this.setPhase(session, 'blind_draft');
@@ -647,6 +669,7 @@ export class ParliamentOrchestrator {
       this.setPhase(session, 'critique_refine');
       if (session.currentRound > 1) {
         const selected = new Map(nextSpeakers.map(speaker => [speaker.memberId, speaker.focusPrompt]));
+        const { voters } = this.seats(session);
         const critics = voters.filter(member => selected.has(member.id));
         await Promise.all((critics.length ? critics : voters).map(member =>
           this.turn(run, member, 'critique_refine', critiquePrompt(session, selected.get(member.id)))));
@@ -657,19 +680,19 @@ export class ParliamentOrchestrator {
         this.selectWorkflowNode(session, 'moderator_synthesize');
         this.sync(session);
       }
-      const { decision, revision } = await this.moderate(run, moderator);
+      const { decision, revision } = await this.moderate(run, this.seats(session).moderator);
       await this.checkpoint(run);
       nextSpeakers = decision.nextSpeakers;
 
       if (session.deliverable && (decision.action === 'CALL_VOTE' || decision.action === 'FINALIZE')) {
-        const approved = await this.vote(run, voters);
+        const approved = await this.vote(run, this.seats(session).voters);
         await this.checkpoint(run);
         if (approved && revision === run.userRevision) {
           this.selectWorkflowNode(session, 'finalize');
           this.setPhase(session, 'finalizing');
           let summary = decision.finalReason?.trim() || decision.summary;
           if (decision.action === 'CALL_VOTE') {
-            const message = await this.turn(run, moderator, 'finalizing', finalizePrompt(session));
+            const message = await this.turn(run, this.seats(session).moderator, 'finalizing', finalizePrompt(session));
             const signoff = message.error ? null : parseModeratorDecision(message.content);
             if (signoff?.action === 'FINALIZE') summary = signoff.finalReason?.trim() || signoff.summary;
           }
@@ -733,9 +756,10 @@ export class ParliamentOrchestrator {
     const { session } = run;
     session.votes = {};
     this.sync(session);
-    return Promise.all(voters.map(async member => {
+    const votes = await Promise.all(voters.map(async (member): Promise<MemberVote | undefined> => {
       const message = await this.turn(run, member, 'consensus_gate', prompt);
       run.abort.signal.throwIfAborted();
+      if (vacatedTurns.has(message)) return undefined;
       const payload = (message.error ? null : parseMemberVote(message.content)) ?? {
         verdict: 'abstain', summary: 'No valid structured vote was received.', blockingObjections: [],
       };
@@ -746,6 +770,7 @@ export class ParliamentOrchestrator {
       this.publish(session, { type: 'vote_recorded', sessionId: session.id, vote });
       return vote;
     }));
+    return votes.filter((vote): vote is MemberVote => vote !== undefined);
   }
 
   private validateMembersForRun(session: ParliamentSession): void {
@@ -775,6 +800,15 @@ export class ParliamentOrchestrator {
 
   private getAgent(run: Run, member: MemberConfig): Promise<HarnessAgentSession> {
     let pending = run.agents.get(member.id);
+    const signature = agentSignature(member);
+    if (pending && run.agentConfigs.get(member.id) !== signature) {
+      // The seat was edited while paused (model, engine, effort, role...): its old CLI session is out of date
+      const stale = pending;
+      run.agents.delete(member.id);
+      run.sentAttachments.delete(member.id);
+      void Promise.allSettled([stale.then(handle => handle.dispose())]);
+      pending = undefined;
+    }
     if (!pending) {
       const { session } = run;
       pending = this.registry.getAdapter(member.harnessId).createSession({
@@ -783,13 +817,26 @@ export class ParliamentOrchestrator {
         systemInstructions: systemInstructions(member),
       });
       run.agents.set(member.id, pending);
+      run.agentConfigs.set(member.id, signature);
     }
     return pending;
   }
 
-  private async turn(run: Run, member: MemberConfig, phase: ParliamentPhase, prompt: string): Promise<ParliamentMessage> {
+  private async turn(run: Run, seat: MemberConfig, phase: ParliamentPhase, prompt: string): Promise<ParliamentMessage> {
     await this.checkpoint(run);
     const { session } = run;
+    // Seats can change while paused: a removed member does not speak, an edited one speaks as edited
+    const member = session.members.find(candidate => candidate.id === seat.id);
+    if (!member) {
+      const vacated: ParliamentMessage = {
+        id: randomUUID(), sessionId: session.id, round: session.currentRound, phase, senderType: 'agent',
+        memberId: seat.id, senderName: seat.displayName, harnessId: seat.harnessId, modelId: seat.modelId,
+        effort: seat.effort, isModerator: false, content: '', thinking: '', toolEvents: [],
+        createdAt: Date.now(), completedAt: Date.now(), streaming: false, error: 'Seat removed',
+      };
+      vacatedTurns.add(vacated);
+      return vacated;
+    }
     const signal = run.abort.signal;
     const message: ParliamentMessage = {
       id: randomUUID(), sessionId: session.id, round: session.currentRound, phase, senderType: 'agent',
@@ -876,6 +923,11 @@ export class ParliamentOrchestrator {
       }
     } catch (error) {
       message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
+      if (!signal.aborted) {
+        logger.error('turn', `${member.displayName} (${member.harnessId} / ${member.modelId || 'default model'}) failed in "${session.title}"`, {
+          session: session.id, node: session.currentNodeLabel ?? phase, round: session.currentRound, error: message.error,
+        });
+      }
       if (!signal.aborted && agent) await this.dropAgent(run, member, agent);
     } finally {
       clearTimeout(quietTimer);

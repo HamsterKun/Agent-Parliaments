@@ -234,10 +234,15 @@ export const App: React.FC = () => {
             <>
               <p>{t('authCheck.description')}</p>
               <ul className="mt-2 max-h-[40vh] space-y-2 overflow-y-auto">
-                {authIssues.map(issue => (
-                  <li key={`${issue.harnessId}-${issue.status}`}>
+                {authIssues.map((issue, index) => (
+                  <li key={`${issue.harnessId}-${issue.status}-${index}`}>
                     <div className="font-semibold text-zinc-800">{issue.harnessName} · {t(`authCheck.${issue.status}`)}</div>
                     <div>{issue.memberNames.join(t('session.listSeparator'))}</div>
+                    {issue.detail && (
+                      <div className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-rose-50/80 px-2 py-1.5 text-[11.5px] leading-relaxed text-rose-800 ring-1 ring-rose-200/70">
+                        {issue.detail}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

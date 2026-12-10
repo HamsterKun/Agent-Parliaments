@@ -7,6 +7,7 @@ import { useParliamentStore, useT } from '../store/useParliamentStore';
 const ITEM_LABEL: Record<StorageItemId, MessageKey> = {
   sessions: 'storage.item.sessions',
   activityLogs: 'storage.item.activityLogs',
+  systemLogs: 'storage.item.systemLogs',
   workspaces: 'storage.item.workspaces',
   attachments: 'storage.item.attachments',
   engines: 'storage.item.engines',
@@ -17,6 +18,7 @@ const ITEM_LABEL: Record<StorageItemId, MessageKey> = {
 const ITEM_HINT: Record<StorageItemId, MessageKey> = {
   sessions: 'storage.hint.sessions',
   activityLogs: 'storage.hint.activityLogs',
+  systemLogs: 'storage.hint.systemLogs',
   workspaces: 'storage.hint.workspaces',
   attachments: 'storage.hint.attachments',
   engines: 'storage.hint.engines',

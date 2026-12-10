@@ -542,7 +542,7 @@
     "customApi.filterModels": "筛选已获取的 {count} 个模型...",
     "customApi.chooseModel": "— 从接口返回的 {count} 个模型中选择 —",
     "customApi.noMatch": "无匹配模型，可在下方手动输入",
-    "customApi.modelPlaceholder": "输入或选择模型 ID（如 gpt-4o / deepseek-chat）",
+    "customApi.modelPlaceholder": "模型 ID，如 gpt-4o / deepseek-chat",
     "artifact.seats": "议会席位",
     "artifact.deliverable": "交付文档",
     "artifact.addMember": "添加议会成员",
@@ -635,6 +635,17 @@
     "tray.quitRunningTitle": "有 {count} 个讨论正在进行，确定要退出吗？",
     "tray.quitRunningDetail": "退出会中断这些讨论，已经产生的发言和交付文档会保留。",
     "tray.tooltipRunning": "{count} 个讨论进行中",
-    "tray.hiddenHint": "Agent Parliaments 仍在后台运行，正在进行的讨论不会中断。点击托盘图标即可回到窗口，右键可以退出。"
+    "tray.hiddenHint": "Agent Parliaments 仍在后台运行，正在进行的讨论不会中断。点击托盘图标即可回到窗口，右键可以退出。",
+    "error.customApi.network": "无法连接到 API 服务（{detail}），请检查地址和网络。",
+    "error.customApi.testModelRequired": "请先填写模型 ID。",
+    "error.customApi.testTimeout": "测试请求超时，没有收到回复。",
+    "customApi.modelsUnsupported": "这个服务不提供模型列表，请直接在下方填写模型 ID（可以在服务商控制台查到）。填好后可以点「测试连接」确认能用。",
+    "customApi.test": "测试连接",
+    "customApi.testing": "测试中…",
+    "customApi.testOk": "连接正常，模型可用（{ms} ms）",
+    "customApi.testFailed": "测试失败：{error}",
+    "storage.item.systemLogs": "系统日志",
+    "storage.hint.systemLogs": "引擎报错、CLI 输出、安装与更新、崩溃等系统记录，已隐去密钥，可以直接发给别人排查",
+    "error.dsh.unknownModel": "DeepSeek Harness 的配置里没有模型「{model}」，无法确定该用哪个服务商和账号调用它。请在 DeepSeek Harness 里配置好这个模型，然后在「引擎」面板点「刷新」，或者给这个席位换一个模型。"
   }
 }

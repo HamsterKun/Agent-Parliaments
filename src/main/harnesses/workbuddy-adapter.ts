@@ -6,7 +6,7 @@ import { asRecord, existingExecutable, findOnPath, firstString, runHarnessComman
 import { StreamJsonSession } from './stream-json-session';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig } from './types';
-import type { HarnessAuthStatus } from '../../shared/harness-install';
+import type { HarnessAuthResult } from '../../shared/harness-install';
 import { checkCredentialTurn } from './auth-check';
 
 import { t } from '../../shared/i18n';
@@ -191,7 +191,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
     }
   }
 
-  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthStatus> {
+  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthResult> {
     const cli = this.findCli();
     if (!cli || (cli.embedded && !target.modelId.startsWith('custom-local:'))) return 'missing';
     return checkCredentialTurn(target, config => new StreamJsonSession(

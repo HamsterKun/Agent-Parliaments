@@ -653,6 +653,17 @@
     "tray.hiddenHint": "Agent Parliaments is still running in the background, and running discussions continue. Click the tray icon to come back, or right-click it to quit.",
     "tray.quitRunningTitle#one": "{count} discussion is still running. Quit anyway?",
     "tray.quitRunningDetail#one": "Quitting interrupts it. Messages and deliverables so far are kept.",
-    "tray.tooltipRunning#one": "{count} discussion running"
+    "tray.tooltipRunning#one": "{count} discussion running",
+    "error.customApi.network": "Couldn't reach the API ({detail}). Check the address and your network.",
+    "error.customApi.testModelRequired": "Enter a model ID first.",
+    "error.customApi.testTimeout": "The test request timed out without a reply.",
+    "customApi.modelsUnsupported": "This service doesn't offer a model list. Type the model ID below (your provider's console shows it), then use Test connection to check it works.",
+    "customApi.test": "Test connection",
+    "customApi.testing": "Testing…",
+    "customApi.testOk": "Connected. The model works ({ms} ms).",
+    "customApi.testFailed": "Test failed: {error}",
+    "storage.item.systemLogs": "System log",
+    "storage.hint.systemLogs": "Engine errors, CLI output, installs, updates and crashes, with keys removed, ready to share for troubleshooting",
+    "error.dsh.unknownModel": "DeepSeek Harness has no model \"{model}\" configured, so it can't tell which provider and account to call it with. Add the model in DeepSeek Harness and click Refresh in the Engines panel, or pick another model for this seat."
   }
 }

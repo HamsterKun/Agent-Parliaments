@@ -12,6 +12,7 @@ import { autoUpdater } from 'electron-updater';
 import { broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
 import { UpdateService } from './updater';
 import { AppTray } from './tray';
+import { captureProcessOutput, initLogger, logger } from './logger';
 import { IPC_CHANNELS } from '../shared/ipc';
 import { loadExternalLocalePacks } from './i18n/external-packs';
 import { DEFAULT_UI_LOCALE, matchLocale, setLocale } from '../shared/i18n';
@@ -24,6 +25,8 @@ let updates: UpdateService | null = null;
 let tray: AppTray | null = null;
 /** Set once quitting starts: closing the window then really closes it instead of hiding to the tray */
 let quitting = false;
+
+captureProcessOutput();
 
 /** A second launch focuses the running app instead of starting another copy on the same data */
 const primaryInstance = app.requestSingleInstanceLock();
@@ -70,6 +73,11 @@ function createMainWindow(): void {
     },
   });
   mainWindow.setMenuBarVisibility(false);
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    logger.error('window', `Renderer process gone: ${details.reason}`, { exitCode: details.exitCode });
+  });
+  mainWindow.on('unresponsive', () => logger.warn('window', 'Window stopped responding'));
+  mainWindow.on('responsive', () => logger.info('window', 'Window is responding again'));
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) {
@@ -143,8 +151,16 @@ if (process.platform === 'win32') {
 
 app.on('second-instance', () => showMainWindow());
 
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason !== 'clean-exit') logger.warn('app', `${details.type} process gone: ${details.reason}`, { name: details.name, exitCode: details.exitCode });
+});
+
 app.whenReady().then(() => {
   if (!primaryInstance) return;
+  initLogger(path.join(app.getPath('userData'), 'logs'));
+  logger.info('app', `Agent Parliaments ${app.getVersion()} started`, {
+    electron: process.versions.electron, platform: `${process.platform} ${process.arch}`, packaged: app.isPackaged,
+  });
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
@@ -182,6 +198,7 @@ app.whenReady().then(() => {
     store,
     attachments: path.join(dataDir, 'attachments'),
     engines: path.join(userData, 'engines'),
+    logs: path.join(userData, 'logs'),
     // electron-updater keeps downloads in <local app data>/<app name>-updater
     updateCache: path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local'), `${app.getName()}-updater`),
     webCaches: ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache'].map(name => path.join(userData, name)),
@@ -227,6 +244,7 @@ let cleaningUp = false;
 app.on('before-quit', (event) => {
   quitting = true;
   if (cleaningUp) return;
+  logger.info('app', 'Quitting');
   cleaningUp = true;
   event.preventDefault();
   updates?.dispose();
