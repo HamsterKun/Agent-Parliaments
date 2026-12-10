@@ -2,6 +2,7 @@
 export type StorageItemId =
   | 'sessions'
   | 'activityLogs'
+  | 'systemLogs'
   | 'workspaces'
   | 'attachments'
   | 'engines'
@@ -9,7 +10,7 @@ export type StorageItemId =
   | 'webCache';
 
 /** Kinds that can be emptied from the Storage dialog without losing any discussion. */
-export const CLEARABLE_STORAGE: readonly StorageItemId[] = ['activityLogs', 'updateCache', 'webCache'];
+export const CLEARABLE_STORAGE: readonly StorageItemId[] = ['activityLogs', 'systemLogs', 'updateCache', 'webCache'];
 
 export interface StorageItem {
   id: StorageItemId;

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { HarnessAuthStatus } from '../../shared/harness-install';
+import type { HarnessAuthResult } from '../../shared/harness-install';
 import type { HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig } from './types';
 
 export const AUTH_TIMEOUT_MS = 15_000;
@@ -12,7 +12,7 @@ export const LOGIN_REQUIRED = /\b(?:ACCOUNT_SIGN_IN_REQUIRED|MISSING_CREDENTIALS
 export async function checkCredentialTurn(
   target: HarnessAuthTarget,
   create: (config: HarnessSessionConfig) => HarnessAgentSession | Promise<HarnessAgentSession>,
-): Promise<HarnessAuthStatus> {
+): Promise<HarnessAuthResult> {
   const root = path.resolve(tmpdir());
   const cwd = await mkdtemp(path.join(root, 'parliaments-auth-'));
   let agent: HarnessAgentSession | undefined;
@@ -25,7 +25,9 @@ export async function checkCredentialTurn(
     if (LOGIN_REQUIRED.test(result.text)) return 'login-required';
     return result.text.trim() ? 'ready' : 'unverified';
   } catch (error) {
-    return LOGIN_REQUIRED.test(error instanceof Error ? error.message : String(error)) ? 'login-required' : 'unverified';
+    // Keep the reason: "unverified" alone hides problems such as a model the CLI has no provider for
+    const detail = (error instanceof Error ? error.message : String(error)).trim().slice(0, 600);
+    return { status: LOGIN_REQUIRED.test(detail) ? 'login-required' : 'unverified', detail: detail || undefined };
   } finally {
     try {
       await agent?.dispose();

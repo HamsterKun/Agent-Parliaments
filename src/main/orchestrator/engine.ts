@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types';
 import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
 import { t } from '../../shared/i18n';
+import { logger } from '../logger';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
@@ -500,6 +501,7 @@ export class ParliamentOrchestrator {
       await this.releaseAgents(run);
       if (run.abort.signal.aborted) return;
       session.error = error instanceof Error ? error.message : String(error);
+      logger.error('session', `Discussion "${session.title}" stopped with an error`, error);
       session.pendingHumanGate = null;
       session.completedAt = Date.now();
       this.setPhase(session, 'error', session.error);
@@ -876,6 +878,11 @@ export class ParliamentOrchestrator {
       }
     } catch (error) {
       message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
+      if (!signal.aborted) {
+        logger.error('turn', `${member.displayName} (${member.harnessId} / ${member.modelId || 'default model'}) failed in "${session.title}"`, {
+          session: session.id, node: session.currentNodeLabel ?? phase, round: session.currentRound, error: message.error,
+        });
+      }
       if (!signal.aborted && agent) await this.dropAgent(run, member, agent);
     } finally {
       clearTimeout(quietTimer);

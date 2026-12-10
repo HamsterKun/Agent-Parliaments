@@ -1,5 +1,6 @@
 import type { ProgressInfo, UpdateDownloadedEvent, UpdateInfo } from 'electron-updater';
 import { releaseNotesText, updateErrorText, type UpdateState } from '../shared/update';
+import { logger } from './logger';
 
 /** The part of electron-updater's AppUpdater this service drives (an injectable fake in tests). */
 export interface Updater {
@@ -134,6 +135,8 @@ export class UpdateService {
     // electron-updater both emits 'error' and rejects the call, so this runs twice per failure.
     // A failed download leaves the release available to retry; a failed check is just an error.
     const downloadFailed = this.state.status === 'downloading' || (this.state.status === 'available' && this.state.error !== undefined);
+    // Each failure arrives twice (event + rejected call): log it once
+    if (this.state.error !== updateErrorText(error)) logger.warn('update', downloadFailed ? 'Update download failed' : 'Update check failed', error);
     this.patch({ status: downloadFailed ? 'available' : 'error', error: updateErrorText(error), progress: undefined, installRequested: false });
   }
 

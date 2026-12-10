@@ -65,6 +65,7 @@ export const IPC_CHANNELS = {
   UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
   UPDATE_STATE: 'parliaments:update:state',
   APP_OPEN_SESSION: 'parliaments:app:open-session',
+  LOG_RENDERER_ERROR: 'parliaments:log:renderer-error',
 } as const;
 
 export interface I18nInit {
@@ -88,6 +89,8 @@ export interface ParliamentsApi {
   onUpdateState(listener: (state: UpdateState) => void): () => void;
   /** The tray menu asks the window to show one of the running discussions */
   onOpenSession(listener: (sessionId: string) => void): () => void;
+  /** Writes an error from the window (script error, rejected promise) to the system log */
+  logRendererError(message: string, details?: string): void;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;

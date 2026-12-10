@@ -1,12 +1,13 @@
 import type { HarnessId, HarnessStatus, MemberConfig } from '../../shared/types';
 import { getLocale, t } from '../../shared/i18n';
+import { logger } from '../logger';
 import { AntigravityAdapter } from './agy-adapter';
 import { ClaudeAdapter } from './claude-adapter';
 import { CodexAdapter } from './codex-adapter';
 import { CustomApiAdapter } from './custom-api-adapter';
 import { DeepSeekAdapter } from './deepseek-adapter';
 import type { ManagedHarness } from './harness-distributions';
-import type { HarnessAuthIssue, HarnessAuthStatus, InstallableHarnessId } from '../../shared/harness-install';
+import type { HarnessAuthIssue, HarnessAuthResult, InstallableHarnessId } from '../../shared/harness-install';
 import type { HarnessAdapter } from './types';
 import { WorkBuddyAdapter } from './workbuddy-adapter';
 
@@ -22,7 +23,7 @@ export class HarnessRegistry {
    *  errors are localized, so a result from another language is stale. */
   private readonly statuses = new Map<HarnessId, { status: HarnessStatus; locale: string }>();
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
-  private readonly authChecks = new Map<string, Promise<HarnessAuthStatus>>();
+  private readonly authChecks = new Map<string, Promise<HarnessAuthResult>>();
 
   constructor(adapters?: HarnessAdapter[], managed?: (id: InstallableHarnessId) => ManagedHarness | undefined) {
     const available = adapters ?? [
@@ -67,19 +68,23 @@ export class HarnessRegistry {
       if (!check) {
         const target = { modelId: member.modelId, effort: member.effort, cwd };
         const checkAuth = adapter.checkAuth.bind(adapter);
-        check = Promise.resolve().then(() => checkAuth(target)).catch(() => 'unverified' as const)
+        check = Promise.resolve().then(() => checkAuth(target))
+          .catch((error): HarnessAuthResult => ({ status: 'unverified', detail: error instanceof Error ? error.message : String(error) }))
           .finally(() => this.authChecks.delete(key));
         this.authChecks.set(key, check);
       }
-      const status = await check;
+      const result = await check;
+      const { status, detail } = typeof result === 'string' ? { status: result, detail: undefined } : result;
       if (status === 'ready') return;
-      return { harnessId, harnessName: adapter.name, memberNames: [member.displayName], status } satisfies HarnessAuthIssue;
+      logger.warn('auth', `${adapter.name} not ready for ${member.displayName} (${member.modelId || 'default model'}): ${status}`, detail);
+      return { harnessId, harnessName: adapter.name, memberNames: [member.displayName], status, detail } satisfies HarnessAuthIssue;
     }));
 
     const issues: HarnessAuthIssue[] = [];
     for (const result of results) {
       if (!result) continue;
-      const existing = issues.find(issue => issue.harnessId === result.harnessId && issue.status === result.status);
+      const existing = issues.find(issue =>
+        issue.harnessId === result.harnessId && issue.status === result.status && issue.detail === result.detail);
       if (existing) existing.memberNames.push(...result.memberNames);
       else issues.push(result);
     }
@@ -100,6 +105,7 @@ export class HarnessRegistry {
     const probe = Promise.resolve().then(() => adapter.probe({ forceRefresh })).catch((error): HarnessStatus => ({
       id, name, shortName, availability: 'error', models: [], error: String(error), checkedAt: Date.now(),
     })).then(status => {
+      if (status.availability === 'error') logger.warn('engine', `${name} probe failed`, status.error);
       this.statuses.set(id, { status, locale });
       return status;
     }).finally(() => this.probes.delete(id));

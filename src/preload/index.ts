@@ -50,6 +50,7 @@ const api: ParliamentsApi = {
     ipcRenderer.on(IPC_CHANNELS.UPDATE_STATE, handler);
     return () => { ipcRenderer.off(IPC_CHANNELS.UPDATE_STATE, handler); };
   },
+  logRendererError: (message, details) => ipcRenderer.send(IPC_CHANNELS.LOG_RENDERER_ERROR, message, details),
   onOpenSession: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, sessionId: string) => listener(sessionId);
     ipcRenderer.on(IPC_CHANNELS.APP_OPEN_SESSION, handler);

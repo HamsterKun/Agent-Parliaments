@@ -94,7 +94,8 @@ describe('DeepSeek Harness (dsh) adapter', () => {
 
   it('recognizes the headless provider’s sign-in error before the discussion', async () => {
     vi.stubEnv('PARLIAMENT_DSH_FIXTURE_SIGNED_OUT', '1');
-    await expect(adapter.checkAuth({ modelId: 'deepseek-flash', effort: 'low', cwd: dshHome })).resolves.toBe('login-required');
+    await expect(adapter.checkAuth({ modelId: 'deepseek-flash', effort: 'low', cwd: dshHome }))
+      .resolves.toMatchObject({ status: 'login-required', detail: expect.any(String) });
     expect(spawnHarness).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['--permission-mode', 'read-only']),
       expect.stringContaining('parliaments-auth-'));
   });

@@ -106,6 +106,7 @@ describe('WorkBuddy adapter', () => {
   it('checks the selected model and catches login errors in a disposable turn', async () => {
     const adapter = registry.getAdapter('workbuddy');
     await expect(adapter.checkAuth?.(config)).resolves.toBe('ready');
-    await expect(adapter.checkAuth?.({ ...config, modelId: 'signed-out' })).resolves.toBe('login-required');
+    await expect(adapter.checkAuth?.({ ...config, modelId: 'signed-out' }))
+      .resolves.toMatchObject({ status: 'login-required', detail: expect.any(String) });
   });
 });

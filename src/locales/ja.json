@@ -643,6 +643,9 @@
     "customApi.test": "接続テスト",
     "customApi.testing": "テスト中…",
     "customApi.testOk": "接続できました。モデルは使えます（{ms} ms）",
-    "customApi.testFailed": "テストに失敗しました：{error}"
+    "customApi.testFailed": "テストに失敗しました：{error}",
+    "storage.item.systemLogs": "システムログ",
+    "storage.hint.systemLogs": "エンジンのエラー、CLI の出力、インストールや更新、クラッシュの記録。キーは伏せてあるので、そのまま共有して調査に使えます",
+    "error.dsh.unknownModel": "DeepSeek Harness の設定にモデル「{model}」がないため、どのプロバイダーとアカウントで呼び出すか決められません。DeepSeek Harness でこのモデルを設定してから「エンジン」パネルで「更新」を押すか、この席に別のモデルを選んでください。"
   }
 }

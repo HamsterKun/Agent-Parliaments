@@ -37,6 +37,8 @@ export interface StorageLocations {
   store: ParliamentStore;
   attachments: string;
   engines: string;
+  /** System log (logs/main.log and its rotations): engine errors, crashes, installs, updates */
+  logs: string;
   updateCache: string;
   /** Chromium caches under userData (HTTP cache, compiled code, GPU shaders) */
   webCaches: string[];
@@ -50,6 +52,7 @@ export async function buildStorageReport(locations: StorageLocations): Promise<S
   const items: StorageItem[] = [
     { id: 'sessions', bytes: await pathSize(paths.sessions), count: await countFiles(paths.sessions, '.json'), path: paths.sessions },
     { id: 'activityLogs', bytes: await pathSize(paths.events), count: await countFiles(paths.events, '.jsonl'), path: paths.events },
+    { id: 'systemLogs', bytes: await pathSize(locations.logs), count: await countFiles(locations.logs, '.log'), path: locations.logs },
     { id: 'workspaces', bytes: await pathSize(paths.workspaces), path: paths.workspaces },
     { id: 'attachments', bytes: await pathSize(locations.attachments), path: locations.attachments },
     { id: 'engines', bytes: await pathSize(locations.engines), path: locations.engines },
@@ -97,6 +100,11 @@ export class StorageService {
 
   async clear(id: unknown): Promise<StorageReport> {
     if (id === 'activityLogs') this.options.store.clearActivityLogs();
+    else if (id === 'systemLogs') {
+      for (const entry of await fs.readdir(this.options.logs).catch(() => [] as string[])) {
+        if (entry.endsWith('.log')) await fs.rm(path.join(this.options.logs, entry), { force: true });
+      }
+    }
     else if (id === 'updateCache') {
       if (!this.options.canClearUpdateCache()) throw new Error(t('error.storage.updateBusy'));
       await fs.rm(this.options.updateCache, { recursive: true, force: true });
