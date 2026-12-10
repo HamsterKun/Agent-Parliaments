@@ -12,10 +12,11 @@ import type {
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from './types';
-import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
+import type { HarnessAuthIssue, HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
 import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
 import type { LocalePack } from './i18n/core';
 import type { UpdateState } from './update';
+import type { StorageItemId, StorageReport } from './storage';
 
 export const IPC_CHANNELS = {
   HARNESS_LIST: 'parliaments:harness:list',
@@ -46,6 +47,9 @@ export const IPC_CHANNELS = {
   DIALOG_SELECT_DIR: 'parliaments:dialog:select-dir',
   DIALOG_SELECT_FILES: 'parliaments:dialog:select-files',
   DIALOG_SAVE_MARKDOWN: 'parliaments:dialog:save-markdown',
+  STORAGE_REPORT: 'parliaments:storage:report',
+  STORAGE_CLEAR: 'parliaments:storage:clear',
+  STORAGE_OPEN: 'parliaments:storage:open',
   ATTACHMENTS_STAGE: 'parliaments:attachments:stage',
   SHELL_OPEN_PATH: 'parliaments:shell:open-path',
   EVENT_STREAM: 'parliaments:event:stream',
@@ -57,6 +61,7 @@ export const IPC_CHANNELS = {
   UPDATE_INSTALL: 'parliaments:update:install',
   UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
   UPDATE_STATE: 'parliaments:update:state',
+  APP_OPEN_SESSION: 'parliaments:app:open-session',
 } as const;
 
 export interface I18nInit {
@@ -65,6 +70,8 @@ export interface I18nInit {
   /** OS UI languages, most preferred first */
   systemLocales: string[];
 }
+
+export type SessionLaunchReply = ParliamentSession | { authIssues: HarnessAuthIssue[] };
 
 export interface ParliamentsApi {
   i18nInit(): Promise<I18nInit>;
@@ -76,6 +83,8 @@ export interface ParliamentsApi {
   installUpdate(): Promise<UpdateState>;
   openReleasesPage(): Promise<void>;
   onUpdateState(listener: (state: UpdateState) => void): () => void;
+  /** The tray menu asks the window to show one of the running discussions */
+  onOpenSession(listener: (sessionId: string) => void): () => void;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;
@@ -91,23 +100,29 @@ export interface ParliamentsApi {
   listCustomApiModels(config: CustomApiConfig): Promise<ModelInfo[]>;
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
-  createSession(input: CreateParliamentInput): Promise<ParliamentSession>;
+  createSession(input: CreateParliamentInput): Promise<SessionLaunchReply>;
   updateSession(sessionId: string, patch: UpdateParliamentInput): Promise<ParliamentSession>;
-  dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession>;
-  startSession(sessionId: string): Promise<ParliamentSession>;
+  dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<SessionLaunchReply>;
+  startSession(sessionId: string): Promise<SessionLaunchReply>;
   pauseSession(sessionId: string): Promise<ParliamentSession>;
-  resumeSession(sessionId: string): Promise<ParliamentSession>;
+  resumeSession(sessionId: string): Promise<SessionLaunchReply>;
   stopSession(sessionId: string, reason?: string): Promise<ParliamentSession>;
   interjectSession(
     sessionId: string,
     message: string,
     attachments?: ChatAttachment[],
-  ): Promise<ParliamentSession>;
+  ): Promise<SessionLaunchReply>;
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
   selectDirectory(defaultPath?: string): Promise<string | null>;
   /** Asks where to save and writes the Markdown there; resolves to the saved path, or null when cancelled */
   saveMarkdown(fileName: string, markdown: string, directory?: string): Promise<string | null>;
+  /** Sizes of everything the app keeps on disk */
+  storageReport(): Promise<StorageReport>;
+  /** Empties a cache that is safe to empty; returns the new report */
+  clearStorage(id: StorageItemId): Promise<StorageReport>;
+  /** Opens 'data', a storage kind's folder, or `workspace:<sessionId>` in the file manager */
+  openStorage(target: StorageItemId | 'data' | `workspace:${string}`): Promise<void>;
   selectFiles(): Promise<AttachmentStageResult>;
   stageAttachments(items: AttachmentStageInput[]): Promise<AttachmentStageResult>;
   getFilePath(file: File): string;

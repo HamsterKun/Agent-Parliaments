@@ -36,7 +36,10 @@ import { t } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
+import { SelectMenu } from './SelectMenu';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
+import { memberUsage, usageTooltip } from './RunStats';
+import { formatTokenCount, type TokenUsage } from '@shared/usage';
 import { CHAT_MIN_WIDTH, INSPECTOR_MIN_WIDTH, PanelResizeHandle, useInspectorWidth } from './PanelResizeHandle';
 
 interface ArtifactPanelProps {
@@ -282,27 +285,19 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
                 className="w-full rounded-lg bg-zinc-50 border border-zinc-200 px-2.5 py-1 text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
               />
             )}
-            <select
+            <SelectMenu
+              mono
               value={filteredModels.some((m) => m.id === modelId) ? modelId : ''}
-              onChange={(e) => {
-                const picked = e.target.value;
-                if (!picked) return;
+              onChange={(picked) => {
                 setModelId(picked);
                 void persistApi(baseUrl, apiKey, picked);
               }}
-              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs font-mono text-zinc-900 focus:outline-none focus:border-zinc-400"
-            >
-              <option value="">
-                {filteredModels.length > 0
-                  ? t('customApi.chooseModel', { count: filteredModels.length })
-                  : t('customApi.noMatch')}
-              </option>
-              {filteredModels.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.displayName}
-                </option>
-              ))}
-            </select>
+              placeholder={filteredModels.length > 0
+                ? t('customApi.chooseModel', { count: filteredModels.length })
+                : t('customApi.noMatch')}
+              disabled={filteredModels.length === 0}
+              options={filteredModels.map((opt) => ({ value: opt.id, label: opt.displayName }))}
+            />
           </div>
         )}
 
@@ -325,7 +320,7 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
 export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   useT();
   const panelRef = useRef<HTMLElement>(null);
-  const { width: panelWidth, setWidth: setPanelWidth, commit: commitPanelWidth } = useInspectorWidth();
+  const { width: panelWidth, commit: commitPanelWidth } = useInspectorWidth();
   const { harnesses, updateSession } = useParliamentStore();
 
   const [tab, setTab] = useState<'members' | 'deliverable'>('members');
@@ -361,6 +356,17 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     }
     return map;
   }, [session.messages]);
+
+  // Tokens per seat; recomputed only when a turn finishes (streamed text never changes any usage).
+  const finishedCount = session.messages.filter((msg) => !msg.streaming).length;
+  const seatUsage = useMemo(() => {
+    const map = new Map<string, TokenUsage>();
+    for (const member of session.members) {
+      const usage = memberUsage(session.messages, member.id);
+      if (usage) map.set(member.id, usage);
+    }
+    return map;
+  }, [session.members, finishedCount, session.id]);
 
   const activeDeliverable =
     selectedVersion !== null
@@ -489,7 +495,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
       className={`inspector-panel relative shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full ${panelWidth === null ? 'w-[348px] xl:w-[392px]' : ''}`}
       style={{ width: panelWidth ?? undefined, maxWidth: `calc(100% - ${CHAT_MIN_WIDTH}px)`, minWidth: INSPECTOR_MIN_WIDTH }}
     >
-      <PanelResizeHandle panel={panelRef} width={panelWidth} onResize={setPanelWidth} onCommit={commitPanelWidth} />
+      <PanelResizeHandle panel={panelRef} width={panelWidth} onCommit={commitPanelWidth} />
       {/* Segmented Switcher */}
       <div className="px-4 h-12 border-b border-zinc-100/90 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="segmented flex items-center p-0.5 rounded-xl">
@@ -715,7 +721,19 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         </div>
 
                         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                          <span className="truncate">{member.role}</span>
+                          <span className="min-w-0 truncate">
+                            {member.role}
+                            {seatUsage.has(member.id) && (
+                              <span
+                                title={`${t('stats.usage.member')}\n${usageTooltip(seatUsage.get(member.id)!, t)}`}
+                                className="ml-1.5 text-zinc-400 tabular-nums"
+                              >
+                                · {t('stats.usage.total', {
+                                  count: formatTokenCount(seatUsage.get(member.id)!.input + seatUsage.get(member.id)!.output),
+                                })}
+                              </span>
+                            )}
+                          </span>
                           {liveState && (
                             <span className="inline-flex items-center gap-1.5 text-emerald-600 font-medium text-[10.5px] shrink-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
@@ -812,10 +830,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                               {t('artifact.member.harness')}
                             </label>
-                            <select
+                            <SelectMenu
+                              ariaLabel={t('artifact.member.harness')}
                               value={member.harnessId}
-                              onChange={(e) => {
-                                const nextId = e.target.value as HarnessId;
+                              onChange={(nextId) => {
                                 const nextHarness = getHarness(nextId);
                                 const def = defaultModelFor(nextHarness);
                                 const isDefaultName =
@@ -835,19 +853,13 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                       : undefined,
                                 });
                               }}
-                              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-                            >
-                              {harnesses.map((opt) => (
-                                <option
-                                  key={opt.id}
-                                  value={opt.id}
-                                  disabled={opt.availability !== 'ready'}
-                                >
-                                  {opt.shortName}
-                                  {opt.availability !== 'ready' ? t('artifact.member.notReady') : ''}
-                                </option>
-                              ))}
-                            </select>
+                              options={harnesses.map((opt) => ({
+                                value: opt.id,
+                                label: opt.shortName,
+                                disabled: opt.availability !== 'ready',
+                                hint: opt.availability !== 'ready' ? t('artifact.member.notReady').trim() : undefined,
+                              }))}
+                            />
                           </div>
 
                           {!isCustomApi && (
@@ -855,10 +867,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                                 {t('common.model')}
                               </label>
-                              <select
+                              <SelectMenu
+                                ariaLabel={t('common.model')}
                                 value={member.modelId}
-                                onChange={(e) => {
-                                  const nextModelId = e.target.value;
+                                onChange={(nextModelId) => {
                                   const nextModel = harness?.models.find(
                                     (x) => x.id === nextModelId,
                                   );
@@ -870,14 +882,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                       member.effort,
                                   });
                                 }}
-                                className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-                              >
-                                {(harness?.models ?? []).map((opt) => (
-                                  <option key={opt.id} value={opt.id}>
-                                    {opt.displayName}
-                                  </option>
-                                ))}
-                              </select>
+                                options={(harness?.models ?? []).map((opt) => ({ value: opt.id, label: opt.displayName }))}
+                              />
                             </div>
                           )}
                         </div>

@@ -1,3 +1,4 @@
+import { readTokenUsage, usageSince, type TokenUsage } from '../../shared/usage';
 import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
@@ -7,10 +8,13 @@ import { promisify } from 'node:util';
 import type { ChatAttachment, EffortLevel, HarnessStatus, ModelInfo, SandboxMode, ToolActivity } from '../../shared/types';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 import type { ManagedHarnessLookup } from './harness-distributions';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { AUTH_TIMEOUT_MS } from './auth-check';
 
 const runFile = promisify(execFile);
 const STARTUP_TIMEOUT = 15_000;
-const TURN_TIMEOUT = 5 * 60_000;
+// An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
+const TURN_TIMEOUT = 30 * 60_000;
 const childClosures = new WeakMap<ChildProcess, Promise<void>>();
 
 export interface HarnessCommand {
@@ -43,8 +47,8 @@ export function findOnPath(name: string, includeShims = false): string | undefin
   return undefined;
 }
 
-export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number): Promise<string> {
-  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env })
+export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number, cwd?: string): Promise<string> {
+  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env, cwd })
     .then(({ stdout }) => stdout);
 }
 
@@ -290,11 +294,15 @@ interface CodexTurn {
   finish: (error?: Error) => void;
   interrupting?: Promise<void>;
   interruptTimer?: NodeJS.Timeout;
+  /** The thread's running token total when this turn started */
+  usageBaseline?: TokenUsage;
 }
 
 class CodexSession implements HarnessAgentSession {
   readonly harnessId = 'codex';
   private active?: CodexTurn;
+  /** Running token total Codex reports for the thread (thread/tokenUsage/updated) */
+  private threadUsage?: TokenUsage;
 
   constructor(
     private readonly rpc: CodexConnection, private readonly threadId: string,
@@ -308,6 +316,14 @@ class CodexSession implements HarnessAgentSession {
   get effort() { return this.config.effort; }
 
   private onNotification(method: string, params: RpcObject): void {
+    if (method === 'thread/tokenUsage/updated' && params.threadId === this.threadId) {
+      const total = readTokenUsage(asRecord(params.tokenUsage).total);
+      if (total) {
+        this.threadUsage = total;
+        if (this.active) this.active.result.usage = usageSince(total, this.active.usageBaseline);
+      }
+      return;
+    }
     const active = this.active;
     if (!active || params.threadId !== this.threadId) return;
     const turn = asRecord(params.turn);
@@ -375,7 +391,7 @@ class CodexSession implements HarnessAgentSession {
         void this.dispose();
       }, TURN_TIMEOUT);
       const active: CodexTurn = {
-        callbacks, result, streamedItems: new Set(),
+        callbacks, result, streamedItems: new Set(), usageBaseline: this.threadUsage,
         finish: (error) => {
           if (this.active !== active) return;
           this.active = undefined;
@@ -440,6 +456,22 @@ export class CodexAdapter implements HarnessAdapter {
     if (installation) return Promise.resolve(installation.binaryPath);
     if (refresh || !this.binary) this.binary = findCodex(timeout);
     return this.binary;
+  }
+
+  async checkAuth({ cwd }: { cwd: string }): Promise<HarnessAuthStatus> {
+    const binary = await this.findBinary(AUTH_TIMEOUT_MS, true);
+    if (!binary) return 'missing';
+    const rpc = new CodexConnection(binary, cwd);
+    this.connections.add(rpc);
+    try {
+      await rpc.initialize();
+      const state = asRecord(await rpc.request('account/read', { refreshToken: false }));
+      if (state.requiresOpenaiAuth === false || firstString(asRecord(state.account).type)) return 'ready';
+      return state.requiresOpenaiAuth === true && state.account === null ? 'login-required' : 'unverified';
+    } finally {
+      await rpc.dispose();
+      this.connections.delete(rpc);
+    }
   }
 
   async probe(options?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<HarnessStatus> {

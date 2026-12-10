@@ -41,7 +41,7 @@ process.stdin.on('end', () => {
   const sessIdx = args.indexOf('--session-id');
   const resumedId = sessIdx >= 0 ? args[sessIdx + 1] : undefined;
   const sessionId = resumedId || 'session-dsh-001';
-  if (trimmed.endsWith('fail')) {
+  if (trimmed.endsWith('fail') || process.env.PARLIAMENT_DSH_FIXTURE_SIGNED_OUT === '1') {
     emit({ type: 'session', sessionId });
     emit({ type: 'final', sessionId, reason: { kind: 'error', error: { message: 'ACCOUNT_SIGN_IN_REQUIRED' } }, text: '' });
     process.exit(1);
@@ -90,6 +90,13 @@ describe('DeepSeek Harness (dsh) adapter', () => {
     vi.unstubAllEnvs();
     vi.resetAllMocks();
     rmSync(dshHome, { recursive: true, force: true });
+  });
+
+  it('recognizes the headless provider’s sign-in error before the discussion', async () => {
+    vi.stubEnv('PARLIAMENT_DSH_FIXTURE_SIGNED_OUT', '1');
+    await expect(adapter.checkAuth({ modelId: 'deepseek-flash', effort: 'low', cwd: dshHome })).resolves.toBe('login-required');
+    expect(spawnHarness).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['--permission-mode', 'read-only']),
+      expect.stringContaining('parliaments-auth-'));
   });
 
   it('parses desktop cordis.patch.yml models, efforts, default model, and llm-pi-ai block', () => {

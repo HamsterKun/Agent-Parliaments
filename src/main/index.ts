@@ -1,15 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, nativeImage, net } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, net, session, shell } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
 import { HarnessInstaller } from './harnesses/harness-installer';
 import { ParliamentOrchestrator } from './orchestrator/engine';
 import { AttachmentManager } from './storage/attachments';
 import { ParliamentStore } from './storage/store';
 import { WorkflowStore } from './storage/workflow-store';
+import { StorageService } from './storage/storage-report';
 import { autoUpdater } from 'electron-updater';
 import { broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
 import { UpdateService } from './updater';
+import { AppTray } from './tray';
+import { IPC_CHANNELS } from '../shared/ipc';
 import { loadExternalLocalePacks } from './i18n/external-packs';
 import { DEFAULT_UI_LOCALE, matchLocale, setLocale } from '../shared/i18n';
 
@@ -18,6 +21,13 @@ let registry: HarnessRegistry | null = null;
 let orchestrator: ParliamentOrchestrator | null = null;
 let installer: HarnessInstaller | null = null;
 let updates: UpdateService | null = null;
+let tray: AppTray | null = null;
+/** Set once quitting starts: closing the window then really closes it instead of hiding to the tray */
+let quitting = false;
+
+/** A second launch focuses the running app instead of starting another copy on the same data */
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
 
 function resolveAppIcon(): Electron.NativeImage | undefined {
   const candidates = [
@@ -78,9 +88,49 @@ function createMainWindow(): void {
     void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
+  // Closing the window keeps the app (and any running discussion) alive in the tray
+  mainWindow.on('close', (event) => {
+    if (quitting || !tray?.available) return;
+    event.preventDefault();
+    mainWindow?.hide();
+    showTrayHintOnce();
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function openSessionFromTray(sessionId: string): void {
+  const fresh = !mainWindow || mainWindow.isDestroyed();
+  showMainWindow();
+  const contents = mainWindow?.webContents;
+  if (!contents) return;
+  const send = () => contents.send(IPC_CHANNELS.APP_OPEN_SESSION, sessionId);
+  if (fresh || contents.isLoading()) contents.once('did-finish-load', send);
+  else send();
+}
+
+/** The first close-to-tray explains where the app went; later ones stay quiet */
+function showTrayHintOnce(): void {
+  const marker = path.join(app.getPath('userData'), 'tray-hint-shown');
+  if (fs.existsSync(marker)) return;
+  try {
+    fs.writeFileSync(marker, new Date().toISOString());
+  } catch {
+    // still show the hint; it may simply show again next time
+  }
+  tray?.showHiddenHint();
 }
 
 if (process.env.ELECTRON_RENDERER_URL) {
@@ -91,7 +141,10 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('com.agentparliaments.desktop');
 }
 
+app.on('second-instance', () => showMainWindow());
+
 app.whenReady().then(() => {
+  if (!primaryInstance) return;
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
@@ -109,7 +162,10 @@ app.whenReady().then(() => {
   orchestrator = new ParliamentOrchestrator(
     registry,
     store,
-    (event) => broadcastStreamEvent(event),
+    (event) => {
+      broadcastStreamEvent(event);
+      if (event.type === 'session_updated') tray?.noteSession(event.session);
+    },
     process.cwd(),
     workflowStore,
   );
@@ -121,12 +177,44 @@ app.whenReady().then(() => {
     onState: broadcastUpdateState,
   });
 
+  const userData = app.getPath('userData');
+  const storage = new StorageService({
+    store,
+    attachments: path.join(dataDir, 'attachments'),
+    engines: path.join(userData, 'engines'),
+    // electron-updater keeps downloads in <local app data>/<app name>-updater
+    updateCache: path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local'), `${app.getName()}-updater`),
+    webCaches: ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache'].map(name => path.join(userData, name)),
+    clearWebCache: async () => {
+      await session.defaultSession.clearCache();
+      await session.defaultSession.clearCodeCaches({});
+    },
+    canClearUpdateCache: () => !['downloading', 'downloaded'].includes(updates?.getState().status ?? ''),
+    openPath: target => shell.openPath(target),
+  });
+
   registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller, workflowStore, {
     init: () => ({ externalPacks, systemLocales }),
     packsDir,
-  }, updates);
+  }, updates, storage);
   createMainWindow();
   updates.start();
+
+  const engine = orchestrator;
+  tray = new AppTray({
+    icon: resolveAppIcon() ?? path.join(process.resourcesPath, 'icon.ico'),
+    visibleWindow: () => (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null),
+    showWindow: showMainWindow,
+    listSessions: () => engine.listSessions(),
+    openSession: openSessionFromTray,
+  });
+  try {
+    tray.create();
+  } catch (error) {
+    // Without a tray icon, closing the window falls back to quitting (see the close handler)
+    console.warn('Tray icon unavailable:', error);
+    tray = null;
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -137,10 +225,12 @@ app.whenReady().then(() => {
 
 let cleaningUp = false;
 app.on('before-quit', (event) => {
+  quitting = true;
   if (cleaningUp) return;
   cleaningUp = true;
   event.preventDefault();
   updates?.dispose();
+  tray?.destroy();
   Promise.allSettled([orchestrator?.disposeAll(), registry?.disposeAll(), installer?.dispose()]).finally(() => {
     // quit() rather than exit(): exit() skips the 'quit' event, which electron-updater listens to in
     // order to install a downloaded update when the app closes. before-quit returns early this time.

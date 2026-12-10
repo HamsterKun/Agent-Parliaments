@@ -1,14 +1,20 @@
-import type { HarnessId, HarnessStatus } from '../../shared/types';
-import { getLocale } from '../../shared/i18n';
+import type { HarnessId, HarnessStatus, MemberConfig } from '../../shared/types';
+import { getLocale, t } from '../../shared/i18n';
 import { AntigravityAdapter } from './agy-adapter';
 import { ClaudeAdapter } from './claude-adapter';
 import { CodexAdapter } from './codex-adapter';
 import { CustomApiAdapter } from './custom-api-adapter';
 import { DeepSeekAdapter } from './deepseek-adapter';
 import type { ManagedHarness } from './harness-distributions';
-import type { InstallableHarnessId } from '../../shared/harness-install';
+import type { HarnessAuthIssue, HarnessAuthStatus, InstallableHarnessId } from '../../shared/harness-install';
 import type { HarnessAdapter } from './types';
 import { WorkBuddyAdapter } from './workbuddy-adapter';
+
+export class HarnessAuthError extends Error {
+  constructor(readonly issues: HarnessAuthIssue[]) {
+    super(t('authCheck.description'));
+  }
+}
 
 export class HarnessRegistry {
   private readonly adapters: Map<HarnessId, HarnessAdapter>;
@@ -16,6 +22,7 @@ export class HarnessRegistry {
    *  errors are localized, so a result from another language is stale. */
   private readonly statuses = new Map<HarnessId, { status: HarnessStatus; locale: string }>();
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
+  private readonly authChecks = new Map<string, Promise<HarnessAuthStatus>>();
 
   constructor(adapters?: HarnessAdapter[], managed?: (id: InstallableHarnessId) => ManagedHarness | undefined) {
     const available = adapters ?? [
@@ -46,6 +53,37 @@ export class HarnessRegistry {
     const adapter = this.adapters.get(harnessId);
     if (!adapter) throw new Error(`Unknown harness: ${harnessId}`);
     return adapter;
+  }
+
+  async requireAuthenticated(members: MemberConfig[], cwd: string): Promise<void> {
+    const results = await Promise.all(members.map(async member => {
+      const harnessId = member.harnessId;
+      if (harnessId === 'custom-api') return;
+      const adapter = this.getAdapter(harnessId);
+      if (!adapter.checkAuth) return;
+
+      const key = JSON.stringify([harnessId, cwd, adapter.authPerModel ? member.modelId : null]);
+      let check = this.authChecks.get(key);
+      if (!check) {
+        const target = { modelId: member.modelId, effort: member.effort, cwd };
+        const checkAuth = adapter.checkAuth.bind(adapter);
+        check = Promise.resolve().then(() => checkAuth(target)).catch(() => 'unverified' as const)
+          .finally(() => this.authChecks.delete(key));
+        this.authChecks.set(key, check);
+      }
+      const status = await check;
+      if (status === 'ready') return;
+      return { harnessId, harnessName: adapter.name, memberNames: [member.displayName], status } satisfies HarnessAuthIssue;
+    }));
+
+    const issues: HarnessAuthIssue[] = [];
+    for (const result of results) {
+      if (!result) continue;
+      const existing = issues.find(issue => issue.harnessId === result.harnessId && issue.status === result.status);
+      if (existing) existing.memberNames.push(...result.memberNames);
+      else issues.push(result);
+    }
+    if (issues.length) throw new HarnessAuthError(issues);
   }
 
   private async probe(adapter: HarnessAdapter, forceRefresh: boolean): Promise<HarnessStatus> {

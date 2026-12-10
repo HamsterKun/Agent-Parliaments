@@ -4,22 +4,17 @@ import {
   ArrowUp,
   Ban,
   CheckCircle2,
+  Check,
   ChevronRight,
   Crown,
-  FileCode2,
-  FileSpreadsheet,
   FilePenLine,
-  FileText,
-  Film,
   Flag,
   NotebookPen,
   FolderOpen,
   MessageCircle,
-  Image as ImageIcon,
   Paperclip,
   Pause,
   Play,
-  Presentation,
   Repeat,
   ShieldAlert,
   Sparkles,
@@ -44,7 +39,9 @@ import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure';
 import { anchorAttribute, ChatTimeline } from './ChatTimeline';
+import { RunStats, TurnMeta } from './RunStats';
 import { HarnessLogo } from './HarnessLogo';
+import { FileTypeIcon } from './FileTypeIcon';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
@@ -91,19 +88,6 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-function docIconForExt(ext: string) {
-  if (ext === 'PPTX' || ext === 'PPT') return <Presentation className="w-4 h-4 text-orange-500" />;
-  if (ext === 'XLSX' || ext === 'XLS' || ext === 'CSV') {
-    return <FileSpreadsheet className="w-4 h-4 text-emerald-600" />;
-  }
-  if (['JSON', 'JSONL', 'HTML', 'HTM', 'XML', 'YAML', 'YML', 'TS', 'TSX', 'JS', 'JSX', 'PY'].includes(ext)) {
-    return <FileCode2 className="w-4 h-4 text-sky-600" />;
-  }
-  if (ext === 'PDF') return <FileText className="w-4 h-4 text-rose-600" />;
-  if (ext === 'DOCX' || ext === 'DOC') return <FileText className="w-4 h-4 text-blue-600" />;
-  return <FileText className="w-4 h-4 text-zinc-500" />;
-}
-
 const AttachmentCard: React.FC<{
   att: ChatAttachment;
   removable?: boolean;
@@ -147,32 +131,27 @@ const AttachmentCard: React.FC<{
 
   return (
     <div
-      className="group/att relative h-11 inline-flex items-center gap-2 max-w-[230px] rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_2px_6px_-2px_rgba(15,23,42,0.08)] px-2.5 transition-shadow"
+      className="group/att relative h-12 inline-flex items-center gap-2 max-w-[240px] rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_2px_6px_-2px_rgba(15,23,42,0.08)] px-2.5 transition-shadow"
     >
       <button
         type="button"
         onClick={() => void window.parliaments.openPath(att.path)}
         title={t('chat.attachment.openWithSystem', { name: att.name, path: att.path })}
-        className="flex items-center gap-2 min-w-0 h-full text-left cursor-pointer"
+        className="flex items-center gap-2.5 min-w-0 h-full text-left cursor-pointer"
       >
-        <div className="w-7 h-7 rounded-lg bg-zinc-100 inline-flex items-center justify-center shrink-0">
-          {att.kind === 'video' ? (
-            <Film className="w-4 h-4 text-violet-600 block" />
-          ) : att.kind === 'image' ? (
-            <ImageIcon className="w-4 h-4 text-blue-600 block" />
-          ) : (
-            docIconForExt(ext)
-          )}
-        </div>
-        <div className="min-w-0 flex flex-col justify-center gap-0.5 leading-none">
-          <div className="text-[11.5px] font-medium text-zinc-800 truncate leading-tight">
+        <FileTypeIcon ext={ext} kind={att.kind} className="h-[30px] w-[25px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.06)]" />
+        <div className="min-w-0 flex flex-col justify-center gap-[3px] leading-none">
+          <div className="text-[12px] font-medium text-zinc-800 truncate leading-tight">
             {att.name}
           </div>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 leading-tight">
-            <span>{ext}</span>
-            <span>·</span>
-            <span>{formatFileSize(att.size)}</span>
-            {att.extractedText && <span className="text-emerald-600 font-sans">{t('chat.attachment.parsed')}</span>}
+          <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-400 leading-tight">
+            <span className="kbd-meta">{formatFileSize(att.size)}</span>
+            {att.extractedText && (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-600/15">
+                <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                {t('chat.attachment.parsed')}
+              </span>
+            )}
           </div>
         </div>
       </button>
@@ -194,22 +173,14 @@ const AttachmentCard: React.FC<{
   );
 };
 
-const MessageRow: React.FC<{
+const MessageRowView: React.FC<{
   msg: ParliamentMessage;
   onPreviewImage: (att: ChatAttachment) => void;
 }> = ({ msg, onPreviewImage }) => {
   const t = useT();
-  const [thinkingOpen, setThinkingOpen] = useState(Boolean(msg.streaming && !msg.content));
+  // Reasoning stays folded, even while it streams: the pill's live dot and character count show progress
+  const [thinkingOpen, setThinkingOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-
-  const prevThinkingActive = useRef(Boolean(msg.streaming && msg.thinking && !msg.content));
-  useEffect(() => {
-    const active = Boolean(msg.streaming && msg.thinking && !msg.content);
-    if (active && !prevThinkingActive.current) {
-      setThinkingOpen(true);
-    }
-    prevThinkingActive.current = active;
-  }, [msg.streaming, msg.thinking, msg.content]);
 
   // Open floor: the memo that closes it, as a card (it is what flows on to the next stage)
   if (msg.floor?.kind === 'memo') {
@@ -291,7 +262,7 @@ const MessageRow: React.FC<{
         <div className="min-w-0 flex-1 space-y-2.5">
           {/* Meta Header */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-baseline gap-2 min-w-0">
               <span className="text-[13.5px] font-semibold text-zinc-950 tracking-[-0.015em]">
                 {msg.senderName}
               </span>
@@ -315,7 +286,8 @@ const MessageRow: React.FC<{
                   {phaseTag}
                 </span>
               )}
-              <span className="kbd-meta text-[10.5px] text-zinc-400">R{msg.round}</span>
+              <TurnMeta message={msg} />
+              <span className="text-[10.5px] leading-none text-zinc-400 tabular-nums">R{msg.round}</span>
               {msg.streaming && (
                 <span className="inline-flex items-center gap-1.5 text-zinc-700 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
@@ -391,6 +363,9 @@ const MessageRow: React.FC<{
   );
 };
 
+/** Rows only re-render when their own message changes: a streaming reply no longer redraws the whole conversation. */
+const MessageRow = React.memo(MessageRowView);
+
 export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const {
     updateSession,
@@ -441,6 +416,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   }, [session.id]);
 
   const lastMsg = session.messages[session.messages.length - 1];
+  const workspaceName = session.workspaceManaged ? t('chat.workspace.managed') : formatShortPath(session.workspaceDir);
   const lastContentLen = lastMsg?.content.length ?? 0;
   const lastThinkingLen = lastMsg?.thinking.length ?? 0;
 
@@ -476,12 +452,21 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
     const el = scrollContainerRef.current;
     if (!el) return;
-    if (hasNewMessage) {
-      endRef.current?.scrollIntoView({ behavior: 'smooth' });
-    } else {
-      el.scrollTop = el.scrollHeight;
-    }
+    // Always an instant jump: a smooth scroll started while the window is in the background can be left
+    // half-finished, and it fights the per-frame follow while a reply streams.
+    el.scrollTop = el.scrollHeight;
   }, [session.id, session.messages.length, lastContentLen, lastThinkingLen]);
+
+  useEffect(() => {
+    // Back from a minimized or hidden window: catch up with what streamed meanwhile in one step.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !shouldAutoFollowRef.current) return;
+      const el = scrollContainerRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
 
   const handleMessagesScroll = () => {
     const el = scrollContainerRef.current;
@@ -799,7 +784,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
         </div>
       )}
       {/* Subtle Clean Sheet Header */}
-      <header className="h-12 px-6 border-b border-zinc-100/90 bg-white/95 backdrop-blur-xs flex items-center justify-between gap-4 shrink-0">
+      <header className="@container/header h-12 px-6 border-b border-zinc-100/90 bg-white/95 backdrop-blur-xs flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {editingTitle ? (
             <input
@@ -843,14 +828,15 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           )}
 
           {session.currentRound > 0 && (
-            <span className="text-[11px] kbd-meta text-zinc-400 shrink-0">
+            <span className="shrink-0 text-[11px] leading-none text-zinc-400 tabular-nums">
               R{session.currentRound}{!usesGraph && `/${session.maxRounds}`}
             </span>
           )}
         </div>
 
-        {/* Live Session Controls */}
+        {/* Live Session Controls, with the run's time and usage at their left */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <RunStats session={session} divider={isRunning} />
           {isRunning && (
             <>
               <button
@@ -975,7 +961,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               {session.messages.map((msg, index) => (
                 <React.Fragment key={msg.id}>
                   <div {...{ [anchorAttribute]: msg.id }} aria-hidden="true" className="h-0" />
-                  <MessageRow msg={msg} onPreviewImage={setLightboxImage} />
+                  <div className="chat-row">
+                    <MessageRow msg={msg} onPreviewImage={setLightboxImage} />
+                  </div>
                   {/* The run's outcome sits right after the run; direct follow-up questions come below it */}
                   {showCompletion && index === completionAnchor && completionCard}
                 </React.Fragment>
@@ -1072,7 +1060,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           )}
           {showCriteria && (
-            <div className="px-4 py-3 rounded-t-2xl border-b border-zinc-200/65 bg-[#FAFAFB] space-y-2">
+            <div className="px-4 py-3 rounded-t-[15px] border-b border-zinc-200/65 bg-[#FAFAFB] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-700">
                   <Target className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
@@ -1108,7 +1096,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           )}
 
           {(pendingAttachments.length > 0 || stagingFiles) && (
-            <div className="px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-[#FAFAFB]">
+            <div
+              className={`px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-[#FAFAFB] ${
+                showCriteria ? '' : 'rounded-t-[15px]'
+              }`}
+            >
               {pendingAttachments.map((att) => (
                 <AttachmentCard
                   key={att.id}
@@ -1175,12 +1167,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || t('chat.chooseWorkspace')}
-                aria-label={t('chat.workspace', { name: formatShortPath(session.workspaceDir) })}
+                aria-label={t('chat.workspace', { name: workspaceName })}
                 className="chip h-7 inline-flex items-center justify-center gap-1.5 px-2.5 @max-[46rem]:w-7 @max-[46rem]:px-0 rounded-lg text-[11.5px] font-medium cursor-pointer min-w-0 shrink-0"
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
                 <span className="max-w-[160px] truncate @max-[46rem]:hidden">
-                  {formatShortPath(session.workspaceDir)}
+                  {workspaceName}
                 </span>
               </button>
 

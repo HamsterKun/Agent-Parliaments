@@ -39,6 +39,11 @@ const api: ParliamentsApi = {
     ipcRenderer.on(IPC_CHANNELS.UPDATE_STATE, handler);
     return () => { ipcRenderer.off(IPC_CHANNELS.UPDATE_STATE, handler); };
   },
+  onOpenSession: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, sessionId: string) => listener(sessionId);
+    ipcRenderer.on(IPC_CHANNELS.APP_OPEN_SESSION, handler);
+    return () => { ipcRenderer.off(IPC_CHANNELS.APP_OPEN_SESSION, handler); };
+  },
   onHarnessInstallProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: HarnessInstallProgress) => listener(progress);
     ipcRenderer.on(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler);
@@ -72,6 +77,9 @@ const api: ParliamentsApi = {
   selectDirectory: defaultPath => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
   selectFiles: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES),
   saveMarkdown: (fileName, markdown, directory) => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SAVE_MARKDOWN, fileName, markdown, directory),
+  storageReport: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE_REPORT),
+  clearStorage: id => ipcRenderer.invoke(IPC_CHANNELS.STORAGE_CLEAR, id),
+  openStorage: target => ipcRenderer.invoke(IPC_CHANNELS.STORAGE_OPEN, target),
   stageAttachments: (items: AttachmentStageInput[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENTS_STAGE, items),
   getFilePath: (file: File) => {

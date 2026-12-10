@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, CircleArrowUp, CircleCheck, Download, ExternalLink, LoaderCircle, RotateCw, TriangleAlert } from 'lucide-react';
 import type { UpdateState } from '@shared/update';
-import type { ParliamentPhase } from '@shared/types';
+import { isSessionRunning } from '@shared/session-state';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { formatBytes, formatClockTime, formatDate } from '../i18n';
 
-const RUNNING_PHASES: ParliamentPhase[] = ['briefing', 'blind_draft', 'critique_refine', 'consensus_gate', 'finalizing', 'direct_reply'];
 
 /**
  * Top-bar software update menu. The main process checks GitHub Releases in the background; this
@@ -15,7 +14,7 @@ const RUNNING_PHASES: ParliamentPhase[] = ['briefing', 'blind_draft', 'critique_
 export function UpdateMenu() {
   const t = useT();
   const setError = useParliamentStore(state => state.setError);
-  const running = useParliamentStore(state => state.sessions.filter(session => RUNNING_PHASES.includes(session.phase)).length);
+  const running = useParliamentStore(state => state.sessions.filter(isSessionRunning).length);
   const [update, setUpdate] = useState<UpdateState>();
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);

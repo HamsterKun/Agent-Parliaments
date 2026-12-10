@@ -26,6 +26,7 @@
     "src/preload/**/*",
     "src/renderer/src/components/workflow/alignment.ts",
     "src/renderer/src/components/workflow/edge-routing.ts",
+    "src/renderer/src/store/install-queue.ts",
     "tests/**/*"
   ]
 }

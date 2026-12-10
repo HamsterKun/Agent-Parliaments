@@ -1,3 +1,4 @@
+import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -17,16 +18,20 @@ import {
 } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { t } from '../../shared/i18n';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { checkCredentialTurn } from './auth-check';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
+  HarnessAuthTarget,
   HarnessSessionConfig,
   TurnCallbacks,
   TurnResult,
 } from './types';
 
 const STARTUP_TIMEOUT = 15_000;
-const TURN_TIMEOUT = 5 * 60_000;
+// An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
+const TURN_TIMEOUT = 30 * 60_000;
 const installHint = () => t('harness.deepseek.installHint');
 
 interface DshModelEntry {
@@ -475,6 +480,7 @@ export interface DshJsonEvent {
   tool?: Pick<ToolActivity, 'kind' | 'text'>;
   finalText?: string;
   error?: string;
+  usage?: TokenUsage;
 }
 
 export function parseDshJsonLine(line: string): DshJsonEvent | null {
@@ -532,6 +538,7 @@ export function parseDshJsonLine(line: string): DshJsonEvent | null {
     return {
       sessionId,
       finalText: firstString(msg.text, msg.result),
+      usage: readTokenUsage(msg),
     };
   }
 
@@ -670,6 +677,7 @@ class DeepSeekSession implements HarnessAgentSession {
           result.toolEvents.push(activity);
           callbacks.onToolActivity?.(activity);
         }
+        if (event.usage) result.usage = event.usage;
         if (event.finalText !== undefined && !result.text && event.finalText) {
           result.text = event.finalText;
           callbacks.onDelta?.(event.finalText);
@@ -734,6 +742,7 @@ class DeepSeekSession implements HarnessAgentSession {
 }
 
 export class DeepSeekAdapter implements HarnessAdapter {
+  readonly authPerModel = true;
   readonly id = 'deepseek';
   readonly name = 'DeepSeek Harness';
   readonly shortName = 'DeepSeek';
@@ -812,6 +821,11 @@ export class DeepSeekAdapter implements HarnessAdapter {
     );
     this.sessions.add(session);
     return session;
+  }
+
+  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthStatus> {
+    if (!await this.findBinary(STARTUP_TIMEOUT, true)) return 'missing';
+    return checkCredentialTurn(target, config => this.createSession(config));
   }
 
   async dispose(): Promise<void> {

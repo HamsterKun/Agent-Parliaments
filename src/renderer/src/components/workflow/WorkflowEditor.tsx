@@ -20,7 +20,8 @@ import { WorkflowConfirmDialog, type ConfirmDialogState } from './WorkflowConfir
 import { WorkflowEdgeLine, type WorkflowCanvasEdge } from './WorkflowEdgeLine';
 import { WorkflowInspector } from './WorkflowInspector';
 import { WorkflowNodeCard, WORKFLOW_CARD_WIDTH, type CanvasNode } from './WorkflowNodeCard';
-import { categoryStyle, nodeIcons, workflowButton, workflowField, workflowIconBadge, workflowPrimaryButton } from './workflow-ui';
+import { categoryStyle, nodeIcons, workflowButton, workflowIconBadge, workflowPrimaryButton } from './workflow-ui';
+import { SelectMenu, selectTrigger } from '../SelectMenu';
 
 const nodeTypes = { workflow: WorkflowNodeCard };
 const edgeTypes = { workflow: WorkflowEdgeLine };
@@ -410,16 +411,14 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
   return (
     <section className="relative flex min-w-0 flex-1 flex-col bg-white" aria-label={t('workflow.editor.label')}>
       <div className="relative z-10 flex min-h-12 shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-100/90 bg-white px-3 py-1 xl:px-4">
-        <select aria-label={t('workflow.editor.choosePreset')} className={`${workflowField} w-auto! max-w-[180px] py-1.5! font-medium`}
-          value={draft.id} disabled={busy} onChange={event => changePreset(event.target.value)}>
-          {!draft.id && <option value="">{t('workflow.editor.unsaved')}</option>}
-          <optgroup label={t('workflow.editor.builtIn')}>
-            {workflows.filter(preset => preset.isBuiltIn).map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-          </optgroup>
-          {workflows.some(preset => !preset.isBuiltIn) && <optgroup label={t('workflow.editor.mine')}>
-            {workflows.filter(preset => !preset.isBuiltIn).map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-          </optgroup>}
-        </select>
+        <SelectMenu ariaLabel={t('workflow.editor.choosePreset')} value={draft.id} disabled={busy} onChange={changePreset}
+          placeholder={t('workflow.editor.unsaved')}
+          className={`${selectTrigger} w-auto! min-w-[150px] max-w-[200px] font-medium`}
+          options={workflows.map(preset => ({
+            value: preset.id,
+            label: preset.name,
+            group: preset.isBuiltIn ? t('workflow.editor.builtIn') : t('workflow.editor.mine'),
+          }))} />
         {readOnly ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100/80 border border-zinc-200/65 px-2.5 py-0.5 text-[11px] font-medium text-zinc-500">
             <LockKeyhole size={11} />{t('workflow.editor.readOnly')}

@@ -20,6 +20,18 @@ export interface TimelineSegment {
 const PREVIEW_LENGTH = 160;
 
 /** Plain one-line text for a hover preview: protocol blocks, Markdown markers and extra whitespace removed */
+/** The timeline is rebuilt while a reply streams; finished messages keep their object identity, so their preview is reused. */
+const previewCache = new WeakMap<ParliamentMessage, string>();
+
+function cachedPreview(message: ParliamentMessage): string {
+  let preview = previewCache.get(message);
+  if (preview === undefined) {
+    preview = previewText(message.content);
+    previewCache.set(message, preview);
+  }
+  return preview;
+}
+
 export function previewText(content: string): string {
   const text = stripProtocolBlocks(content)
     .replace(/```[\s\S]*?```/g, ' ')
@@ -41,7 +53,7 @@ export function buildTimeline(messages: ParliamentMessage[]): TimelineSegment[] 
   let stageKey: string | undefined;
 
   for (const message of messages) {
-    const preview = message.floor?.kind === 'pass' ? '' : previewText(message.content);
+    const preview = message.floor?.kind === 'pass' ? '' : cachedPreview(message);
     const sender = message.senderType === 'agent' ? message.senderName : undefined;
 
     if (message.senderType === 'user' || message.phase === 'direct_reply') {

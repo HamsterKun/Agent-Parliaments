@@ -1,3 +1,4 @@
+import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 import fs from 'node:fs';
 import type { ChatAttachment, CustomApiConfig, HarnessStatus, ModelInfo } from '../../shared/types';
 import { asRecord, firstString } from './codex-adapter';
@@ -11,7 +12,8 @@ import type {
 } from './types';
 
 const MODELS_TIMEOUT = 15_000;
-const TURN_TIMEOUT = 5 * 60_000;
+// An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
+const TURN_TIMEOUT = 30 * 60_000;
 
 type ChatContentPart =
   | { type: 'text'; text: string }
@@ -180,10 +182,14 @@ export async function fetchCustomApiModels(
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 export function extractOpenAiStreamChunk(data: string): {
   text?: string;
   thinking?: string;
   done?: boolean;
+  usage?: TokenUsage;
 } {
   const trimmed = data.trim();
   if (!trimmed) return {};
@@ -196,8 +202,9 @@ export function extractOpenAiStreamChunk(data: string): {
     return {};
   }
 
+  const usage = isRecord(parsed.usage) ? readTokenUsage(parsed) : undefined;
   const choices = parsed.choices;
-  if (!Array.isArray(choices) || choices.length === 0) return {};
+  if (!Array.isArray(choices) || choices.length === 0) return usage ? { usage } : {};
   const choice = asRecord(choices[0]);
   const delta = asRecord(choice.delta);
   const message = asRecord(choice.message);
@@ -210,7 +217,7 @@ export function extractOpenAiStreamChunk(data: string): {
     message.reasoning,
   );
   const text = firstString(delta.content, message.content);
-  return { text, thinking };
+  return { text, thinking, ...(usage ? { usage } : {}) };
 }
 
 class CustomApiSession implements HarnessAgentSession {
@@ -286,6 +293,7 @@ class CustomApiSession implements HarnessAgentSession {
       if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
         const body = await response.text();
         const extracted = extractOpenAiStreamChunk(body);
+        if (extracted.usage) result.usage = extracted.usage;
         if (extracted.thinking) {
           result.thinking += extracted.thinking;
           callbacks.onThinking?.(extracted.thinking);
@@ -306,6 +314,7 @@ class CustomApiSession implements HarnessAgentSession {
           if (!payload) return false;
           const chunk = extractOpenAiStreamChunk(payload);
           if (chunk.done) return true;
+          if (chunk.usage) result.usage = chunk.usage;
           if (chunk.thinking) {
             result.thinking += chunk.thinking;
             callbacks.onThinking?.(chunk.thinking);

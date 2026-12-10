@@ -1,3 +1,4 @@
+import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -5,7 +6,8 @@ import type { ChatAttachment, EffortLevel, HarnessId, ToolActivity } from '../..
 import { asRecord, firstString, killHarnessTree, spawnHarness, type HarnessCommand } from './codex-adapter';
 import type { HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
-const TURN_TIMEOUT = 5 * 60_000;
+// An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
+const TURN_TIMEOUT = 30 * 60_000;
 
 function mapToolKind(name: string): ToolActivity['kind'] {
   const lower = name.toLowerCase();
@@ -30,6 +32,7 @@ export interface StreamJsonEvent {
   response?: string;
   aborted?: boolean;
   error?: string;
+  usage?: TokenUsage;
 }
 
 export function parseStreamJsonLine(line: string, name = 'Claude Code'): StreamJsonEvent | null {
@@ -118,6 +121,7 @@ export function parseStreamJsonLine(line: string, name = 'Claude Code'): StreamJ
     return {
       done: true,
       response: firstString(msg.result),
+      usage: readTokenUsage(msg),
     };
   }
 
@@ -184,6 +188,7 @@ export class StreamJsonSession implements HarnessAgentSession {
     private readonly config: HarnessSessionConfig,
     private readonly onDispose: () => void,
     private readonly formatError = (message: string) => message,
+    private readonly extraArgs: string[] = [],
   ) {}
 
   get modelId() {
@@ -204,6 +209,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       '--model', this.modelId,
       '--effort', this.effort,
       '--permission-mode', this.config.sandbox === 'workspace-write' ? 'acceptEdits' : 'plan',
+      ...this.extraArgs,
     ];
     if (this.config.systemInstructions.trim()) {
       args.push('--append-system-prompt', this.config.systemInstructions);
@@ -300,6 +306,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       active.result.aborted = true;
     }
 
+    if (event.usage) active.result.usage = event.usage;
     if (event.done) {
       if (event.response !== undefined && !active.result.text) {
         active.result.text = event.response;

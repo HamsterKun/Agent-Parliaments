@@ -19,6 +19,7 @@ rl.on('line', line => {
   const reply = (result) => send({ id, result });
   switch (method) {
     case 'initialize': reply({}); break;
+    case 'account/read': reply(JSON.parse(process.env.PARLIAMENT_CODEX_FIXTURE_ACCOUNT)); break;
     case 'model/list':
       if (process.env.PARLIAMENT_CODEX_FIXTURE_TIMEOUT === '1') break;
       if (!params.cursor) reply({ data: [{ id: 'codex-a', displayName: 'Codex A' }], nextCursor: 'next' });
@@ -89,6 +90,17 @@ describe('Codex app-server adapter', () => {
       sandbox: 'workspace-write', systemInstructions: 'Chair the meeting.',
     });
   }
+
+  it.each([
+    [{ account: null, requiresOpenaiAuth: true }, 'login-required'],
+    [{ account: { type: 'apiKey' }, requiresOpenaiAuth: true }, 'ready'],
+    [{ account: null, requiresOpenaiAuth: false }, 'ready'],
+  ])('checks Codex authentication before opening a thread (%j)', async (account, expected) => {
+    vi.stubEnv('PARLIAMENT_CODEX_FIXTURE_ACCOUNT', JSON.stringify(account));
+    await expect(adapter.checkAuth({ cwd: dir })).resolves.toBe(expected);
+    expect(requests()).toContainEqual(expect.objectContaining({ method: 'account/read', params: { refreshToken: false } }));
+    expect(requests().map(request => request.method)).not.toContain('thread/start');
+  });
 
   it('normalizes model IDs and reasoning effort fields and constrains the workspace policy', () => {
     expect(parseCodexModels({ data: [

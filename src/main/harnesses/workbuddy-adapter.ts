@@ -5,7 +5,9 @@ import type { HarnessStatus, ModelInfo } from '../../shared/types';
 import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { StreamJsonSession } from './stream-json-session';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
-import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig } from './types';
+import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig } from './types';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { checkCredentialTurn } from './auth-check';
 
 import { t } from '../../shared/i18n';
 
@@ -137,6 +139,7 @@ function discoverModels(help: string, embedded: boolean): ModelInfo[] {
 }
 
 export class WorkBuddyAdapter implements HarnessAdapter {
+  readonly authPerModel = true;
   readonly id = 'workbuddy';
   readonly name = 'WorkBuddy';
   readonly shortName = 'WorkBuddy';
@@ -186,6 +189,15 @@ export class WorkBuddyAdapter implements HarnessAdapter {
         models: [],
       };
     }
+  }
+
+  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthStatus> {
+    const cli = this.findCli();
+    if (!cli || (cli.embedded && !target.modelId.startsWith('custom-local:'))) return 'missing';
+    return checkCredentialTurn(target, config => new StreamJsonSession(
+      this.id, this.name, cli.command, config, () => {}, undefined,
+      ['--tools', '', '--no-session-persistence', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'],
+    ));
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {

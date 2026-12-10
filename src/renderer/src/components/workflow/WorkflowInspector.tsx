@@ -4,6 +4,7 @@ import { FREE_DISCUSSION_DEFAULT_MAX_PASSES, FREE_DISCUSSION_MAX_PASSES_LIMIT, w
 import type { MessageKey } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowDangerButton, workflowField } from './workflow-ui';
 import { useT } from '../../store/useParliamentStore';
+import { SelectMenu, selectTrigger } from '../SelectMenu';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block space-y-1.5 text-[12px] font-medium text-zinc-700"><span>{label}</span>{children}</label>;
@@ -14,9 +15,8 @@ function Choice<T extends string>({ label, value, options, change }: {
 }) {
   return (
     <Field label={label}>
-      <select className={workflowField} value={value} onChange={event => change(event.target.value as T)}>
-        {(Object.keys(options) as T[]).map(key => <option key={key} value={key}>{options[key]}</option>)}
-      </select>
+      <SelectMenu value={value} onChange={change} className={`${selectTrigger} py-2!`}
+        options={(Object.keys(options) as T[]).map(key => ({ value: key, label: options[key] }))} />
     </Field>
   );
 }

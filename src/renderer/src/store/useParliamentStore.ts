@@ -12,9 +12,22 @@ import type {
   UpdateParliamentInput,
 } from '@shared/types';
 import { applyLocale, persistLocale, preferredLocale } from '../i18n';
+import { applyDeltaBatch, DeltaBatcher } from '@shared/stream-batch';
+import type { HarnessAuthIssue } from '@shared/harness-install';
+import type { SessionLaunchReply } from '@shared/ipc';
 
 // Module-level singleton guard prevents duplicate IPC listeners under React StrictMode or Vite HMR
 let activeStreamUnsubscribe: (() => void) | null = null;
+
+/**
+ * Streamed text is applied at most once per frame. While the window is hidden or minimized there are no frames,
+ * so a slower timer keeps the conversation current without re-rendering it for every token in the background.
+ */
+const deltaBatcher = new DeltaBatcher();
+let deltaFrame: number | null = null;
+let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+const VISIBLE_FLUSH_FALLBACK_MS = 120;
+const HIDDEN_FLUSH_MS = 1_000;
 
 /** Built-in presets are generated in the UI language; user presets keep the names they were saved with. */
 function localizeWorkflows(workflows: WorkflowPreset[]): WorkflowPreset[] {
@@ -34,6 +47,7 @@ interface ParliamentUIState {
   createModalOpen: boolean;
   harnessDrawerOpen: boolean;
   errorBanner: string | null;
+  authIssues: HarnessAuthIssue[] | null;
 
   initI18n: () => Promise<void>;
   setLocale: (locale: string) => void;
@@ -65,6 +79,7 @@ interface ParliamentUIState {
   setCreateModalOpen: (open: boolean) => void;
   setHarnessDrawerOpen: (open: boolean) => void;
   setError: (msg: string | null) => void;
+  dismissAuthIssues: () => void;
   applyStreamEvent: (event: ParliamentStreamEvent) => void;
 }
 
@@ -102,6 +117,23 @@ function upsertWorkflow(workflows: WorkflowPreset[], preset: WorkflowPreset): Wo
   ];
 }
 
+class LaunchBlocked extends Error {
+  constructor(readonly issues: HarnessAuthIssue[]) {
+    super(t('authCheck.description'));
+  }
+}
+
+function launchedSession(reply: SessionLaunchReply): ParliamentSession {
+  if ('authIssues' in reply) throw new LaunchBlocked(reply.authIssues);
+  return reply;
+}
+
+function launchErrorState(error: unknown): Pick<ParliamentUIState, 'authIssues' | 'errorBanner'> {
+  return error instanceof LaunchBlocked
+    ? { authIssues: error.issues, errorBanner: null }
+    : { authIssues: null, errorBanner: error instanceof Error ? error.message : String(error) };
+}
+
 export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   // Set before the first render (see main.tsx), so the UI never flashes in another language
   locale: applyLocale(preferredLocale()),
@@ -116,6 +148,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   createModalOpen: false,
   harnessDrawerOpen: false,
   errorBanner: null,
+  authIssues: null,
 
   initI18n: async () => {
     try {
@@ -142,9 +175,40 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
       activeStreamUnsubscribe();
       activeStreamUnsubscribe = null;
     }
-    const unsub = window.parliaments.onEvent((event) => {
+    const flushDeltas = () => {
+      if (deltaFrame !== null) cancelAnimationFrame(deltaFrame);
+      if (deltaTimer !== null) clearTimeout(deltaTimer);
+      deltaFrame = null;
+      deltaTimer = null;
+      if (!deltaBatcher.size) return;
+      const entries = deltaBatcher.take();
+      set(state => ({ sessions: applyDeltaBatch(state.sessions, entries) }));
+    };
+    const scheduleFlush = () => {
+      if (deltaTimer !== null) return;
+      const hidden = document.visibilityState === 'hidden';
+      deltaTimer = setTimeout(flushDeltas, hidden ? HIDDEN_FLUSH_MS : VISIBLE_FLUSH_FALLBACK_MS);
+      if (!hidden) deltaFrame = requestAnimationFrame(flushDeltas);
+    };
+    const onVisibility = () => {
+      // Coming back from the background: show everything that streamed meanwhile in one update.
+      if (document.visibilityState === 'visible') flushDeltas();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const stop = window.parliaments.onEvent((event) => {
+      if (deltaBatcher.add(event)) {
+        scheduleFlush();
+        return;
+      }
+      // Anything else (a message completing, a phase change) lands after the text that preceded it.
+      flushDeltas();
       get().applyStreamEvent(event);
     });
+    const unsub = () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushDeltas();
+    };
     activeStreamUnsubscribe = unsub;
     return () => {
       if (activeStreamUnsubscribe === unsub) {
@@ -250,14 +314,19 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
 
   createSession: async (input) => {
     set({ errorBanner: null });
-    const session = await window.parliaments.createSession(input);
-    set((state) => ({
-      sessions: state.sessions.some(current => current.id === session.id) ? state.sessions : upsertSession(state.sessions, session),
-      activeSessionId: session.id,
-      activeView: 'session',
-      createModalOpen: false,
-    }));
-    return session;
+    try {
+      const session = launchedSession(await window.parliaments.createSession(input));
+      set((state) => ({
+        sessions: state.sessions.some(current => current.id === session.id) ? state.sessions : upsertSession(state.sessions, session),
+        activeSessionId: session.id,
+        activeView: 'session',
+        createModalOpen: false,
+      }));
+      return session;
+    } catch (error) {
+      set(launchErrorState(error));
+      throw error;
+    }
   },
 
   updateSession: async (sessionId, patch) => {
@@ -278,12 +347,11 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     const previous = get().sessions.find(session => session.id === sessionId);
     set({ errorBanner: null });
     try {
-      const session = await window.parliaments.dispatchPrompt(sessionId, input);
+      const session = launchedSession(await window.parliaments.dispatchPrompt(sessionId, input));
       set(state => applySessionReply(state, previous, session));
       return session;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      set({ errorBanner: msg });
+      set(launchErrorState(err));
       throw err;
     }
   },
@@ -291,10 +359,10 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   startSession: async (sessionId) => {
     const previous = get().sessions.find(session => session.id === sessionId);
     try {
-      const session = await window.parliaments.startSession(sessionId);
+      const session = launchedSession(await window.parliaments.startSession(sessionId));
       set(state => applySessionReply(state, previous, session));
     } catch (err) {
-      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      set(launchErrorState(err));
     }
   },
 
@@ -311,10 +379,10 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   resumeSession: async (sessionId) => {
     const previous = get().sessions.find(session => session.id === sessionId);
     try {
-      const session = await window.parliaments.resumeSession(sessionId);
+      const session = launchedSession(await window.parliaments.resumeSession(sessionId));
       set(state => applySessionReply(state, previous, session));
     } catch (err) {
-      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      set(launchErrorState(err));
     }
   },
 
@@ -331,10 +399,10 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   interjectSession: async (sessionId, message, attachments) => {
     const previous = get().sessions.find(session => session.id === sessionId);
     try {
-      const session = await window.parliaments.interjectSession(sessionId, message, attachments);
+      const session = launchedSession(await window.parliaments.interjectSession(sessionId, message, attachments));
       set(state => applySessionReply(state, previous, session));
     } catch (err) {
-      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      set(launchErrorState(err));
     }
   },
 
@@ -369,6 +437,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   setCreateModalOpen: (open) => set({ createModalOpen: open }),
   setHarnessDrawerOpen: (open) => set({ harnessDrawerOpen: open }),
   setError: (msg) => set({ errorBanner: msg }),
+  dismissAuthIssues: () => set({ authIssues: null }),
 
   applyStreamEvent: (event) => {
     set((state) => {

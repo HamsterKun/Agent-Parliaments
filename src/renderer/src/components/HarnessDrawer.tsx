@@ -1,10 +1,89 @@
 import React, { useEffect, useState } from 'react';
-import { Download, LogIn, X, RefreshCw, Terminal } from 'lucide-react';
+import { CircleAlert, CircleCheck, Download, LoaderCircle, LogIn, RotateCw, X, RefreshCw, Terminal } from 'lucide-react';
 import type { HarnessInstallOptions, InstallableHarnessId } from '@shared/harness-install';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
+import { installPercent, isInstallBusy, useInstallStore, type InstallJob } from '../store/useInstallStore';
 import { AVAILABILITY_DOT } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
 import { HarnessInstallDialog } from './HarnessInstallDialog';
+
+/** Background install shown in place of the card's install/login button */
+const InstallJobView: React.FC<{
+  job: InstallJob;
+  canLogin: boolean;
+  onLogin: () => void;
+}> = ({ job, canLogin, onLogin }) => {
+  const t = useT();
+  const { start, cancel, dismiss } = useInstallStore();
+
+  if (job.state === 'done') {
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 py-1.5">
+        <CircleCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+        <span className="min-w-0 flex-1 text-[11.5px] text-emerald-800">{t('install.installedNote')}</span>
+        {canLogin && (
+          <button type="button" onClick={() => { dismiss(job.id); onLogin(); }}
+            className="btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer">
+            <LogIn className="h-3.5 w-3.5 text-zinc-500" />{t('engines.login')}
+          </button>
+        )}
+        <button type="button" aria-label={t('common.close')} onClick={() => dismiss(job.id)}
+          className="shrink-0 rounded-md p-0.5 text-emerald-500 hover:bg-emerald-100 hover:text-emerald-800 transition-colors cursor-pointer">
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
+
+  if (job.state === 'failed') {
+    return (
+      <div role="alert" className="space-y-2 rounded-lg border border-rose-200/80 bg-rose-50/80 px-2.5 py-2">
+        <div className="flex items-start gap-2">
+          <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-rose-600" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[11.5px] font-medium text-rose-800">{t('install.failedTitle')}</p>
+            {job.error && <p className="mt-0.5 max-h-20 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-rose-700">{job.error}</p>}
+          </div>
+          <button type="button" aria-label={t('common.close')} onClick={() => dismiss(job.id)}
+            className="shrink-0 rounded-md p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700 transition-colors cursor-pointer">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <button type="button" onClick={() => start(job.id, job.directory)}
+          className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer">
+          <RotateCw className="h-3.5 w-3.5 text-zinc-500" />{t('install.retry')}
+        </button>
+      </div>
+    );
+  }
+
+  const pct = job.state === 'running' ? installPercent(job.progress) : undefined;
+  const detail = job.state === 'queued' ? t('install.queued')
+    : job.state === 'cancelling' ? t('install.cancelling')
+      : job.progress?.detail ?? t('install.preparingShort');
+  const amount = pct !== undefined ? `${pct}%`
+    : job.state === 'running' && job.progress?.downloadedBytes !== undefined ? `${Math.round(job.progress.downloadedBytes / 1_000_000)} MB` : undefined;
+
+  return (
+    <div className="space-y-2 rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-2.5 py-2" role="status" aria-live="polite">
+      <div className="flex items-center gap-2 text-[11.5px] text-zinc-600">
+        <LoaderCircle className={`h-3.5 w-3.5 shrink-0 text-zinc-500 ${job.state === 'queued' ? '' : 'animate-spin'}`} />
+        <span className="min-w-0 flex-1 truncate" title={detail}>{detail}</span>
+        {amount && <span className="kbd-meta shrink-0 font-medium text-zinc-700">{amount}</span>}
+        <button type="button" disabled={job.state === 'cancelling'} onClick={() => cancel(job.id)}
+          className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50">
+          {t('common.cancel')}
+        </button>
+      </div>
+      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-200/70" role="progressbar"
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        {pct !== undefined
+          ? <div className="h-full rounded-full bg-zinc-900" style={{ width: `${pct}%` }} />
+          : job.state !== 'queued' && <div className="progress-indeterminate h-full rounded-full bg-zinc-900" />}
+      </div>
+    </div>
+  );
+};
 
 export const HarnessDrawer: React.FC = () => {
   const {
@@ -15,6 +94,9 @@ export const HarnessDrawer: React.FC = () => {
     refreshHarnesses,
   } = useParliamentStore();
   const t = useT();
+  const jobs = useInstallStore(state => state.jobs);
+  // A finished install remembers its folder in the main process: re-read it for the next one
+  const finishedInstalls = Object.values(jobs).filter(job => job?.state === 'done').length;
 
   const [options, setOptions] = useState<HarnessInstallOptions>();
   const [optionsError, setOptionsError] = useState('');
@@ -29,7 +111,7 @@ export const HarnessDrawer: React.FC = () => {
       error => { if (current) setOptionsError(String(error)); },
     );
     return () => { current = false; };
-  }, [harnessDrawerOpen]);
+  }, [harnessDrawerOpen, finishedInstalls]);
 
   // Esc closes the drawer (the install/login dialog on top of it handles its own Esc first)
   useEffect(() => {
@@ -91,6 +173,9 @@ export const HarnessDrawer: React.FC = () => {
             const canInstall = options?.supported && h.id !== 'custom-api' && (!h.binaryPath || embeddedWorkBuddy);
             const canLogin = options?.supported && h.id !== 'custom-api' && h.binaryPath && !embeddedWorkBuddy;
             const installHint = (options || optionsError) && !canInstall && !isConnected ? h.installHint : undefined;
+            const job = installId ? jobs[installId] : undefined;
+            // A finished install keeps its "installed, now sign in" note until used or dismissed
+            const showJob = Boolean(job && (isInstallBusy(job) || job.state === 'failed' || job.state === 'done'));
             const hasDetails =
               isConnected && (Boolean(h.binaryPath) || Boolean(h.description) || h.models.length > 0);
             const hasWarning = Boolean(h.error || installHint);
@@ -106,7 +191,7 @@ export const HarnessDrawer: React.FC = () => {
               <div
                 key={h.id}
                 className={`surface-card transition-shadow ${
-                  hasDetails || hasWarning || canInstall || canLogin
+                  hasDetails || hasWarning || canInstall || canLogin || showJob
                     ? 'rounded-xl p-3.5 space-y-2.5'
                     : 'rounded-full px-3.5 py-2'
                 }`}
@@ -162,7 +247,13 @@ export const HarnessDrawer: React.FC = () => {
                   </div>
                 )}
 
-                {installId && (canInstall || canLogin) && (
+                {installId && job && showJob ? (
+                  <InstallJobView
+                    job={job}
+                    canLogin={Boolean(canLogin)}
+                    onLogin={() => setDialog({ id: installId, name: h.name, mode: 'login' })}
+                  />
+                ) : installId && (canInstall || canLogin) && (
                   <button
                     type="button"
                     onClick={() => setDialog({ id: installId, name: h.name, mode: canLogin ? 'login' : 'install' })}
@@ -197,10 +288,6 @@ export const HarnessDrawer: React.FC = () => {
           engine={dialog}
           defaultDirectory={options.directory}
           initialMode={dialog.mode}
-          onInstalled={(statuses, directory) => {
-            useParliamentStore.setState({ harnesses: statuses });
-            setOptions({ ...options, directory });
-          }}
           onRefresh={() => refreshHarnesses(dialog.id)}
           onClose={() => setDialog(undefined)}
         />

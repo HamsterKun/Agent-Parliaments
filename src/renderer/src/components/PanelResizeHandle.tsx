@@ -27,16 +27,18 @@ export function useInspectorWidth() {
 /**
  * Drag handle on the inspector's left edge: drag to trade width between the chat and the panel,
  * double-click to restore the default, arrow keys when focused.
+ *
+ * While dragging, the panel's width is written straight to the element once per frame; React only hears
+ * about the final width. Re-rendering the panel on every pointer move made long conversations stutter.
  */
 export const PanelResizeHandle: React.FC<{
   panel: React.RefObject<HTMLElement | null>;
   width: number | null;
-  onResize: (width: number) => void;
   onCommit: (width: number | null) => void;
-}> = ({ panel, width, onResize, onCommit }) => {
+}> = ({ panel, width, onCommit }) => {
   const t = useT();
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ x: number; width: number; max: number; last: number } | null>(null);
+  const drag = useRef<{ x: number; width: number; max: number; last: number; frame: number | null } | null>(null);
 
   const bounds = () => {
     const element = panel.current;
@@ -47,11 +49,18 @@ export const PanelResizeHandle: React.FC<{
   const end = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    const { last, width: start } = drag.current;
+    const { last, width: start, frame } = drag.current;
+    if (frame !== null) cancelAnimationFrame(frame);
     drag.current = null;
     setDragging(false);
     document.body.classList.remove('is-resizing-x');
-    if (last !== start) onCommit(last);
+    if (last !== start) {
+      if (panel.current) panel.current.style.width = `${last}px`;
+      onCommit(last);
+    } else if (width === null && panel.current) {
+      // A click without a move keeps the responsive default width.
+      panel.current.style.width = '';
+    }
   };
 
   const { current, max } = bounds();
@@ -69,7 +78,7 @@ export const PanelResizeHandle: React.FC<{
         if (event.button !== 0) return;
         event.preventDefault();
         const { current: start, max: limit } = bounds();
-        drag.current = { x: event.clientX, width: start, max: limit, last: start };
+        drag.current = { x: event.clientX, width: start, max: limit, last: start, frame: null };
         event.currentTarget.setPointerCapture(event.pointerId);
         setDragging(true);
         document.body.classList.add('is-resizing-x');
@@ -78,7 +87,10 @@ export const PanelResizeHandle: React.FC<{
         const state = drag.current;
         if (!state) return;
         state.last = Math.round(clamp(state.width + state.x - event.clientX, INSPECTOR_MIN_WIDTH, state.max));
-        onResize(state.last);
+        state.frame ??= requestAnimationFrame(() => {
+          state.frame = null;
+          if (drag.current === state && panel.current) panel.current.style.width = `${state.last}px`;
+        });
       }}
       onPointerUp={end}
       onPointerCancel={end}
@@ -93,6 +105,7 @@ export const PanelResizeHandle: React.FC<{
       }}
       className="group/resize absolute inset-y-0 -left-[5px] z-20 w-[10px] cursor-col-resize outline-none"
     >
+      {dragging && <div aria-hidden="true" className="resize-shield" />}
       <span
         aria-hidden="true"
         className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-150 ${
