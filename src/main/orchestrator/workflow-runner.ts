@@ -58,15 +58,26 @@ export class WorkflowRunner {
   private lastCollaborationMessages: ParliamentMessage[] = [];
   private fallbackMarkdown?: string;
   private gateApproved = false;
-  private readonly voters: MemberConfig[];
 
   constructor(
     private readonly session: ParliamentSession,
     private readonly preset: WorkflowPreset,
-    private readonly moderator: MemberConfig,
+    private readonly initialModerator: MemberConfig,
     private readonly execution: WorkflowExecution,
-  ) {
-    this.voters = session.members.filter(member => !member.isModerator);
+  ) {}
+
+  /** Read from the seats every time: members can be removed, added or edited while the run is paused */
+  private get moderator(): MemberConfig {
+    return this.session.members.find(member => member.id === this.session.moderatorId) ?? this.initialModerator;
+  }
+
+  private get voters(): MemberConfig[] {
+    return this.session.members.filter(member => member.id !== this.moderator.id);
+  }
+
+  /** Drops turns that never happened: a seat removed during a pause returns a placeholder kept out of the transcript */
+  private spoken(messages: ParliamentMessage[]): ParliamentMessage[] {
+    return messages.filter(message => this.session.messages.includes(message));
   }
 
   async run(): Promise<{ summary: string; stopReason: string }> {
@@ -132,10 +143,10 @@ export class WorkflowRunner {
 
   private async speak(members: MemberConfig[], phase: ParliamentPhase, prompt: string, sequential: boolean): Promise<ParliamentMessage[]> {
     const { execution } = this;
-    if (!sequential) return Promise.all(members.map(member => execution.turn(member, phase, prompt)));
+    if (!sequential) return this.spoken(await Promise.all(members.map(member => execution.turn(member, phase, prompt))));
     const messages: ParliamentMessage[] = [];
     for (const member of members) messages.push(await execution.turn(member, phase, prompt));
-    return messages;
+    return this.spoken(messages);
   }
 
   private async collaborate(node: WorkflowNode): Promise<ParliamentMessage[]> {
@@ -151,7 +162,7 @@ export class WorkflowRunner {
       case 'round_robin': {
         const messages: ParliamentMessage[] = [];
         for (const member of this.participants(node)) {
-          messages.push(await execution.turn(member, 'critique_refine', roundRobinPrompt(session, messages, last, custom)));
+          messages.push(...this.spoken([await execution.turn(member, 'critique_refine', roundRobinPrompt(session, messages, last, custom))]));
         }
         return messages;
       }
@@ -160,7 +171,7 @@ export class WorkflowRunner {
       case 'custom_stage':
         return this.speak(this.participants(node), 'critique_refine', customStagePrompt(session, last, node), sequential);
       case 'moderator_synthesize':
-        return [await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable))];
+        return this.spoken([await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable))]);
       default:
         throw new Error(t('error.workflow.nodeCannotSpeak', { label: node.label }));
     }
