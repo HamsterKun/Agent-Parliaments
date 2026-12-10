@@ -3,7 +3,7 @@ import type { ChatAttachment, MemberConfig, ParliamentMessage, ParliamentSession
 import type { ApprovalRule, WorkflowNode, WorkflowNodeConfig } from '../../shared/workflow';
 
 type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize' | 'round_robin' | 'red_team' | 'blue_team' | 'custom_stage'
-  | 'free_discussion' | 'advance_vote';
+  | 'free_discussion' | 'advance_vote' | 'direct_reply';
 
 export function collectSessionAttachments(session: ParliamentSession): ChatAttachment[] {
   const seen = new Map<string, ChatAttachment>();
@@ -241,5 +241,19 @@ export function advanceVotePrompt(session: ParliamentSession, last: ParliamentMe
     `The workflow aggregates votes using the ${rule} rule.`,
     'You may explain your view in prose first. End your reply with this block, with verdict set to one of approve, request_changes or abstain. The app reads and hides it, so do not mention or introduce it:',
     `\`\`\`${VOTE_BLOCK_FENCE}\n{"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["what is still missing, if any"]}\n\`\`\``,
+  ].join('\n\n');
+}
+
+/** How many recent chat messages a direct reply sees */
+export const DIRECT_REPLY_HISTORY = 16;
+
+export function directReplyPrompt(session: ParliamentSession, member: MemberConfig, recent: ParliamentMessage[]): string {
+  return [brief(session, 'direct_reply'), candidate(session), stageMessages('Recent conversation (oldest first)', recent),
+    [
+      `The council workflow is not running right now: the user is talking to you directly, ${member.isModerator ? 'as the moderator' : 'having picked you by name'}.`,
+      "Answer the user's latest message yourself, in your own voice. Reply the way a knowledgeable colleague would in chat: to the point, no longer than the question needs.",
+      'Use the deliverable and the conversation above as context. You cannot change the deliverable from here; if the question calls for reworking it, say what you would change, and the user can run the council again.',
+      'No protocol blocks are needed.',
+    ].join(' '),
   ].join('\n\n');
 }

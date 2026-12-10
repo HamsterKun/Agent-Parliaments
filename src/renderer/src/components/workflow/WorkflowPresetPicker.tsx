@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, Workflow } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, MessageCircle, Workflow } from 'lucide-react';
 import { DEFAULT_WORKFLOW_ID } from '@shared/workflow';
 import type { ParliamentSession } from '@shared/types';
 import { useParliamentStore, useT } from '../../store/useParliamentStore';
 
-export function WorkflowPresetPicker({ session, disabled }: { session: ParliamentSession; disabled: boolean }) {
+export function WorkflowPresetPicker({ session, disabled, directAvailable }: {
+  session: ParliamentSession;
+  disabled: boolean;
+  /** Direct chat (no council) can be picked once a run has finished */
+  directAvailable: boolean;
+}) {
   const t = useT();
   const workflows = useParliamentStore(state => state.workflows);
   const updateSession = useParliamentStore(state => state.updateSession);
@@ -18,7 +23,8 @@ export function WorkflowPresetPicker({ session, disabled }: { session: Parliamen
   const trigger = useRef<HTMLButtonElement>(null);
   const chosen = workflows.find(workflow => workflow.id === session.workflowId) ?? workflows[0];
   const current = disabled && session.workflowSnapshot ? session.workflowSnapshot : chosen;
-  const title = disabled ? t('workflow.picker.running', { name: current.name })
+  const direct = !disabled && directAvailable && session.conversationMode === 'direct';
+  const title = direct ? t('workflow.picker.directDesc') : disabled ? t('workflow.picker.running', { name: current.name })
     : session.phase === 'paused' && session.workflowSnapshot ? t('workflow.picker.nextRun') : t('workflow.picker.current', { name: current.name });
 
   useEffect(() => {
@@ -53,24 +59,42 @@ export function WorkflowPresetPicker({ session, disabled }: { session: Parliamen
 
   return (
     <div className="relative min-w-0 shrink" ref={picker}>
-      <button type="button" title={title} aria-label={t('workflow.picker.current', { name: current.name })} aria-expanded={open} ref={trigger}
+      <button type="button" title={title} aria-label={direct ? t('workflow.picker.direct') : t('workflow.picker.current', { name: current.name })} aria-expanded={open} ref={trigger}
         disabled={disabled} onClick={() => setOpen(value => !value)}
         className="chip flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2.5 @max-[46rem]:gap-1 @max-[46rem]:px-2 text-[11.5px] font-medium cursor-pointer disabled:cursor-default disabled:opacity-60">
-        <Workflow className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        {direct ? <MessageCircle className="h-3.5 w-3.5 shrink-0 text-sky-600" /> : <Workflow className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
         {/* Label collapses with the rest of the composer toolbar (container query on the toolbar) */}
-        <span className="truncate @max-[46rem]:hidden">{current.name}</span>
+        <span className="truncate @max-[46rem]:hidden">{direct ? t('workflow.picker.direct') : current.name}</span>
         <ChevronDown className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && !disabled && (
         <div ref={popover} className={`workflow-picker-popover anim-pop-in surface-float absolute bottom-full ${alignLeft ? 'left-0' : 'right-0'} z-20 mb-2 w-68 rounded-2xl p-1.5`}>
+          <button type="button" aria-pressed={direct} disabled={!directAvailable} onClick={() => {
+            setOpen(false);
+            trigger.current?.focus();
+            if (!direct) void updateSession(session.id, { conversationMode: 'direct' }).catch(() => {});
+          }} className={`mb-1 flex w-full items-start gap-2.5 rounded-xl p-2 text-left transition-colors ${
+            direct ? 'bg-sky-50/80' : directAvailable ? 'hover:bg-zinc-50 cursor-pointer' : 'cursor-not-allowed opacity-55'
+          }`}>
+            <span className={`mt-px flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md ${
+              direct ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-600 ring-1 ring-sky-200/70'
+            }`}>{direct ? <Check size={11} strokeWidth={2.5} /> : <MessageCircle size={11} />}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-medium text-zinc-900">{t('workflow.picker.direct')}</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-500">
+                {directAvailable ? t('workflow.picker.directDesc') : t('workflow.picker.directLocked')}
+              </span>
+            </span>
+          </button>
+          <div className="border-t border-zinc-100 px-2 pb-1 pt-2 text-[10.5px] font-medium text-zinc-400">{t('workflow.picker.councilGroup')}</div>
           <div className="max-h-60 overflow-y-auto space-y-0.5" role="group" aria-label={t('workflow.picker.group')}>
             {workflows.map(preset => {
-              const selected = preset.id === chosen.id;
+              const selected = !direct && preset.id === chosen.id;
               return (
                 <button key={preset.id} type="button" aria-pressed={selected} onClick={() => {
                   setOpen(false);
                   trigger.current?.focus();
-                  if (!selected || session.workflowId !== preset.id) {
+                  if (!selected || session.workflowId !== preset.id || session.conversationMode === 'direct') {
                     void updateSession(session.id, { workflowId: preset.id }).catch(() => {});
                   }
                 }} className={`flex w-full items-start gap-2.5 rounded-xl p-2 text-left transition-colors cursor-pointer ${

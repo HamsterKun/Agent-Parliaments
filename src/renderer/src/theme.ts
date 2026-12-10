@@ -100,6 +100,13 @@ export const PHASE_VISUAL: Record<
     pill: 'bg-emerald-50/80 border-emerald-200/70',
     active: true,
   },
+  direct_reply: {
+    get label() { return t('phase.direct_reply'); },
+    dot: 'bg-sky-500 live-dot',
+    text: 'text-sky-700',
+    pill: 'bg-sky-50/80 border-sky-200/70',
+    active: true,
+  },
   completed: {
     get label() { return t('phase.completed'); },
     dot: 'bg-emerald-500',

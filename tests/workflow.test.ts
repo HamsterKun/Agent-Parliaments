@@ -510,6 +510,66 @@ describe('workflow storage and execution', () => {
     expect(session.stopReason).toBe('workflow_completed');
   });
 
+  it('answers directly after a run: the moderator by default, an @-mentioned member when named, without running the council', async () => {
+    const test = scripted((member, task, prompt) => task === 'direct_reply' ? `直接回答：${member}` : `${task}: ${member}`);
+    const engine = useAdapter(test.adapter);
+    const preset = store.savePreset(linear('start', 'blind_draft', 'finalize'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const finished = await state(id, completed);
+    const deliverable = finished.deliverable?.markdown;
+    const councilCalls = test.calls.length;
+
+    await engine.updateSession(id, { conversationMode: 'direct' });
+    await engine.dispatchPrompt(id, { message: '为什么这么设计？' });
+    await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：主持');
+    await engine.dispatchPrompt(id, { message: '@红队 你同意吗' });
+    const session = await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：红队');
+
+    const direct = test.calls.slice(councilCalls);
+    expect(direct.map(call => [call.member, call.task])).toEqual([['主持', 'direct_reply'], ['红队', 'direct_reply']]);
+    expect(direct[1].prompt).toContain('为什么这么设计？');
+    expect(direct[1].prompt).toContain('直接回答：主持');
+    expect(session.messages.slice(-4).map(message => message.phase)).toEqual(['direct_reply', 'direct_reply', 'direct_reply', 'direct_reply']);
+    expect(session.deliverable?.markdown).toBe(deliverable);
+    expect(session.stopReason).toBe(finished.stopReason);
+
+    await engine.updateSession(id, { workflowId: preset.id });
+    expect(engine.getSession(id)?.conversationMode).toBe('council');
+  });
+
+  it('stops a direct reply without ending the finished run', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const test = scripted((member, task) => `${task}: ${member}`);
+    const send = test.adapter.createSession.bind(test.adapter);
+    test.adapter.createSession = async config => {
+      const session = await send(config);
+      const sendTurn = session.sendTurn.bind(session);
+      session.sendTurn = async (prompt, callbacks, signal, attachments) => {
+        if (prompt.startsWith('Parliament task: direct_reply')) {
+          await new Promise<void>((resolve, reject) => {
+            void hold.then(resolve);
+            signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+        }
+        return sendTurn(prompt, callbacks, signal, attachments);
+      };
+      return session;
+    };
+    const engine = useAdapter(test.adapter);
+    const preset = store.savePreset(linear('start', 'blind_draft', 'finalize'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    await state(id, completed);
+    await engine.updateSession(id, { conversationMode: 'direct' });
+    await engine.dispatchPrompt(id, { message: '还在吗' });
+    await state(id, session => session.phase === 'direct_reply');
+    await expect(engine.dispatchPrompt(id, { message: '再问一句' })).rejects.toThrow();
+    await engine.stopSession(id);
+    const session = await state(id, completed);
+    expect(session.messages.at(-1)).toMatchObject({ phase: 'direct_reply', error: 'Turn interrupted' });
+    release();
+  });
+
   it('enforces the global step cap even without a cycle', async () => {
     const test = scripted();
     const engine = useAdapter(test.adapter);

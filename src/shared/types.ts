@@ -55,6 +55,8 @@ export type ParliamentPhase =
   | 'critique_refine'
   | 'consensus_gate'
   | 'finalizing'
+  /** Direct chat after a run: one member answers the user without starting the council */
+  | 'direct_reply'
   | 'completed'
   | 'paused'
   | 'stopped'
@@ -153,8 +155,12 @@ export interface PendingHumanGate {
   requestedAt: number;
 }
 
+/** council: a message starts the workflow; direct: after a run, the moderator (or an @-mentioned member) just answers */
+export type ConversationMode = 'council' | 'direct';
+
 export interface ParliamentSession {
   workflowId?: string;
+  conversationMode?: ConversationMode;
   workflowSnapshot?: WorkflowPreset;
   currentNodeId?: string;
   currentNodeLabel?: string;
@@ -195,6 +201,7 @@ export interface CreateParliamentInput {
 
 export interface UpdateParliamentInput {
   workflowId?: string;
+  conversationMode?: ConversationMode;
   title?: string;
   topic?: string;
   acceptanceCriteria?: string;

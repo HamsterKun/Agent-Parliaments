@@ -6,6 +6,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Copy,
+  Download,
   Crown,
   Eye,
   EyeOff,
@@ -342,6 +343,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     'critique_refine',
     'consensus_gate',
     'finalizing',
+    'direct_reply',
   ].includes(session.phase);
   const canEditMembers = !isRunning;
 
@@ -460,6 +462,20 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     await persistMembers(next);
   };
 
+  const [downloaded, setDownloaded] = useState(false);
+  const handleDownload = async () => {
+    if (!activeDeliverable?.markdown) return;
+    const name = `${activeDeliverable.title || session.title || 'deliverable'} v${activeDeliverable.version}`;
+    try {
+      const saved = await window.parliaments.saveMarkdown(name, activeDeliverable.markdown, session.workspaceDir);
+      if (!saved) return;
+      setDownloaded(true);
+      setTimeout(() => setDownloaded(false), 1800);
+    } catch (error) {
+      useParliamentStore.getState().setError(t('error.download.failed', { reason: error instanceof Error ? error.message : String(error) }));
+    }
+  };
+
   const handleCopy = async () => {
     if (!activeDeliverable?.markdown) return;
     await navigator.clipboard.writeText(activeDeliverable.markdown);
@@ -522,6 +538,25 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           </button>
         ) : (
           activeDeliverable && (
+            <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleDownload()}
+              title={t('artifact.downloadTitle')}
+              className="btn-secondary inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg cursor-pointer"
+            >
+              {downloaded ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  {t('artifact.downloaded')}
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5 text-zinc-500" />
+                  {t('artifact.download')}
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => void handleCopy()}
@@ -539,6 +574,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 </>
               )}
             </button>
+            </div>
           )
         )}
       </div>

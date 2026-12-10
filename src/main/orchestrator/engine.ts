@@ -15,8 +15,11 @@ import type { WorkflowStore } from '../storage/workflow-store';
 import { parseMemberVote, parseModeratorDecision } from './parser';
 import { ensureDeliverableFromMessages, WorkflowRunner } from './workflow-runner';
 import {
-  blindDraftPrompt, collectSessionAttachments, critiquePrompt, finalizePrompt, moderatorPrompt, systemInstructions, votePrompt,
+  blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, moderatorPrompt,
+  systemInstructions, votePrompt,
 } from './prompts';
+import { findMentionedMember } from '../../shared/mentions';
+import { stripProtocolBlocks } from '../../shared/protocol-text';
 
 interface Pause {
   from: ParliamentPhase;
@@ -38,6 +41,8 @@ interface Run {
   pause?: Pause;
   cleanup?: Promise<void>;
   terminal?: Promise<void>;
+  /** A direct reply outside the council; when it ends the session returns to this phase */
+  direct?: { restore: ParliamentPhase };
 }
 
 const terminalPhases = new Set<ParliamentPhase>(['completed', 'stopped', 'error']);
@@ -62,6 +67,13 @@ export class ParliamentOrchestrator {
     private readonly workflowStore?: WorkflowStore,
   ) {
     for (const session of store.listSessions()) {
+      if (session.phase === 'direct_reply') {
+        // A direct reply cut short by a shutdown: the run it followed had already ended.
+        session.phase = session.finalSummary || session.deliverable ? 'completed' : 'stopped';
+        this.closeInterruptedMessages(session);
+        this.save(session);
+        continue;
+      }
       const preset = session.workflowSnapshot;
       if (!preset || this.isStandard(preset) || session.phase === 'idle' || terminalPhases.has(session.phase)) continue;
       session.pendingHumanGate = null;
@@ -220,7 +232,11 @@ export class ParliamentOrchestrator {
       }
     }
 
-    if (patch.workflowId !== undefined) session.workflowId = this.resolvePreset(patch.workflowId).id;
+    if (patch.workflowId !== undefined) {
+      session.workflowId = this.resolvePreset(patch.workflowId).id;
+      session.conversationMode = 'council';
+    }
+    if (patch.conversationMode !== undefined) session.conversationMode = patch.conversationMode;
     this.sync(session);
     return structuredClone(session);
   }
@@ -246,6 +262,8 @@ export class ParliamentOrchestrator {
       session.maxRounds = input.maxRounds;
     }
 
+    if (session.phase === 'direct_reply') throw new Error(t('error.session.directBusy'));
+
     const effectiveTopic =
       content || t('session.analyzeAttachments', { names: attachments!.map((att) => att.name).join(t('session.listSeparator')) });
 
@@ -264,6 +282,16 @@ export class ParliamentOrchestrator {
       this.addMessage(session, 'user', content, attachments);
       this.sync(session);
       return this.startSession(session.id);
+    }
+
+    // Case 2a: Direct chat after a run -> the moderator, or the member addressed with @Name, answers on its own
+    if (terminalPhases.has(session.phase) && session.conversationMode === 'direct' && !newWorkflow) {
+      const member = findMentionedMember(content, session.members)
+        ?? session.members.find(candidate => candidate.id === session.moderatorId) ?? session.members[0];
+      if (!member) throw new Error(t('error.session.membersBeforeRefine'));
+      this.validateMembersForRun({ ...session, members: [member] });
+      this.launchDirect(session, member, content, attachments);
+      return structuredClone(session);
     }
 
     // Case 2: Completed / Stopped / Error -> start a follow-up refinement wave on the same chamber!
@@ -320,7 +348,7 @@ export class ParliamentOrchestrator {
   async pauseSession(sessionId: string): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     const run = this.runs.get(sessionId);
-    if (run && !run.abort.signal.aborted && !run.pause && !terminalPhases.has(session.phase)) this.pause(run, false);
+    if (run && !run.direct && !run.abort.signal.aborted && !run.pause && !terminalPhases.has(session.phase)) this.pause(run, false);
     return structuredClone(session);
   }
 
@@ -437,6 +465,35 @@ export class ParliamentOrchestrator {
     this.selectWorkflowNode(session, session.currentRound === 0 ? 'start' : 'peer_critique');
     this.setPhase(session, session.currentRound === 0 ? 'briefing' : 'critique_refine');
     this.sync(session);
+  }
+
+  private launchDirect(session: ParliamentSession, member: MemberConfig, content: string, attachments?: ChatAttachment[]): void {
+    const restore = session.phase;
+    const run: Run = {
+      session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      messageOffset: session.messages.length, freshStandard: false, direct: { restore },
+    };
+    setMaxListeners(0, run.abort.signal);
+    this.runs.set(session.id, run);
+    session.currentNodeId = undefined;
+    session.currentNodeLabel = undefined;
+    this.setPhase(session, 'direct_reply');
+    // Recorded in the direct phase, so the chat can tell follow-up questions apart from the run they followed
+    this.addMessage(session, 'user', content, attachments);
+    this.sync(session);
+    const recent = session.messages
+      .filter(message => message.senderType !== 'system' && !message.error)
+      .map(message => ({ ...message, content: stripProtocolBlocks(message.content) }))
+      .filter(message => message.content.trim())
+      .slice(-DIRECT_REPLY_HISTORY);
+    run.work = this.turn(run, member, 'direct_reply', directReplyPrompt(session, member, recent))
+      .then(() => undefined, () => undefined)
+      .finally(async () => {
+        await this.releaseAgents(run);
+        if (this.runs.get(session.id) === run) this.runs.delete(session.id);
+        this.setPhase(session, restore);
+        this.sync(session);
+      });
   }
 
   private pause(run: Run, waitingForUser: boolean): void {
@@ -765,6 +822,12 @@ export class ParliamentOrchestrator {
     const session = this.requireSession(sessionId);
     if (terminalPhases.has(session.phase)) return structuredClone(session);
     const run = this.runs.get(sessionId);
+    if (run?.direct) {
+      // Stopping a direct reply only interrupts the answer; the finished run it followed stays as it was.
+      run.abort.abort();
+      await run.work;
+      return structuredClone(session);
+    }
     const finish = () => {
       session.pendingHumanGate = null;
       if (finalize) {
