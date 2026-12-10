@@ -166,8 +166,21 @@ export class ParliamentOrchestrator {
       createdAt: now,
       updatedAt: now,
     };
-    this.sync(session);
-    return input.autoStart ? this.startSession(session.id) : structuredClone(session);
+    if (input.autoStart) {
+      try {
+        this.validateMembersForRun(session);
+        await this.registry.requireAuthenticated(session.members, session.workspaceDir);
+      } catch (error) {
+        if (managedDir) {
+          try { this.store.deleteSession(id); } catch { /* Keep the original preflight error. */ }
+        }
+        throw error;
+      }
+      this.launch(session);
+    } else {
+      this.sync(session);
+    }
+    return structuredClone(session);
   }
 
   async updateSession(sessionId: string, patch: UpdateParliamentInput): Promise<ParliamentSession> {
@@ -259,7 +272,7 @@ export class ParliamentOrchestrator {
   }
 
   async dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession> {
-    const session = this.requireSession(sessionId);
+    let session = this.requireSession(sessionId);
     const content = input.message.trim();
     const attachments = input.attachments?.length ? input.attachments : undefined;
     if (!content && !attachments?.length) throw new Error(t('error.session.emptyPrompt'));
@@ -269,11 +282,20 @@ export class ParliamentOrchestrator {
       throw new Error(t('error.session.pauseBeforePreset'));
     }
 
+    const directReply = terminalPhases.has(session.phase) && session.conversationMode === 'direct' && !newWorkflow;
+    const startsCouncil = session.phase === 'idle' || (terminalPhases.has(session.phase) && !directReply);
+    const restartsCouncil = session.phase === 'paused' && !session.pendingHumanGate && !this.runs.has(sessionId);
+    const workspaceDir = input.workspaceDir?.trim() ? path.resolve(input.workspaceDir.trim()) : undefined;
+    if (startsCouncil && session.members.length < 2) {
+      throw new Error(t(session.phase === 'idle' ? 'error.session.membersBeforeDispatch' : 'error.session.membersBeforeRefine'));
+    }
+    if (startsCouncil || restartsCouncil) session = await this.checkLaunch(session, workspaceDir);
+
     if (input.acceptanceCriteria !== undefined) {
       session.acceptanceCriteria = input.acceptanceCriteria.trim();
     }
-    if (input.workspaceDir?.trim()) {
-      session.workspaceDir = path.resolve(input.workspaceDir.trim());
+    if (workspaceDir) {
+      session.workspaceDir = workspaceDir;
       session.workspaceManaged = session.workspaceDir === this.store.managedWorkspacePath(session.id) || undefined;
     }
     if (input.maxRounds !== undefined && Number.isSafeInteger(input.maxRounds) && input.maxRounds >= 1) {
@@ -287,10 +309,6 @@ export class ParliamentOrchestrator {
 
     // Case 1: Idle room -> set topic, append user prompt, validate roster, and start council!
     if (session.phase === 'idle') {
-      if (session.members.length < 2) {
-        throw new Error(t('error.session.membersBeforeDispatch'));
-      }
-      this.validateMembersForRun(session);
       if (newWorkflow) session.workflowId = newWorkflow;
       if (!session.members.some((m) => m.id === session.moderatorId)) {
         session.moderatorId = session.members[0].id;
@@ -298,12 +316,12 @@ export class ParliamentOrchestrator {
       }
       session.topic = effectiveTopic;
       this.addMessage(session, 'user', content, attachments);
-      this.sync(session);
-      return this.startSession(session.id);
+      this.launch(session);
+      return structuredClone(session);
     }
 
     // Case 2a: Direct chat after a run -> the moderator, or the member addressed with @Name, answers on its own
-    if (terminalPhases.has(session.phase) && session.conversationMode === 'direct' && !newWorkflow) {
+    if (directReply) {
       const member = findMentionedMember(content, session.members)
         ?? session.members.find(candidate => candidate.id === session.moderatorId) ?? session.members[0];
       if (!member) throw new Error(t('error.session.membersBeforeRefine'));
@@ -314,10 +332,6 @@ export class ParliamentOrchestrator {
 
     // Case 2: Completed / Stopped / Error -> start a follow-up refinement wave on the same chamber!
     if (terminalPhases.has(session.phase)) {
-      if (session.members.length < 2) {
-        throw new Error(t('error.session.membersBeforeRefine'));
-      }
-      this.validateMembersForRun(session);
       if (newWorkflow) session.workflowId = newWorkflow;
       if (!session.topic) session.topic = effectiveTopic;
       session.error = undefined;
@@ -344,13 +358,13 @@ export class ParliamentOrchestrator {
       session.workflowId = newWorkflow;
       this.sync(session);
     }
-    const result = await this.interjectSession(sessionId, content, attachments);
+    const result = this.applyInterjection(session, content, attachments);
     this.sync(session);
     return result;
   }
 
   async startSession(sessionId: string): Promise<ParliamentSession> {
-    const session = this.requireSession(sessionId);
+    let session = this.requireSession(sessionId);
     if (!session.topic.trim()) {
       throw new Error(t('error.session.topicBeforeStart'));
     }
@@ -359,7 +373,8 @@ export class ParliamentOrchestrator {
     }
     this.validateMembersForRun(session);
     if (!this.runs.has(sessionId) && session.phase !== 'paused' && !terminalPhases.has(session.phase)) {
-      this.launch(session);
+      session = await this.checkLaunch(session, undefined, true);
+      if (!this.runs.has(sessionId)) this.launch(session);
     }
     return structuredClone(session);
   }
@@ -372,12 +387,15 @@ export class ParliamentOrchestrator {
   }
 
   async resumeSession(sessionId: string): Promise<ParliamentSession> {
-    const session = this.requireSession(sessionId);
+    let session = this.requireSession(sessionId);
     if (session.phase === 'paused') {
       if (session.pendingHumanGate) return structuredClone(session);
       const run = this.runs.get(sessionId);
       if (run) this.resume(run);
-      else this.launch(session);
+      else {
+        session = await this.checkLaunch(session);
+        this.launch(session);
+      }
     }
     return structuredClone(session);
   }
@@ -395,13 +413,20 @@ export class ParliamentOrchestrator {
     message: string,
     attachments?: ChatAttachment[],
   ): Promise<ParliamentSession> {
-    const session = this.requireSession(sessionId);
+    let session = this.requireSession(sessionId);
     const content = message.trim();
     const list = attachments?.length ? attachments : undefined;
     if (!content && !list?.length) throw new Error('An interjection cannot be empty');
-    const run = this.runs.get(sessionId);
+    if (session.phase === 'paused' && !session.pendingHumanGate && !this.runs.has(sessionId)) {
+      session = await this.checkLaunch(session);
+    }
+    return this.applyInterjection(session, content, list);
+  }
+
+  private applyInterjection(session: ParliamentSession, content: string, list?: ChatAttachment[]): ParliamentSession {
+    const run = this.runs.get(session.id);
     if (terminalPhases.has(session.phase) || run?.abort.signal.aborted) return structuredClone(session);
-    if (session.pendingHumanGate) return this.decideHumanGate(sessionId, 'reject', content, list);
+    if (session.pendingHumanGate) return this.decideHumanGate(session.id, 'reject', content, list);
     if (run) run.userRevision++;
     this.addMessage(session, 'user', content, list);
     if (run?.pause?.waitingForUser) this.resume(run);
@@ -734,6 +759,18 @@ export class ParliamentOrchestrator {
         }
       }
     }
+  }
+
+  private async checkLaunch(session: ParliamentSession, cwd = session.workspaceDir, allowConcurrentStart = false): Promise<ParliamentSession> {
+    this.validateMembersForRun(session);
+    await this.registry.requireAuthenticated(session.members, cwd);
+    const current = this.requireSession(session.id);
+    if (allowConcurrentStart && this.runs.has(session.id)) return current;
+    if (current.phase !== session.phase || current.updatedAt !== session.updatedAt ||
+        current.workspaceDir !== session.workspaceDir || JSON.stringify(current.members) !== JSON.stringify(session.members)) {
+      throw new Error(t('authCheck.sessionChanged'));
+    }
+    return current;
   }
 
   private getAgent(run: Run, member: MemberConfig): Promise<HarnessAgentSession> {

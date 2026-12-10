@@ -14,6 +14,7 @@ import { HarnessLogo } from './components/HarnessLogo';
 import { DockStack } from './components/DockStack';
 import { AppLogo } from './components/AppLogo';
 import { WorkflowEditor } from './components/workflow/WorkflowEditor';
+import { WorkflowConfirmDialog } from './components/workflow/WorkflowConfirmDialog';
 
 export const App: React.FC = () => {
   const {
@@ -28,6 +29,8 @@ export const App: React.FC = () => {
     harnessDrawerOpen,
     setHarnessDrawerOpen,
     harnesses,
+    authIssues,
+    dismissAuthIssues,
   } = useParliamentStore();
   const t = useT();
   // A CLI installing in the background keeps the Engines button spinning, even with the panel closed
@@ -224,6 +227,30 @@ export const App: React.FC = () => {
       </div>
 
       <HarnessDrawer />
+      {authIssues && (
+        <WorkflowConfirmDialog onCancel={dismissAuthIssues} dialog={{
+          title: t('authCheck.title'),
+          description: (
+            <>
+              <p>{t('authCheck.description')}</p>
+              <ul className="mt-2 max-h-[40vh] space-y-2 overflow-y-auto">
+                {authIssues.map(issue => (
+                  <li key={`${issue.harnessId}-${issue.status}`}>
+                    <div className="font-semibold text-zinc-800">{issue.harnessName} · {t(`authCheck.${issue.status}`)}</div>
+                    <div>{issue.memberNames.join(t('session.listSeparator'))}</div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ),
+          cancelLabel: t('common.close'),
+          confirmLabel: t('authCheck.openEngines'),
+          onConfirm: () => {
+            dismissAuthIssues();
+            setHarnessDrawerOpen(true);
+          },
+        }} />
+      )}
     </div>
   );
 };

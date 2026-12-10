@@ -12,7 +12,7 @@ import type {
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from './types';
-import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
+import type { HarnessAuthIssue, HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
 import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
 import type { LocalePack } from './i18n/core';
 import type { UpdateState } from './update';
@@ -71,6 +71,8 @@ export interface I18nInit {
   systemLocales: string[];
 }
 
+export type SessionLaunchReply = ParliamentSession | { authIssues: HarnessAuthIssue[] };
+
 export interface ParliamentsApi {
   i18nInit(): Promise<I18nInit>;
   setLocale(locale: string): Promise<void>;
@@ -98,18 +100,18 @@ export interface ParliamentsApi {
   listCustomApiModels(config: CustomApiConfig): Promise<ModelInfo[]>;
   listSessions(): Promise<ParliamentSession[]>;
   getSession(sessionId: string): Promise<ParliamentSession | null>;
-  createSession(input: CreateParliamentInput): Promise<ParliamentSession>;
+  createSession(input: CreateParliamentInput): Promise<SessionLaunchReply>;
   updateSession(sessionId: string, patch: UpdateParliamentInput): Promise<ParliamentSession>;
-  dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<ParliamentSession>;
-  startSession(sessionId: string): Promise<ParliamentSession>;
+  dispatchPrompt(sessionId: string, input: DispatchPromptInput): Promise<SessionLaunchReply>;
+  startSession(sessionId: string): Promise<SessionLaunchReply>;
   pauseSession(sessionId: string): Promise<ParliamentSession>;
-  resumeSession(sessionId: string): Promise<ParliamentSession>;
+  resumeSession(sessionId: string): Promise<SessionLaunchReply>;
   stopSession(sessionId: string, reason?: string): Promise<ParliamentSession>;
   interjectSession(
     sessionId: string,
     message: string,
     attachments?: ChatAttachment[],
-  ): Promise<ParliamentSession>;
+  ): Promise<SessionLaunchReply>;
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
   selectDirectory(defaultPath?: string): Promise<string | null>;

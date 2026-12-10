@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { TriangleAlert } from 'lucide-react';
 import { useT } from '../../store/useParliamentStore';
 
 export interface ConfirmDialogState {
   title: string;
-  description: string;
+  description: ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   destructive?: boolean;
@@ -50,7 +50,7 @@ export function WorkflowConfirmDialog({ dialog, onCancel }: { dialog: ConfirmDia
           </span>
           <div className="min-w-0">
             <h2 id={titleId} className="text-[14.5px] font-semibold tracking-[-0.015em] text-zinc-950">{dialog.title}</h2>
-            <p id={descriptionId} className="mt-1 break-words text-[12.5px] leading-relaxed text-zinc-500">{dialog.description}</p>
+            <div id={descriptionId} className="mt-1 break-words text-[12.5px] leading-relaxed text-zinc-500">{dialog.description}</div>
           </div>
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">

@@ -208,6 +208,46 @@ describe('ParliamentOrchestrator', () => {
     }, { timeout: 3_000, interval: 10 });
   }
 
+  it('blocks the first message before starting or saving it, then rechecks credentials on retry', async () => {
+    const fixture = scripted(() => 'A draft');
+    const checkAuth = vi.fn<NonNullable<HarnessAdapter['checkAuth']>>().mockResolvedValue('login-required');
+    setup({ ...fixture.adapter, checkAuth });
+    const session = await engine.createSession({ ...input, topic: '', maxRounds: 1 });
+    const prompt = { message: 'Document the release steps.', acceptanceCriteria: 'New criteria', attachments: [
+      { id: 'notes', name: 'notes.txt', path: path.join(dir, 'notes.txt'), mimeType: 'text/plain', kind: 'document' as const, size: 0 },
+    ] };
+    const previous = engine.getSession(session.id);
+    events.length = 0;
+
+    await expect(engine.dispatchPrompt(session.id, prompt)).rejects.toMatchObject({ issues: [
+      { harnessId: 'codex', harnessName: 'Scripted', status: 'login-required', memberNames: ['Chair', 'Reviewer A', 'Reviewer B'] },
+    ] });
+    expect(checkAuth).toHaveBeenCalledTimes(1);
+    expect(fixture.calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+    expect(store.getSession(session.id)).toEqual(previous);
+
+    checkAuth.mockResolvedValue('ready');
+    await engine.dispatchPrompt(session.id, prompt);
+    const done = await waitForPhase(session.id, 'completed');
+    expect(checkAuth).toHaveBeenCalledTimes(2);
+    expect(done.messages.filter(message => message.senderType === 'user')).toMatchObject([
+      { content: prompt.message, attachments: prompt.attachments },
+    ]);
+  });
+
+  it('blocks explicit starts and automatic starts when the CLI check cannot verify credentials', async () => {
+    const fixture = scripted(() => 'A draft');
+    setup({ ...fixture.adapter, checkAuth: async () => { throw new Error('CLI timed out'); } });
+    const session = await engine.createSession(input);
+    const blocked = { issues: [expect.objectContaining({ status: 'unverified' })] };
+    await expect(engine.startSession(session.id)).rejects.toMatchObject(blocked);
+    await expect(engine.createSession({ ...input, autoStart: true })).rejects.toMatchObject(blocked);
+
+    expect(engine.listSessions()).toMatchObject([{ id: session.id, phase: 'idle', messages: [] }]);
+    expect(fixture.calls).toHaveLength(0);
+  });
+
   it('runs two rounds of streamed turns, records unanimous approval and persists the final Markdown', async () => {
     const adapter = createStreamingTestAdapter();
     const create = adapter.createSession.bind(adapter);

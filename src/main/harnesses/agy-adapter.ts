@@ -7,6 +7,8 @@ import {
   asEffort, asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, runHarnessCommand, spawnHarness,
 } from './codex-adapter';
 import type { ManagedHarnessLookup } from './harness-distributions';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { AUTH_TIMEOUT_MS, LOGIN_REQUIRED } from './auth-check';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 import { t } from '../../shared/i18n';
@@ -347,6 +349,19 @@ export class AntigravityAdapter implements HarnessAdapter {
   private variantSlugs = new Map<string, Partial<Record<EffortLevel, string>>>();
 
   constructor(private readonly managed?: ManagedHarnessLookup) {}
+
+  async checkAuth({ cwd }: { cwd: string }): Promise<HarnessAuthStatus> {
+    const binary = this.managed?.()?.binaryPath ?? findAgy();
+    if (!binary) return 'missing';
+    try {
+      await runHarnessCommand({ file: binary, args: [] }, ['login', '--status'], AUTH_TIMEOUT_MS, cwd);
+      return 'ready';
+    } catch (error) {
+      const { code, stdout, stderr } = asRecord(error);
+      const output = [stdout, stderr].filter(value => typeof value === 'string').join('\n');
+      return code === 1 && LOGIN_REQUIRED.test(output) ? 'login-required' : 'unverified';
+    }
+  }
 
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
     const binaryPath = this.managed?.()?.binaryPath ?? findAgy();

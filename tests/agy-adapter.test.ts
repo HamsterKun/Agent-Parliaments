@@ -62,6 +62,14 @@ describe('Antigravity adapter', () => {
     });
   }
 
+  it('distinguishes a signed-out CLI from an unavailable auth check', async () => {
+    const run = vi.mocked(runHarnessCommand);
+    run.mockRejectedValueOnce(Object.assign(new Error(), { code: 1, stdout: 'Not signed in.' }));
+    run.mockRejectedValueOnce(Object.assign(new Error(), { code: 1, stderr: 'unknown flag: --status' }));
+    await expect(adapter.checkAuth({ cwd: process.cwd() })).resolves.toBe('login-required');
+    await expect(adapter.checkAuth({ cwd: process.cwd() })).resolves.toBe('unverified');
+  });
+
   it('reads JSON, a Markdown/terminal table, and human-readable model lists', () => {
     expect(parseAgyModelsOutput(JSON.stringify({ models: [
       { slug: 'gemini-4-neon', display_name: 'Neon', supported_efforts: ['low', 'xhigh'], default_effort: 'xhigh' },

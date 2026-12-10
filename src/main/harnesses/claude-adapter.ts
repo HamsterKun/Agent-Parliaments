@@ -6,6 +6,8 @@ import { asRecord, existingExecutable, findOnPath, firstString, runHarnessComman
 import { StreamJsonSession } from './stream-json-session';
 import { t } from '../../shared/i18n';
 import type { ManagedHarnessLookup } from './harness-distributions';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { AUTH_TIMEOUT_MS } from './auth-check';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig } from './types';
 
 export { parseStreamJsonLine as parseClaudeStreamLine } from './stream-json-session';
@@ -118,6 +120,19 @@ export class ClaudeAdapter implements HarnessAdapter {
   private readonly sessions = new Set<StreamJsonSession>();
 
   constructor(private readonly managed?: ManagedHarnessLookup) {}
+
+  async checkAuth({ cwd }: { cwd: string }): Promise<HarnessAuthStatus> {
+    const binary = this.managed?.()?.binaryPath ?? findClaude();
+    if (!binary) return 'missing';
+    try {
+      await runHarnessCommand(claudeCommand(binary), ['auth', 'status'], AUTH_TIMEOUT_MS, cwd);
+      return 'ready';
+    } catch (error) {
+      const { code, stdout } = asRecord(error);
+      if (code === 1 && typeof stdout === 'string' && asRecord(JSON.parse(stdout)).loggedIn === false) return 'login-required';
+      return 'unverified';
+    }
+  }
 
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
     const binaryPath = this.managed?.()?.binaryPath ?? findClaude();

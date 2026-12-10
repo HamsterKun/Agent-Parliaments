@@ -18,9 +18,12 @@ import {
 } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { t } from '../../shared/i18n';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { checkCredentialTurn } from './auth-check';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
+  HarnessAuthTarget,
   HarnessSessionConfig,
   TurnCallbacks,
   TurnResult,
@@ -739,6 +742,7 @@ class DeepSeekSession implements HarnessAgentSession {
 }
 
 export class DeepSeekAdapter implements HarnessAdapter {
+  readonly authPerModel = true;
   readonly id = 'deepseek';
   readonly name = 'DeepSeek Harness';
   readonly shortName = 'DeepSeek';
@@ -817,6 +821,11 @@ export class DeepSeekAdapter implements HarnessAdapter {
     );
     this.sessions.add(session);
     return session;
+  }
+
+  async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthStatus> {
+    if (!await this.findBinary(STARTUP_TIMEOUT, true)) return 'missing';
+    return checkCredentialTurn(target, config => this.createSession(config));
   }
 
   async dispose(): Promise<void> {

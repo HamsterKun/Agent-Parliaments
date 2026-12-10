@@ -8,6 +8,8 @@ import { promisify } from 'node:util';
 import type { ChatAttachment, EffortLevel, HarnessStatus, ModelInfo, SandboxMode, ToolActivity } from '../../shared/types';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 import type { ManagedHarnessLookup } from './harness-distributions';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+import { AUTH_TIMEOUT_MS } from './auth-check';
 
 const runFile = promisify(execFile);
 const STARTUP_TIMEOUT = 15_000;
@@ -45,8 +47,8 @@ export function findOnPath(name: string, includeShims = false): string | undefin
   return undefined;
 }
 
-export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number): Promise<string> {
-  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env })
+export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number, cwd?: string): Promise<string> {
+  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env, cwd })
     .then(({ stdout }) => stdout);
 }
 
@@ -454,6 +456,22 @@ export class CodexAdapter implements HarnessAdapter {
     if (installation) return Promise.resolve(installation.binaryPath);
     if (refresh || !this.binary) this.binary = findCodex(timeout);
     return this.binary;
+  }
+
+  async checkAuth({ cwd }: { cwd: string }): Promise<HarnessAuthStatus> {
+    const binary = await this.findBinary(AUTH_TIMEOUT_MS, true);
+    if (!binary) return 'missing';
+    const rpc = new CodexConnection(binary, cwd);
+    this.connections.add(rpc);
+    try {
+      await rpc.initialize();
+      const state = asRecord(await rpc.request('account/read', { refreshToken: false }));
+      if (state.requiresOpenaiAuth === false || firstString(asRecord(state.account).type)) return 'ready';
+      return state.requiresOpenaiAuth === true && state.account === null ? 'login-required' : 'unverified';
+    } finally {
+      await rpc.dispose();
+      this.connections.delete(rpc);
+    }
   }
 
   async probe(options?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<HarnessStatus> {

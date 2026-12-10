@@ -34,7 +34,7 @@ if (args.includes('--version')) {
       emit({ type: 'control_request', request_id: 'needs-approval', request: { subtype: 'can_use_tool' } });
       return;
     }
-    if (input === 'auth') {
+    if (input === 'auth' || (args.includes('--no-session-persistence') && args.includes('signed-out'))) {
       emit({ type: 'result', subtype: 'error_during_execution', is_error: true,
         errors: ['Authentication required. Please use /login command to sign in to your account'] });
       return;
@@ -101,5 +101,11 @@ describe('WorkBuddy adapter', () => {
     expect(status.availability).toBe('ready');
     expect(status.models.map(model => model.id)).toEqual(['custom-local:fixture']);
     await expect(adapter.createSession(config)).rejects.toThrow('@tencent-ai/codebuddy-code');
+  });
+
+  it('checks the selected model and catches login errors in a disposable turn', async () => {
+    const adapter = registry.getAdapter('workbuddy');
+    await expect(adapter.checkAuth?.(config)).resolves.toBe('ready');
+    await expect(adapter.checkAuth?.({ ...config, modelId: 'signed-out' })).resolves.toBe('login-required');
   });
 });

@@ -188,6 +188,7 @@ export class StreamJsonSession implements HarnessAgentSession {
     private readonly config: HarnessSessionConfig,
     private readonly onDispose: () => void,
     private readonly formatError = (message: string) => message,
+    private readonly extraArgs: string[] = [],
   ) {}
 
   get modelId() {
@@ -208,6 +209,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       '--model', this.modelId,
       '--effort', this.effort,
       '--permission-mode', this.config.sandbox === 'workspace-write' ? 'acceptEdits' : 'plan',
+      ...this.extraArgs,
     ];
     if (this.config.systemInstructions.trim()) {
       args.push('--append-system-prompt', this.config.systemInstructions);

@@ -4,10 +4,14 @@ import type {
   EffortLevel,
   HarnessId,
   HarnessStatus,
+  MemberConfig,
   SandboxMode,
   ToolActivity,
 } from '../../shared/types';
 import type { TokenUsage } from '../../shared/usage';
+import type { HarnessAuthStatus } from '../../shared/harness-install';
+
+export type HarnessAuthTarget = Pick<MemberConfig, 'modelId' | 'effort'> & { cwd: string };
 
 export interface HarnessSessionConfig {
   sessionKey: string;
@@ -55,6 +59,8 @@ export interface HarnessAdapter {
   readonly name: string;
   readonly shortName: string;
   probe(options?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<HarnessStatus>;
+  checkAuth?(target: HarnessAuthTarget): Promise<HarnessAuthStatus>;
+  readonly authPerModel?: boolean;
   createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession>;
   dispose?(): Promise<void>;
 }

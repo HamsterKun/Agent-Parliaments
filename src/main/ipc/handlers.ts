@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { IPC_CHANNELS, type I18nInit } from '../../shared/ipc';
+import { IPC_CHANNELS, type I18nInit, type SessionLaunchReply } from '../../shared/ipc';
 import { setLocale } from '../../shared/i18n';
 import type { HumanGateDecision, SaveWorkflowInput } from '../../shared/workflow';
 import type { InstallableHarnessId } from '../../shared/harness-install';
@@ -12,18 +12,28 @@ import type {
   CustomApiConfig,
   DispatchPromptInput,
   HarnessId,
+  ParliamentSession,
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from '../../shared/types';
 import { fetchCustomApiModels } from '../harnesses/custom-api-adapter';
 import type { HarnessInstaller } from '../harnesses/harness-installer';
-import type { HarnessRegistry } from '../harnesses/registry';
+import { HarnessAuthError, type HarnessRegistry } from '../harnesses/registry';
 import type { ParliamentOrchestrator } from '../orchestrator/engine';
 import { attachmentDialogFilters, type AttachmentManager } from '../storage/attachments';
 import type { WorkflowStore } from '../storage/workflow-store';
 import type { StorageService } from '../storage/storage-report';
 import { RELEASES_URL, type UpdateService } from '../updater';
 import type { UpdateState } from '../../shared/update';
+
+async function launchReply(operation: Promise<ParliamentSession>): Promise<SessionLaunchReply> {
+  try {
+    return await operation;
+  } catch (error) {
+    if (error instanceof HarnessAuthError) return { authIssues: error.issues };
+    throw error;
+  }
+}
 
 export function registerIpcHandlers(
   registry: HarnessRegistry,
@@ -91,7 +101,7 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_CREATE, async (_event, input: CreateParliamentInput) => {
-    return orchestrator.createSession(input);
+    return launchReply(orchestrator.createSession(input));
   });
 
   ipcMain.handle(
@@ -104,12 +114,12 @@ export function registerIpcHandlers(
   ipcMain.handle(
     IPC_CHANNELS.SESSION_DISPATCH_PROMPT,
     async (_event, sessionId: string, input: DispatchPromptInput) => {
-      return orchestrator.dispatchPrompt(sessionId, input);
+      return launchReply(orchestrator.dispatchPrompt(sessionId, input));
     },
   );
 
   ipcMain.handle(IPC_CHANNELS.SESSION_START, async (_event, sessionId: string) => {
-    return orchestrator.startSession(sessionId);
+    return launchReply(orchestrator.startSession(sessionId));
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_PAUSE, async (_event, sessionId: string) => {
@@ -117,7 +127,7 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_RESUME, async (_event, sessionId: string) => {
-    return orchestrator.resumeSession(sessionId);
+    return launchReply(orchestrator.resumeSession(sessionId));
   });
 
   ipcMain.handle(
@@ -130,7 +140,7 @@ export function registerIpcHandlers(
   ipcMain.handle(
     IPC_CHANNELS.SESSION_INTERJECT,
     async (_event, sessionId: string, message: string, fileList?: ChatAttachment[]) => {
-      return orchestrator.interjectSession(sessionId, message, fileList);
+      return launchReply(orchestrator.interjectSession(sessionId, message, fileList));
     },
   );
 
