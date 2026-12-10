@@ -71,6 +71,7 @@ const api: ParliamentsApi = {
     ipcRenderer.invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
   selectDirectory: defaultPath => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
   selectFiles: () => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES),
+  saveMarkdown: (fileName, markdown, directory) => ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SAVE_MARKDOWN, fileName, markdown, directory),
   stageAttachments: (items: AttachmentStageInput[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENTS_STAGE, items),
   getFilePath: (file: File) => {

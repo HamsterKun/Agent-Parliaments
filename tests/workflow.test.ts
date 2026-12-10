@@ -275,6 +275,18 @@ describe('validateWorkflowPreset', () => {
       expect.objectContaining({ severity: 'warning', code: 'missing_rejected_branch', nodeId: 'n3' }),
     ]);
   });
+
+  it('treats the advance vote as a two-way branch and validates its loop-back', () => {
+    expect(workflowNodeMetadata('advance_vote').outputs.map(output => output.handle)).toEqual(['approved', 'rejected']);
+    const preset = linear('start', 'free_discussion', 'advance_vote', 'finalize');
+    expect(validateWorkflowPreset(preset).issues).toEqual([
+      expect.objectContaining({ severity: 'warning', code: 'missing_rejected_branch', nodeId: 'n2' }),
+    ]);
+    preset.edges.push({ id: 'back', source: 'n2', target: 'n1', sourceHandle: 'rejected' });
+    expect(validateWorkflowPreset(preset)).toMatchObject({ valid: true, issues: [] });
+    expect(WorkflowPresetSchema.safeParse({ ...preset, id: 'x', isBuiltIn: false, createdAt: 1, updatedAt: 1,
+      nodes: preset.nodes.map(node => node.type === 'free_discussion' ? { ...node, config: { maxPasses: 11 } } : node) }).success).toBe(false);
+  });
 });
 
 describe('workflow storage and execution', () => {
@@ -418,6 +430,149 @@ describe('workflow storage and execution', () => {
     expect(session.stopReason).toBe('max_rounds');
     expect(test.calls.filter(call => call.task === 'vote')).toHaveLength(6);
     expect(session.deliverable?.markdown).toContain('候选意见');
+  });
+
+  it('runs an open floor until a silent pass and hands on only the revised input and the memo', async () => {
+    const floor = (value: object, prose = '') => [prose, block('parliament_floor', value)].filter(Boolean).join('\n\n');
+    const test = scripted((member, task, prompt) => {
+      if (task === 'free_discussion') {
+        if (prompt.includes('pass 1 of') && member === '蓝队') {
+          return floor({ speak: true, input: '# 改写稿\n\n```sh\nrollback\n```', memo: '备忘：先做数据快照' }, '秘密发言：回退前先快照');
+        }
+        if (prompt.includes('pass 1 of') && member === '红队') return '我补一句，没有协议块也算发言';
+        return floor({ speak: false });
+      }
+      if (task === 'custom_stage') disposedBeforeNextStage ??= test.dispose.mock.calls.length;
+      return `${task}: ${member}`;
+    });
+    let disposedBeforeNextStage: number | undefined;
+    const engine = useAdapter(test.adapter);
+    const preset = store.savePreset(linear('start', 'blind_draft', 'free_discussion', 'custom_stage', 'finalize'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const session = await state(id, completed);
+
+    const turns = test.calls.filter(call => call.task === 'free_discussion');
+    expect(turns).toHaveLength(6);
+    expect(turns[0].prompt).toContain('blind_draft: 蓝队');
+    expect(turns[1].prompt).toContain('秘密发言');
+    expect(turns[1].prompt).toContain('备忘：先做数据快照');
+    expect(turns[1].prompt).not.toContain('parliament_floor\n{"speak":true');
+    const later = test.calls.find(call => call.task === 'custom_stage')!.prompt;
+    expect(later).toContain('备忘：先做数据快照');
+    expect(later).not.toContain('秘密发言');
+    expect(later).not.toContain('没有协议块也算发言');
+
+    const memo = session.messages.find(message => message.floor?.kind === 'memo')!;
+    expect(memo).toMatchObject({ senderType: 'system', content: '备忘：先做数据快照',
+      floor: { kind: 'memo', passes: 2, speeches: 2, inputChanged: true } });
+    expect(session.messages.filter(message => message.floor?.kind === 'pass')).toHaveLength(4);
+    expect(session.deliverableHistory.some(version => version.markdown.startsWith('# 改写稿'))).toBe(true);
+    // The floor's participants start their next stage from a fresh harness session.
+    expect(disposedBeforeNextStage).toBe(3);
+  });
+
+  it('closes an open floor at its pass cap even when everyone keeps talking', async () => {
+    const test = scripted((member, task) => task === 'free_discussion'
+      ? `还有话说：${member}\n\n${block('parliament_floor', { speak: true })}` : `${task}: ${member}`);
+    const engine = useAdapter(test.adapter);
+    const graph = linear('start', 'free_discussion', 'finalize');
+    graph.nodes[1].config.maxPasses = 2;
+    const preset = store.savePreset(graph);
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const session = await state(id, completed);
+    expect(test.calls.filter(call => call.task === 'free_discussion')).toHaveLength(6);
+    expect(session.messages.find(message => message.floor?.kind === 'memo')).toMatchObject({
+      floor: { passes: 2, speeches: 6, inputChanged: false },
+    });
+  });
+
+  it('routes an advance vote to refine again, then moves on once the majority is satisfied', async () => {
+    let round = 0;
+    const test = scripted((member, task) => {
+      if (task === 'blind_draft' && member === '蓝队') round++;
+      if (task === 'advance_vote') return round === 1 && member !== '蓝队' ? vote(false, ['缺少回退演练']) : vote(true);
+      return `${task}: ${member} 第${round}版`;
+    });
+    const engine = useAdapter(test.adapter);
+    const graph = linear('start', 'blind_draft', 'advance_vote', 'finalize');
+    graph.edges.push({ id: 'refine', source: 'n2', target: 'n1', sourceHandle: 'rejected', maxTraversals: 2 });
+    const preset = store.savePreset(graph);
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const session = await state(id, completed);
+    const prompts = test.calls.filter(call => call.task === 'advance_vote').map(call => call.prompt);
+    expect(prompts).toHaveLength(6);
+    expect(prompts[0]).toContain('blind_draft: 蓝队 第1版');
+    expect(prompts[3]).toContain('blind_draft: 蓝队 第2版');
+    expect(test.calls.filter(call => call.task === 'blind_draft')).toHaveLength(6);
+    const votes = session.messages.flatMap(message => message.vote ? [message.vote] : []);
+    expect(votes).toHaveLength(6);
+    expect(votes.every(entry => entry.kind === 'advance')).toBe(true);
+    expect(session.stopReason).toBe('workflow_completed');
+  });
+
+  it('answers directly after a run: the moderator by default, an @-mentioned member when named, without running the council', async () => {
+    const test = scripted((member, task, prompt) => task === 'direct_reply' ? `直接回答：${member}` : `${task}: ${member}`);
+    const engine = useAdapter(test.adapter);
+    const preset = store.savePreset(linear('start', 'blind_draft', 'finalize'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    const finished = await state(id, completed);
+    const deliverable = finished.deliverable?.markdown;
+    const councilCalls = test.calls.length;
+    // The first delivery switches the chamber to direct chat on its own
+    expect(finished.conversationMode).toBe('direct');
+
+    await engine.dispatchPrompt(id, { message: '为什么这么设计？' });
+    await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：主持');
+    await engine.dispatchPrompt(id, { message: '@红队 你同意吗' });
+    const session = await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：红队');
+
+    const direct = test.calls.slice(councilCalls);
+    expect(direct.map(call => [call.member, call.task])).toEqual([['主持', 'direct_reply'], ['红队', 'direct_reply']]);
+    expect(direct[1].prompt).toContain('为什么这么设计？');
+    expect(direct[1].prompt).toContain('直接回答：主持');
+    expect(session.messages.slice(-4).map(message => message.phase)).toEqual(['direct_reply', 'direct_reply', 'direct_reply', 'direct_reply']);
+    expect(session.deliverable?.markdown).toBe(deliverable);
+    expect(session.stopReason).toBe(finished.stopReason);
+
+    await engine.updateSession(id, { workflowId: preset.id });
+    expect(engine.getSession(id)?.conversationMode).toBe('council');
+    // A council run the user asked for again does not flip the chamber back to direct chat
+    await engine.dispatchPrompt(id, { message: '再完整打磨一轮' });
+    const rerun = await state(id, session => session.phase === 'completed' && test.calls.length > councilCalls + 2);
+    expect(rerun.conversationMode).toBe('council');
+  });
+
+  it('stops a direct reply without ending the finished run', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const test = scripted((member, task) => `${task}: ${member}`);
+    const send = test.adapter.createSession.bind(test.adapter);
+    test.adapter.createSession = async config => {
+      const session = await send(config);
+      const sendTurn = session.sendTurn.bind(session);
+      session.sendTurn = async (prompt, callbacks, signal, attachments) => {
+        if (prompt.startsWith('Parliament task: direct_reply')) {
+          await new Promise<void>((resolve, reject) => {
+            void hold.then(resolve);
+            signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+        }
+        return sendTurn(prompt, callbacks, signal, attachments);
+      };
+      return session;
+    };
+    const engine = useAdapter(test.adapter);
+    const preset = store.savePreset(linear('start', 'blind_draft', 'finalize'));
+    const { id } = await engine.createSession({ ...input, workflowId: preset.id, autoStart: true });
+    await state(id, completed);
+    await engine.updateSession(id, { conversationMode: 'direct' });
+    await engine.dispatchPrompt(id, { message: '还在吗' });
+    await state(id, session => session.phase === 'direct_reply');
+    await expect(engine.dispatchPrompt(id, { message: '再问一句' })).rejects.toThrow();
+    await engine.stopSession(id);
+    const session = await state(id, completed);
+    expect(session.messages.at(-1)).toMatchObject({ phase: 'direct_reply', error: 'Turn interrupted' });
+    release();
   });
 
   it('enforces the global step cap even without a cycle', async () => {

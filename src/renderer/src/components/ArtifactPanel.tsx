@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Copy,
+  Download,
   Crown,
   Eye,
   EyeOff,
@@ -36,6 +37,7 @@ import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
+import { CHAT_MIN_WIDTH, INSPECTOR_MIN_WIDTH, PanelResizeHandle, useInspectorWidth } from './PanelResizeHandle';
 
 interface ArtifactPanelProps {
   session: ParliamentSession;
@@ -322,6 +324,8 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
 
 export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   useT();
+  const panelRef = useRef<HTMLElement>(null);
+  const { width: panelWidth, setWidth: setPanelWidth, commit: commitPanelWidth } = useInspectorWidth();
   const { harnesses, updateSession } = useParliamentStore();
 
   const [tab, setTab] = useState<'members' | 'deliverable'>('members');
@@ -339,6 +343,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     'critique_refine',
     'consensus_gate',
     'finalizing',
+    'direct_reply',
   ].includes(session.phase);
   const canEditMembers = !isRunning;
 
@@ -366,6 +371,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   const approvedCount = nonModerators.filter(
     (m) => session.votes[m.id]?.verdict === 'approve',
   ).length;
+  // The latest round of votes came from an advance vote (move on vs. refine), not the final consensus vote
+  const advanceRound = Object.values(session.votes).some((vote) => vote.kind === 'advance');
 
   const getHarness = (id: HarnessId) => harnesses.find((h) => h.id === id);
 
@@ -455,6 +462,20 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     await persistMembers(next);
   };
 
+  const [downloaded, setDownloaded] = useState(false);
+  const handleDownload = async () => {
+    if (!activeDeliverable?.markdown) return;
+    const name = `${activeDeliverable.title || session.title || 'deliverable'} v${activeDeliverable.version}`;
+    try {
+      const saved = await window.parliaments.saveMarkdown(name, activeDeliverable.markdown, session.workspaceDir);
+      if (!saved) return;
+      setDownloaded(true);
+      setTimeout(() => setDownloaded(false), 1800);
+    } catch (error) {
+      useParliamentStore.getState().setError(t('error.download.failed', { reason: error instanceof Error ? error.message : String(error) }));
+    }
+  };
+
   const handleCopy = async () => {
     if (!activeDeliverable?.markdown) return;
     await navigator.clipboard.writeText(activeDeliverable.markdown);
@@ -463,7 +484,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   };
 
   return (
-    <aside className="w-[348px] xl:w-[392px] shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full">
+    <aside
+      ref={panelRef}
+      className={`inspector-panel relative shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full ${panelWidth === null ? 'w-[348px] xl:w-[392px]' : ''}`}
+      style={{ width: panelWidth ?? undefined, maxWidth: `calc(100% - ${CHAT_MIN_WIDTH}px)`, minWidth: INSPECTOR_MIN_WIDTH }}
+    >
+      <PanelResizeHandle panel={panelRef} width={panelWidth} onResize={setPanelWidth} onCommit={commitPanelWidth} />
       {/* Segmented Switcher */}
       <div className="px-4 h-12 border-b border-zinc-100/90 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="segmented flex items-center p-0.5 rounded-xl">
@@ -473,12 +499,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
               tab === 'members'
                 ? 'segmented-active'
-                : 'text-zinc-500 hover:text-zinc-800'
+                : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
             <span>{t('artifact.seats')}</span>
-            <span className="kbd-meta text-[10.5px] text-zinc-400">{session.members.length}</span>
+            <span className="kbd-meta text-[10.5px] text-zinc-500">{session.members.length}</span>
           </button>
           <button
             type="button"
@@ -486,7 +512,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
               tab === 'deliverable'
                 ? 'segmented-active'
-                : 'text-zinc-500 hover:text-zinc-800'
+                : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -512,6 +538,25 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           </button>
         ) : (
           activeDeliverable && (
+            <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleDownload()}
+              title={t('artifact.downloadTitle')}
+              className="btn-secondary inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg cursor-pointer"
+            >
+              {downloaded ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  {t('artifact.downloaded')}
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5 text-zinc-500" />
+                  {t('artifact.download')}
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => void handleCopy()}
@@ -529,6 +574,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 </>
               )}
             </button>
+            </div>
           )
         )}
       </div>
@@ -540,9 +586,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             (Object.keys(session.votes).length > 0 || session.phase === 'completed') && (
               <div className="rounded-xl px-3.5 py-2.5 surface-card space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-500 font-medium">{t('artifact.consensusProgress')}</span>
+                  <span className="text-zinc-500 font-medium">{t(advanceRound ? 'artifact.advanceProgress' : 'artifact.consensusProgress')}</span>
                   <span className="kbd-meta text-[11px] font-semibold text-emerald-700">
-                    {t('artifact.approvedCount', { approved: approvedCount, total: nonModerators.length })}
+                    {t(advanceRound ? 'artifact.advanceCount' : 'artifact.approvedCount', { approved: approvedCount, total: nonModerators.length })}
                   </span>
                 </div>
                 <div className="h-[3px] w-full rounded-full bg-zinc-100 overflow-hidden">
@@ -721,12 +767,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           {vote.verdict === 'approve' ? (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              {t('artifact.vote.approved')}
+                              {vote.kind === 'advance' ? t('artifact.vote.advance') : t('artifact.vote.approved')}
                             </>
                           ) : (
                             <>
                               <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              {t('artifact.vote.changes', { count: vote.blockingObjections.length })}
+                              {t(vote.kind === 'advance' ? 'artifact.vote.refine' : 'artifact.vote.changes', { count: vote.blockingObjections.length })}
                             </>
                           )}
                         </div>
@@ -868,7 +914,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                     className={`py-1 rounded-md text-[10.5px] kbd-meta transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
                                       active
                                         ? 'segmented-active font-semibold'
-                                        : 'text-zinc-500 hover:text-zinc-800'
+                                        : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
                                     }`}
                                   >
                                     {EFFORT_SHORT[ef]}
@@ -922,7 +968,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   className={`px-2.5 py-1 rounded-md text-[10.5px] transition-all cursor-pointer ${
                                     member.sandbox === sb.id
                                       ? 'segmented-active font-medium'
-                                      : 'text-zinc-500 hover:text-zinc-800'
+                                      : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
                                   }`}
                                 >
                                   {sb.label}

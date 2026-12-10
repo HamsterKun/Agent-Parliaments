@@ -55,6 +55,8 @@ export type ParliamentPhase =
   | 'critique_refine'
   | 'consensus_gate'
   | 'finalizing'
+  /** Direct chat after a run: one member answers the user without starting the council */
+  | 'direct_reply'
   | 'completed'
   | 'paused'
   | 'stopped'
@@ -69,7 +71,14 @@ export interface MemberVote {
   summary: string;
   blockingObjections: string[];
   updatedAt: number;
+  /** 'advance' = an advance vote (move on vs. refine again); absent = a consensus vote on the deliverable */
+  kind?: 'advance';
 }
+
+/** Open-floor bookkeeping on a message: a member who passed, or the memo that closes the floor */
+export type FloorMarker =
+  | { kind: 'pass' }
+  | { kind: 'memo'; passes: number; speeches: number; inputChanged: boolean };
 
 export interface ToolActivity {
   id: string;
@@ -123,6 +132,7 @@ export interface ParliamentMessage {
   toolEvents: ToolActivity[];
   attachments?: ChatAttachment[];
   vote?: MemberVote;
+  floor?: FloorMarker;
   streaming?: boolean;
   error?: string;
   createdAt: number;
@@ -145,8 +155,12 @@ export interface PendingHumanGate {
   requestedAt: number;
 }
 
+/** council: a message starts the workflow; direct: after a run, the moderator (or an @-mentioned member) just answers */
+export type ConversationMode = 'council' | 'direct';
+
 export interface ParliamentSession {
   workflowId?: string;
+  conversationMode?: ConversationMode;
   workflowSnapshot?: WorkflowPreset;
   currentNodeId?: string;
   currentNodeLabel?: string;
@@ -187,6 +201,7 @@ export interface CreateParliamentInput {
 
 export interface UpdateParliamentInput {
   workflowId?: string;
+  conversationMode?: ConversationMode;
   title?: string;
   topic?: string;
   acceptanceCriteria?: string;

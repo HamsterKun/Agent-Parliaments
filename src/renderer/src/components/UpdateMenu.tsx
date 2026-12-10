@@ -5,7 +5,7 @@ import type { ParliamentPhase } from '@shared/types';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { formatBytes, formatClockTime, formatDate } from '../i18n';
 
-const RUNNING_PHASES: ParliamentPhase[] = ['briefing', 'blind_draft', 'critique_refine', 'consensus_gate', 'finalizing'];
+const RUNNING_PHASES: ParliamentPhase[] = ['briefing', 'blind_draft', 'critique_refine', 'consensus_gate', 'finalizing', 'direct_reply'];
 
 /**
  * Top-bar software update menu. The main process checks GitHub Releases in the background; this

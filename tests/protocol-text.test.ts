@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MemberConfig, ParliamentSession } from '../src/shared/types';
 import { stripProtocolBlocks } from '../src/shared/protocol-text';
-import { parseMemberVote } from '../src/main/orchestrator/parser';
+import { parseFloorTurn, parseMemberVote } from '../src/main/orchestrator/parser';
 import {
   blindDraftPrompt, critiquePrompt, peerCritiqueStagePrompt, systemInstructions, votePrompt,
 } from '../src/main/orchestrator/prompts';
@@ -55,5 +55,21 @@ describe('divergent-stage prompts', () => {
     expect(systemInstructions(member)).toMatch(/Never mention or introduce them/);
     expect(votePrompt(session)).toContain('do not mention or introduce it');
     expect(votePrompt(session)).toContain('```parliament_vote\n{"verdict"');
+  });
+});
+
+describe('open floor protocol', () => {
+  const turn = '```parliament_floor\n{"speak":true,"input":"# 新稿\\n\\n```js\\nx()\\n```","memo":"要点"}\n```';
+
+  it('parses a floor turn whose rewritten input contains its own code fence', () => {
+    expect(parseFloorTurn(`我的看法。\n\n${turn}`)).toEqual({ speak: true, input: '# 新稿\n\n```js\nx()\n```', memo: '要点' });
+    expect(parseFloorTurn('```parliament_floor\n{"speak":false}\n```')).toEqual({ speak: false });
+    expect(parseFloorTurn('没有协议块')).toBeNull();
+  });
+
+  it('hides the floor block, including a bare pass, from the chat', () => {
+    expect(stripProtocolBlocks(`我的看法。\n\n${turn}`)).toBe('我的看法。');
+    expect(stripProtocolBlocks('```parliament_floor\n{"speak":false}\n```')).toBe('');
+    expect(stripProtocolBlocks('{"speak": false}')).toBe('');
   });
 });

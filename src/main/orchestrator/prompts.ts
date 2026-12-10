@@ -1,8 +1,9 @@
-import { CONTROL_BLOCK_FENCE, VOTE_BLOCK_FENCE } from '../../shared/protocol';
+import { CONTROL_BLOCK_FENCE, FLOOR_BLOCK_FENCE, VOTE_BLOCK_FENCE } from '../../shared/protocol';
 import type { ChatAttachment, MemberConfig, ParliamentMessage, ParliamentSession } from '../../shared/types';
 import type { ApprovalRule, WorkflowNode, WorkflowNodeConfig } from '../../shared/workflow';
 
-type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize' | 'round_robin' | 'red_team' | 'blue_team' | 'custom_stage';
+type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize' | 'round_robin' | 'red_team' | 'blue_team' | 'custom_stage'
+  | 'free_discussion' | 'advance_vote' | 'direct_reply';
 
 export function collectSessionAttachments(session: ParliamentSession): ChatAttachment[] {
   const seen = new Map<string, ChatAttachment>();
@@ -205,4 +206,54 @@ export function finalizeStagePrompt(session: ParliamentSession, last: Parliament
   return [brief(session, 'finalize'), candidate(session), stageMessages('Previous workflow stage', last),
     'Provide a concise sign-off. Use FINALIZE with a summary and optional finalReason. If you include deliverableMarkdown, provide the entire final candidate.',
     CONTROL_FORMAT].join('\n\n');
+}
+
+export interface OpenFloorState {
+  /** The content under discussion: the deliverable, or the previous stage's output when there is none yet */
+  input: string;
+  memo: string;
+  /** What has been said on this floor so far (passes excluded) */
+  speeches: ParliamentMessage[];
+  pass: number;
+  maxPasses: number;
+}
+
+export function freeDiscussionPrompt(session: ParliamentSession, floor: OpenFloorState, customPrompt?: string): string {
+  return [brief(session, 'free_discussion'),
+    `# Input under discussion\n${floor.input.trim() || '(empty)'}`,
+    `# Shared memo\n${floor.memo.trim() || '(empty)'}`,
+    stageMessages('Said on this open floor so far', floor.speeches),
+    [
+      `This is an open floor (pass ${floor.pass} of at most ${floor.maxPasses}). Members take turns; the floor closes once a full pass goes by with nobody speaking.`,
+      'First decide whether you have something genuinely worth adding right now: a new idea, an objection, a correction, a question. If not, pass. Passing is normal and expected once the discussion has run its course; do not speak just to agree or repeat.',
+      'If you speak, say whatever you think is worth saying, in any form and length. You may also rewrite the input under discussion, or the shared memo, by giving its complete new text.',
+      'Only the input and the memo leave this floor: later stages never see this conversation. So keep the memo current with what matters: conclusions, open disagreements, decisions, open questions. Write it for a reader who was not here.',
+    ].join(' '),
+    customPrompt,
+    `End your reply with this block. The app reads and hides it, so do not mention or introduce it. To pass, reply with only \`{"speak": false}\` inside it. Include "input" and/or "memo" only when you change them, each with the complete new text:\n\`\`\`${FLOOR_BLOCK_FENCE}\n{"speak": true, "input": "complete revised input (optional)", "memo": "complete updated memo (optional)"}\n\`\`\``,
+  ].filter(Boolean).join('\n\n');
+}
+
+export function advanceVotePrompt(session: ParliamentSession, last: ParliamentMessage[], rule: ApprovalRule): string {
+  return [brief(session, 'advance_vote'), candidate(session), stageMessages('Previous workflow stage', last),
+    'Decide whether the material above is complete enough for the workflow to move on, or whether it needs another round of work first. This is not the final sign-off: judge readiness for the next step, not perfection.',
+    'Vote approve to move on, or request_changes to refine it again. If you ask for another round, list in blockingObjections what is still missing or wrong, so the next round knows what to work on.',
+    `The workflow aggregates votes using the ${rule} rule.`,
+    'You may explain your view in prose first. End your reply with this block, with verdict set to one of approve, request_changes or abstain. The app reads and hides it, so do not mention or introduce it:',
+    `\`\`\`${VOTE_BLOCK_FENCE}\n{"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["what is still missing, if any"]}\n\`\`\``,
+  ].join('\n\n');
+}
+
+/** How many recent chat messages a direct reply sees */
+export const DIRECT_REPLY_HISTORY = 16;
+
+export function directReplyPrompt(session: ParliamentSession, member: MemberConfig, recent: ParliamentMessage[]): string {
+  return [brief(session, 'direct_reply'), candidate(session), stageMessages('Recent conversation (oldest first)', recent),
+    [
+      `The council workflow is not running right now: the user is talking to you directly, ${member.isModerator ? 'as the moderator' : 'having picked you by name'}.`,
+      "Answer the user's latest message yourself, in your own voice. Reply the way a knowledgeable colleague would in chat: to the point, no longer than the question needs.",
+      'Use the deliverable and the conversation above as context. You cannot change the deliverable from here; if the question calls for reworking it, say what you would change, and the user can run the council again.',
+      'No protocol blocks are needed.',
+    ].join(' '),
+  ].join('\n\n');
 }

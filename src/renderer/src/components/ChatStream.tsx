@@ -4,15 +4,17 @@ import {
   ArrowUp,
   Ban,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Crown,
   FileCode2,
   FileSpreadsheet,
+  FilePenLine,
   FileText,
   Film,
   Flag,
+  NotebookPen,
   FolderOpen,
+  MessageCircle,
   Image as ImageIcon,
   Paperclip,
   Pause,
@@ -23,7 +25,6 @@ import {
   Sparkles,
   Square,
   Target,
-  Terminal,
   Upload,
   X,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import { DEFAULT_WORKFLOW_ID, type HumanGateDecision } from '@shared/workflow';
 import type {
   AttachmentStageInput,
   ChatAttachment,
+  MemberConfig,
   ParliamentMessage,
   ParliamentPhase,
   ParliamentSession,
@@ -40,10 +42,13 @@ import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
 import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
+import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure';
+import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { HarnessLogo } from './HarnessLogo';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
+import { findMentionedMember, mentionQueryAt } from '@shared/mentions';
 
 interface ChatStreamProps {
   session: ParliamentSession;
@@ -54,6 +59,7 @@ const PHASE_TAG: Partial<Record<ParliamentPhase, MessageKey>> = {
   critique_refine: 'chat.phaseTag.critique_refine',
   consensus_gate: 'chat.phaseTag.consensus_gate',
   finalizing: 'chat.phaseTag.finalizing',
+  direct_reply: 'chat.phaseTag.direct_reply',
 };
 
 const STARTER_PROMPTS: Array<{ title: MessageKey; text: MessageKey }> = [
@@ -205,6 +211,38 @@ const MessageRow: React.FC<{
     prevThinkingActive.current = active;
   }, [msg.streaming, msg.thinking, msg.content]);
 
+  // Open floor: the memo that closes it, as a card (it is what flows on to the next stage)
+  if (msg.floor?.kind === 'memo') {
+    return (
+      <div className="my-5 rounded-2xl border border-blue-200/70 bg-blue-50/35 px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+          <NotebookPen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+          <span className="font-semibold text-zinc-900">{t('chat.floor.memo')}</span>
+          {msg.nodeLabel && <span className="text-zinc-400">· {msg.nodeLabel}</span>}
+          <span className="kbd-meta ml-auto text-[10.5px] text-zinc-400">
+            {t('chat.floor.memoStats', { passes: msg.floor.passes, speeches: msg.floor.speeches })}
+          </span>
+        </div>
+        <MarkdownView content={msg.content} className="text-[13px]" />
+        {msg.floor.inputChanged && (
+          <p className="mt-2.5 flex items-center gap-1.5 border-t border-blue-100 pt-2 text-[11.5px] font-medium text-blue-700">
+            <FilePenLine className="w-3.5 h-3.5 shrink-0" />{t('chat.floor.inputChanged')}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // Open floor: a member who had nothing to add this time round
+  if (msg.floor?.kind === 'pass' && !msg.streaming) {
+    return (
+      <div className="flex items-center gap-2 py-1.5 pl-1 text-[11.5px] text-zinc-400">
+        <HarnessLogo harnessId={msg.harnessId ?? 'custom-api'} size="xs" />
+        {t('chat.floor.pass', { name: msg.senderName })}
+      </div>
+    );
+  }
+
   if (msg.senderType === 'system') {
     return (
       <div className="flex items-center gap-3 my-5">
@@ -287,57 +325,15 @@ const MessageRow: React.FC<{
             </div>
           </div>
 
-          {/* Minimalist Thinking Disclosure Rail */}
-          {msg.thinking && (
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => setThinkingOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11.5px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
-              >
-                {thinkingOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-                <span>{isActivelyThinking ? t('chat.thinkingNow') : t('chat.thinkingProcess')}</span>
-                <span className="tabular-nums text-[10.5px] text-zinc-400">
-                  {t('chat.thinkingChars', { count: msg.thinking.length })}
-                </span>
-              </button>
-              {thinkingOpen && (
-                <div className="border-l-2 border-zinc-200/90 bg-zinc-50/75 rounded-r-lg pl-3.5 pr-3 py-2 text-[12px] leading-relaxed text-zinc-500 whitespace-pre-wrap max-h-60 overflow-y-auto">
-                  {msg.thinking}
-                </div>
+          {(msg.thinking || msg.toolEvents.length > 0) && (
+            <div className="flex flex-col items-start gap-1.5">
+              {msg.thinking && (
+                <ThinkingDisclosure thinking={msg.thinking} active={isActivelyThinking}
+                  open={thinkingOpen} onToggle={() => setThinkingOpen((v) => !v)} />
               )}
-            </div>
-          )}
-
-          {/* Compact Tool Activities */}
-          {msg.toolEvents.length > 0 && (
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => setToolsOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
-              >
-                <Terminal className="w-3 h-3 text-zinc-400" />
-                <span>{t('chat.toolCalls', { count: msg.toolEvents.length })}</span>
-                {toolsOpen ? (
-                  <ChevronDown className="w-3 h-3" />
-                ) : (
-                  <ChevronRight className="w-3 h-3" />
-                )}
-              </button>
-              {toolsOpen && (
-                <div className="border-l-2 border-zinc-200/90 bg-zinc-50/75 rounded-r-lg pl-3 pr-3 py-2 space-y-1 max-h-40 overflow-y-auto">
-                  {msg.toolEvents.map((ev) => (
-                    <div key={ev.id} className="text-[11px] font-mono text-zinc-500 flex gap-2">
-                      <span className="text-zinc-700 uppercase shrink-0">[{ev.kind}]</span>
-                      <span className="break-all">{ev.text}</span>
-                    </div>
-                  ))}
-                </div>
+              {msg.toolEvents.length > 0 && (
+                <ToolActivityDisclosure events={msg.toolEvents} streaming={Boolean(msg.streaming)}
+                  open={toolsOpen} onToggle={() => setToolsOpen((v) => !v)} />
               )}
             </div>
           )}
@@ -362,12 +358,12 @@ const MessageRow: React.FC<{
                 {msg.vote.verdict === 'approve' ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    {t('chat.vote.approve')}
+                    {msg.vote.kind === 'advance' ? t('chat.vote.advance') : t('chat.vote.approve')}
                   </>
                 ) : (
                   <>
                     <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    {t('chat.vote.requestChanges', { count: msg.vote.blockingObjections.length })}
+                    {t(msg.vote.kind === 'advance' ? 'chat.vote.refine' : 'chat.vote.requestChanges', { count: msg.vote.blockingObjections.length })}
                   </>
                 )}
               </div>
@@ -408,6 +404,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const t = useT();
 
   const [input, setInput] = useState('');
+  /** The "@query" being typed (direct chat only) and the highlighted member in the picker */
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [stagingFiles, setStagingFiles] = useState(false);
   const [dragState, setDragState] = useState<'none' | 'valid' | 'invalid'>('none');
@@ -503,6 +502,33 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const humanGate = session.phase === 'paused' ? session.pendingHumanGate : null;
   const usesGraph = Boolean(session.workflowSnapshot && session.workflowSnapshot.id !== DEFAULT_WORKFLOW_ID);
   const rosterReady = session.members.length >= 2;
+  const isDirectReply = session.phase === 'direct_reply';
+  const showCompletion = session.phase === 'completed' || (isDirectReply && Boolean(session.finalSummary));
+  const completionAnchor = session.messages.reduce((last, message, index) => message.phase === 'direct_reply' ? last : index, -1);
+  const completionCard = (
+    <div className="mt-6 mb-2 rounded-2xl bg-emerald-50/55 border border-emerald-200/75 shadow-[0_1px_2px_rgba(16,185,129,0.06)] p-4">
+      <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+        {t('chat.completed.title')}
+      </div>
+      <p className="text-xs text-emerald-900/75 mt-1.5 leading-relaxed">
+        {session.stopReason === 'consensus'
+          ? usesGraph ? t('chat.completed.consensusGraph') : t('chat.completed.consensus')
+          : session.stopReason === 'max_rounds'
+            ? usesGraph ? t('chat.completed.limitGraph') : t('chat.completed.maxRounds')
+            : session.stopReason === 'force_finalized'
+              ? t('chat.completed.forceFinalized')
+              : session.stopReason === 'workflow_completed'
+                ? t('chat.completed.workflow')
+                : session.stopReason || t('chat.completed.default')}
+      </p>
+      {session.finalSummary && (
+        <p className="mt-2.5 pt-2.5 border-t border-emerald-200/65 text-xs text-zinc-600 leading-relaxed">
+          {session.finalSummary}
+        </p>
+      )}
+    </div>
+  );
   const unconfiguredCustomApi = session.members.find(
     (m) => m.harnessId === 'custom-api' && (!m.apiConfig?.baseUrl?.trim() || !m.modelId?.trim()),
   );
@@ -666,15 +692,68 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen && !e.nativeEvent.isComposing) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        setMentionIndex((i) => (i + step + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        pickMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMention(null);
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void handleSend();
     }
   };
 
+  // Direct chat: after a run, a message goes to the moderator (or the @-mentioned member) instead of the council
+  const directMode = isTerminal && session.conversationMode === 'direct';
+  const moderator = session.members.find((m) => m.id === session.moderatorId) ?? session.members[0];
+  // Shown until the first direct question, so the switch to direct chat after delivery is noticed
+  const [directHintDismissed, setDirectHintDismissed] = useState(false);
+  const showDirectHint = directMode && !directHintDismissed && !session.messages.some((m) => m.phase === 'direct_reply');
+  const directTarget = directMode ? findMentionedMember(input, session.members) ?? moderator : undefined;
+  const mentionCandidates = directMode && mention
+    ? session.members.filter((m) => m.displayName.toLowerCase().includes(mention.query.toLowerCase()))
+    : [];
+  const mentionOpen = mentionCandidates.length > 0;
+
+  const trackMention = (value: string, caret: number | null) => {
+    const next = directMode && caret !== null ? mentionQueryAt(value, caret) : null;
+    setMention((prev) => (prev?.start === next?.start && prev?.query === next?.query ? prev : next));
+    if (!next || next.start !== mention?.start) setMentionIndex(0);
+  };
+
+  const pickMention = (member: MemberConfig) => {
+    const el = textareaRef.current;
+    if (!mention || !el) return;
+    const end = mention.start + 1 + mention.query.length;
+    const inserted = `@${member.displayName} `;
+    const value = input.slice(0, mention.start) + inserted + input.slice(end).replace(/^ /, '');
+    setInput(value);
+    setMention(null);
+    requestAnimationFrame(() => {
+      const caret = mention.start + inserted.length;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  };
+
   const sendLabel =
     session.phase === 'idle'
       ? t('chat.send.start')
+      : directMode
+        ? t('chat.send.ask')
       : isTerminal
         ? t('chat.send.refine')
         : session.phase === 'paused'
@@ -802,7 +881,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               {t('chat.resume')}
             </button>
           )}
-          {(isRunning || session.phase === 'paused') && (
+          {(isRunning || isDirectReply || session.phase === 'paused') && (
             <button
               type="button"
               onClick={() => void stopSession(session.id, t('chat.stopReason.manual'))}
@@ -815,7 +894,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
         </div>
       </header>
 
-      {/* Main Scroll Canvas */}
+      {/* Main Scroll Canvas, with the timeline rail on its left edge */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <ChatTimeline
+        messages={session.messages}
+        scroller={scrollContainerRef}
+        onJump={() => { shouldAutoFollowRef.current = false; }}
+      />
       <div
         ref={scrollContainerRef}
         onScroll={handleMessagesScroll}
@@ -887,34 +972,14 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           ) : (
             <div>
-              {session.messages.map((msg) => (
-                <MessageRow key={msg.id} msg={msg} onPreviewImage={setLightboxImage} />
+              {session.messages.map((msg, index) => (
+                <React.Fragment key={msg.id}>
+                  <div {...{ [anchorAttribute]: msg.id }} aria-hidden="true" className="h-0" />
+                  <MessageRow msg={msg} onPreviewImage={setLightboxImage} />
+                  {/* The run's outcome sits right after the run; direct follow-up questions come below it */}
+                  {showCompletion && index === completionAnchor && completionCard}
+                </React.Fragment>
               ))}
-
-              {session.phase === 'completed' && (
-                <div className="mt-6 rounded-2xl bg-emerald-50/55 border border-emerald-200/75 shadow-[0_1px_2px_rgba(16,185,129,0.06)] p-4">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    {t('chat.completed.title')}
-                  </div>
-                  <p className="text-xs text-emerald-900/75 mt-1.5 leading-relaxed">
-                    {session.stopReason === 'consensus'
-                      ? usesGraph ? t('chat.completed.consensusGraph') : t('chat.completed.consensus')
-                      : session.stopReason === 'max_rounds'
-                        ? usesGraph ? t('chat.completed.limitGraph') : t('chat.completed.maxRounds')
-                        : session.stopReason === 'force_finalized'
-                          ? t('chat.completed.forceFinalized')
-                          : session.stopReason === 'workflow_completed'
-                            ? t('chat.completed.workflow')
-                            : session.stopReason || t('chat.completed.default')}
-                  </p>
-                  {session.finalSummary && (
-                    <p className="mt-2.5 pt-2.5 border-t border-emerald-200/65 text-xs text-zinc-600 leading-relaxed">
-                      {session.finalSummary}
-                    </p>
-                  )}
-                </div>
-              )}
 
               {session.phase === 'error' && session.error && (
                 <div className="mt-5 rounded-2xl bg-rose-50/85 border border-rose-200/80 p-4 text-xs text-rose-700">
@@ -926,6 +991,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
           <div ref={endRef} />
         </div>
+      </div>
       </div>
 
       {/* Floating Light Composer Dock */}
@@ -947,7 +1013,64 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           </div>
         )}
-        <div className="max-w-3xl mx-auto composer-dock rounded-2xl">
+        {showDirectHint && (
+          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex items-center gap-3 rounded-2xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-2.5">
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white text-sky-600 ring-1 ring-sky-200/80">
+              <MessageCircle className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-sky-950">{t('chat.directHint.title')}</div>
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-sky-900/80">{t('chat.directHint.body')}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void updateSession(session.id, { conversationMode: 'council' }).catch(() => {})}
+              className="btn-secondary shrink-0 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium cursor-pointer"
+            >
+              {t('chat.directHint.backToCouncil')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectHintDismissed(true)}
+              aria-label={t('common.dismiss')}
+              className="shrink-0 rounded-md p-1 text-sky-700/70 transition-colors hover:bg-sky-100 hover:text-sky-900 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+        <div className="relative max-w-3xl mx-auto composer-dock rounded-2xl">
+          {mentionOpen && (
+            <div
+              role="listbox"
+              aria-label={t('chat.mention.title')}
+              className="anim-pop-in surface-float absolute bottom-full left-3 z-30 mb-2 w-64 rounded-2xl p-1.5"
+            >
+              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-zinc-400">{t('chat.mention.title')}</div>
+              {mentionCandidates.map((m, idx) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === mentionIndex}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setMentionIndex(idx)}
+                  onClick={() => pickMention(m)}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                    idx === mentionIndex ? 'bg-zinc-100/80' : ''
+                  }`}
+                >
+                  <HarnessLogo harnessId={m.harnessId} size="xs" />
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-900">{m.displayName}</span>
+                  {m.id === session.moderatorId && (
+                    <span className="shrink-0 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200/70">
+                      {t('chat.mention.moderator')}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
           {showCriteria && (
             <div className="px-4 py-3 rounded-t-2xl border-b border-zinc-200/65 bg-[#FAFAFB] space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -1011,14 +1134,19 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
+              trackMention(e.target.value, e.target.selectionStart);
               e.target.style.height = 'auto';
               e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
             }}
+            onSelect={(e) => trackMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+            onBlur={() => setMention(null)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
               session.phase === 'idle'
                 ? t('chat.placeholder.idle')
+                : directMode
+                  ? t('chat.placeholder.direct')
                 : isTerminal
                   ? t('chat.placeholder.terminal')
                   : session.phase === 'paused'
@@ -1079,7 +1207,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <Target className={`w-3.5 h-3.5 shrink-0 ${showCriteria ? 'text-white/80' : 'text-zinc-400'}`} />
                 <span className="@max-[46rem]:hidden">{t('chat.criteria.short')}</span>
               </button>
-              <WorkflowPresetPicker session={session} disabled={isRunning} />
+              <WorkflowPresetPicker session={session} disabled={isRunning || isDirectReply} directAvailable={isTerminal} />
             </div>
 
             <div className="ml-auto flex items-center gap-2 shrink-0">
@@ -1101,11 +1229,21 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   {t('chat.customApiIncomplete')}
                 </span>
               )}
+              {directTarget && (
+                <span
+                  title={t('chat.direct.targetTitle', { name: directTarget.displayName })}
+                  className="inline-flex max-w-44 items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/80 py-0.5 pl-0.5 pr-2 text-[11px] font-medium text-sky-800 whitespace-nowrap"
+                >
+                  <HarnessLogo harnessId={directTarget.harnessId} size="xs" />
+                  <span className="truncate @max-[29rem]:hidden">{t('chat.direct.target', { name: directTarget.displayName })}</span>
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => void handleSend()}
                 disabled={
                   (!input.trim() && pendingAttachments.length === 0) ||
+                  isDirectReply ||
                   sending ||
                   stagingFiles ||
                   (session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi)))

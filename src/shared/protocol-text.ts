@@ -1,10 +1,11 @@
-import { CONTROL_BLOCK_FENCE, VOTE_BLOCK_FENCE } from './protocol';
+import { CONTROL_BLOCK_FENCE, FLOOR_BLOCK_FENCE, VOTE_BLOCK_FENCE } from './protocol';
 
 const MODERATOR_ACTIONS = ['CONTINUE', 'CALL_VOTE', 'ASK_USER', 'FINALIZE'];
 const VERDICTS = ['approve', 'request_changes', 'abstain'];
+const FENCES = [VOTE_BLOCK_FENCE, CONTROL_BLOCK_FENCE, FLOOR_BLOCK_FENCE].join('|');
 
 /** Protocol names a model sometimes echoes from its instructions ("fenced `parliament_vote` block:") */
-const PROTOCOL_MENTION = new RegExp(`${VOTE_BLOCK_FENCE}|${CONTROL_BLOCK_FENCE}`, 'i');
+const PROTOCOL_MENTION = new RegExp(FENCES, 'i');
 
 function isProtocolJson(candidate: string): boolean {
   try {
@@ -12,7 +13,8 @@ function isProtocolJson(candidate: string): boolean {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
     const isVote = typeof parsed.verdict === 'string' && VERDICTS.includes(parsed.verdict);
     const isControl = typeof parsed.action === 'string' && MODERATOR_ACTIONS.includes(parsed.action);
-    return isVote || isControl;
+    const isFloor = typeof parsed.speak === 'boolean';
+    return isVote || isControl || isFloor;
   } catch {
     return false;
   }
@@ -51,9 +53,10 @@ function dropDanglingTail(text: string): string {
  * Returns '' when the message was nothing but protocol.
  */
 export function stripProtocolBlocks(raw: string): string {
-  // 1. Explicit parliament_control / parliament_vote fenced blocks
+  // 1. Explicit protocol fenced blocks (vote / control / open-floor turn)
   let cleaned = raw
-    .replace(new RegExp(`\`\`\`(?:${CONTROL_BLOCK_FENCE}|${VOTE_BLOCK_FENCE})[\\s\\S]*?\`\`\``, 'gi'), '')
+    // The closing fence must start a line: a JSON string may itself contain ``` (e.g. a rewritten draft).
+    .replace(new RegExp(`\`\`\`(?:${FENCES})[\\s\\S]*?(?:\\n[ \\t]*\`\`\`|$)`, 'gi'), '')
     // 2. ```json or plain ``` fenced blocks whose payload is a protocol vote/control JSON
     .replace(/```(?:json)?\s*\n([\s\S]*?)```/gi, (match, inner: string) => (isProtocolJson(inner) ? '' : match))
     .trim();

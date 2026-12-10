@@ -45,6 +45,7 @@ export const IPC_CHANNELS = {
   WORKFLOW_DUPLICATE: 'parliaments:workflow:duplicate',
   DIALOG_SELECT_DIR: 'parliaments:dialog:select-dir',
   DIALOG_SELECT_FILES: 'parliaments:dialog:select-files',
+  DIALOG_SAVE_MARKDOWN: 'parliaments:dialog:save-markdown',
   ATTACHMENTS_STAGE: 'parliaments:attachments:stage',
   SHELL_OPEN_PATH: 'parliaments:shell:open-path',
   EVENT_STREAM: 'parliaments:event:stream',
@@ -105,6 +106,8 @@ export interface ParliamentsApi {
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
   selectDirectory(defaultPath?: string): Promise<string | null>;
+  /** Asks where to save and writes the Markdown there; resolves to the saved path, or null when cancelled */
+  saveMarkdown(fileName: string, markdown: string, directory?: string): Promise<string | null>;
   selectFiles(): Promise<AttachmentStageResult>;
   stageAttachments(items: AttachmentStageInput[]): Promise<AttachmentStageResult>;
   getFilePath(file: File): string;

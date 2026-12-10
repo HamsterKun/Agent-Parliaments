@@ -1,4 +1,6 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { IPC_CHANNELS, type I18nInit } from '../../shared/ipc';
 import { setLocale } from '../../shared/i18n';
 import type { HumanGateDecision, SaveWorkflowInput } from '../../shared/workflow';
@@ -145,6 +147,24 @@ export function registerIpcHandlers(
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
+  });
+
+  ipcMain.handle(IPC_CHANNELS.DIALOG_SAVE_MARKDOWN, async (_event, fileName: unknown, markdown: unknown, directory?: unknown) => {
+    if (typeof markdown !== 'string') throw new Error('Nothing to save');
+    // Keep the suggested name a plain file name: no folders, no characters Windows rejects
+    const base = (typeof fileName === 'string' ? fileName : '').replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+      || 'deliverable';
+    const name = /\.(md|markdown)$/i.test(base) ? base : `${base}.md`;
+    const folder = typeof directory === 'string' && directory.trim() ? directory : app.getPath('downloads');
+    const win = BrowserWindow.getFocusedWindow();
+    const options: Electron.SaveDialogOptions = {
+      defaultPath: path.join(folder, name),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    };
+    const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
+    await writeFile(result.filePath, markdown, 'utf8');
+    return result.filePath;
   });
 
   ipcMain.handle(IPC_CHANNELS.DIALOG_SELECT_FILES, async () => {

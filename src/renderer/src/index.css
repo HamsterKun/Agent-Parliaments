@@ -316,6 +316,13 @@ input[type="number"]::-webkit-inner-spin-button {
     0 10px 30px -18px rgba(15, 23, 42, 0.12);
 }
 
+/* While a panel divider is dragged: keep the resize cursor everywhere and stop text selection */
+body.is-resizing-x,
+body.is-resizing-x * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 .surface-card {
   background: #ffffff;
   box-shadow: var(--shadow-card);

@@ -3,7 +3,7 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  ChatAttachment, CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
+  ChatAttachment, CreateParliamentInput, DispatchPromptInput, FloorMarker, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
   ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
 } from '../../shared/types';
 import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
@@ -15,8 +15,11 @@ import type { WorkflowStore } from '../storage/workflow-store';
 import { parseMemberVote, parseModeratorDecision } from './parser';
 import { ensureDeliverableFromMessages, WorkflowRunner } from './workflow-runner';
 import {
-  blindDraftPrompt, collectSessionAttachments, critiquePrompt, finalizePrompt, moderatorPrompt, systemInstructions, votePrompt,
+  blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, moderatorPrompt,
+  systemInstructions, votePrompt,
 } from './prompts';
+import { findMentionedMember } from '../../shared/mentions';
+import { stripProtocolBlocks } from '../../shared/protocol-text';
 
 interface Pause {
   from: ParliamentPhase;
@@ -38,6 +41,8 @@ interface Run {
   pause?: Pause;
   cleanup?: Promise<void>;
   terminal?: Promise<void>;
+  /** A direct reply outside the council; when it ends the session returns to this phase */
+  direct?: { restore: ParliamentPhase };
 }
 
 const terminalPhases = new Set<ParliamentPhase>(['completed', 'stopped', 'error']);
@@ -62,6 +67,13 @@ export class ParliamentOrchestrator {
     private readonly workflowStore?: WorkflowStore,
   ) {
     for (const session of store.listSessions()) {
+      if (session.phase === 'direct_reply') {
+        // A direct reply cut short by a shutdown: the run it followed had already ended.
+        session.phase = session.finalSummary || session.deliverable ? 'completed' : 'stopped';
+        this.closeInterruptedMessages(session);
+        this.save(session);
+        continue;
+      }
       const preset = session.workflowSnapshot;
       if (!preset || this.isStandard(preset) || session.phase === 'idle' || terminalPhases.has(session.phase)) continue;
       session.pendingHumanGate = null;
@@ -220,7 +232,11 @@ export class ParliamentOrchestrator {
       }
     }
 
-    if (patch.workflowId !== undefined) session.workflowId = this.resolvePreset(patch.workflowId).id;
+    if (patch.workflowId !== undefined) {
+      session.workflowId = this.resolvePreset(patch.workflowId).id;
+      session.conversationMode = 'council';
+    }
+    if (patch.conversationMode !== undefined) session.conversationMode = patch.conversationMode;
     this.sync(session);
     return structuredClone(session);
   }
@@ -246,6 +262,8 @@ export class ParliamentOrchestrator {
       session.maxRounds = input.maxRounds;
     }
 
+    if (session.phase === 'direct_reply') throw new Error(t('error.session.directBusy'));
+
     const effectiveTopic =
       content || t('session.analyzeAttachments', { names: attachments!.map((att) => att.name).join(t('session.listSeparator')) });
 
@@ -264,6 +282,16 @@ export class ParliamentOrchestrator {
       this.addMessage(session, 'user', content, attachments);
       this.sync(session);
       return this.startSession(session.id);
+    }
+
+    // Case 2a: Direct chat after a run -> the moderator, or the member addressed with @Name, answers on its own
+    if (terminalPhases.has(session.phase) && session.conversationMode === 'direct' && !newWorkflow) {
+      const member = findMentionedMember(content, session.members)
+        ?? session.members.find(candidate => candidate.id === session.moderatorId) ?? session.members[0];
+      if (!member) throw new Error(t('error.session.membersBeforeRefine'));
+      this.validateMembersForRun({ ...session, members: [member] });
+      this.launchDirect(session, member, content, attachments);
+      return structuredClone(session);
     }
 
     // Case 2: Completed / Stopped / Error -> start a follow-up refinement wave on the same chamber!
@@ -320,7 +348,7 @@ export class ParliamentOrchestrator {
   async pauseSession(sessionId: string): Promise<ParliamentSession> {
     const session = this.requireSession(sessionId);
     const run = this.runs.get(sessionId);
-    if (run && !run.abort.signal.aborted && !run.pause && !terminalPhases.has(session.phase)) this.pause(run, false);
+    if (run && !run.direct && !run.abort.signal.aborted && !run.pause && !terminalPhases.has(session.phase)) this.pause(run, false);
     return structuredClone(session);
   }
 
@@ -439,6 +467,35 @@ export class ParliamentOrchestrator {
     this.sync(session);
   }
 
+  private launchDirect(session: ParliamentSession, member: MemberConfig, content: string, attachments?: ChatAttachment[]): void {
+    const restore = session.phase;
+    const run: Run = {
+      session, abort: new AbortController(), agents: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      messageOffset: session.messages.length, freshStandard: false, direct: { restore },
+    };
+    setMaxListeners(0, run.abort.signal);
+    this.runs.set(session.id, run);
+    session.currentNodeId = undefined;
+    session.currentNodeLabel = undefined;
+    this.setPhase(session, 'direct_reply');
+    // Recorded in the direct phase, so the chat can tell follow-up questions apart from the run they followed
+    this.addMessage(session, 'user', content, attachments);
+    this.sync(session);
+    const recent = session.messages
+      .filter(message => message.senderType !== 'system' && !message.error)
+      .map(message => ({ ...message, content: stripProtocolBlocks(message.content) }))
+      .filter(message => message.content.trim())
+      .slice(-DIRECT_REPLY_HISTORY);
+    run.work = this.turn(run, member, 'direct_reply', directReplyPrompt(session, member, recent))
+      .then(() => undefined, () => undefined)
+      .finally(async () => {
+        await this.releaseAgents(run);
+        if (this.runs.get(session.id) === run) this.runs.delete(session.id);
+        this.setPhase(session, restore);
+        this.sync(session);
+      });
+  }
+
   private pause(run: Run, waitingForUser: boolean): void {
     const { session } = run;
     let release!: () => void;
@@ -481,7 +538,14 @@ export class ParliamentOrchestrator {
         if (!session.messages.some(message => message.senderType === 'user')) this.addMessage(session, 'system', session.topic);
       },
       turn: (member, phase, prompt) => this.turn(run, member, phase, prompt),
-      vote: (members, prompt) => this.recordVotes(run, members, prompt),
+      vote: (members, prompt, kind) => this.recordVotes(run, members, prompt, kind),
+      annotate: (message, floor) => {
+        message.floor = floor;
+        this.save(session);
+        this.publish(session, { type: 'message_completed', sessionId: session.id, message });
+      },
+      floorMemo: (content, floor) => this.addMessage(session, 'system', content, undefined, floor),
+      resetContext: members => this.resetAgents(run, members),
       humanGate: node => this.waitForHumanGate(run, node),
       updateDeliverable: (markdown, memberId) => this.updateDeliverable(session, markdown, memberId),
     });
@@ -619,7 +683,7 @@ export class ParliamentOrchestrator {
     return votes.every(vote => vote.verdict === 'approve' && vote.blockingObjections.length === 0);
   }
 
-  private async recordVotes(run: Run, voters: MemberConfig[], prompt: string): Promise<MemberVote[]> {
+  private async recordVotes(run: Run, voters: MemberConfig[], prompt: string, kind?: MemberVote['kind']): Promise<MemberVote[]> {
     const { session } = run;
     session.votes = {};
     this.sync(session);
@@ -629,7 +693,7 @@ export class ParliamentOrchestrator {
       const payload = (message.error ? null : parseMemberVote(message.content)) ?? {
         verdict: 'abstain', summary: 'No valid structured vote was received.', blockingObjections: [],
       };
-      const vote: MemberVote = { ...payload, memberId: member.id, round: session.currentRound, updatedAt: Date.now() };
+      const vote: MemberVote = { ...payload, memberId: member.id, round: session.currentRound, updatedAt: Date.now(), ...(kind ? { kind } : {}) };
       message.vote = vote;
       session.votes[member.id] = vote;
       this.sync(session);
@@ -733,6 +797,17 @@ export class ParliamentOrchestrator {
     return message;
   }
 
+  /** Ends the given members' harness sessions; their next turn starts a fresh one from a self-contained prompt. */
+  private async resetAgents(run: Run, members: MemberConfig[]): Promise<void> {
+    const agents = members.flatMap(member => {
+      const agent = run.agents.get(member.id);
+      run.agents.delete(member.id);
+      run.sentAttachments.delete(member.id);
+      return agent ? [agent] : [];
+    });
+    await Promise.allSettled(agents.map(agent => agent.then(handle => handle.dispose())));
+  }
+
   private releaseAgents(run: Run): Promise<void> {
     if (run.cleanup) return run.cleanup;
     const agents = [...run.agents.values()];
@@ -747,6 +822,12 @@ export class ParliamentOrchestrator {
     const session = this.requireSession(sessionId);
     if (terminalPhases.has(session.phase)) return structuredClone(session);
     const run = this.runs.get(sessionId);
+    if (run?.direct) {
+      // Stopping a direct reply only interrupts the answer; the finished run it followed stays as it was.
+      run.abort.abort();
+      await run.work;
+      return structuredClone(session);
+    }
     const finish = () => {
       session.pendingHumanGate = null;
       if (finalize) {
@@ -791,18 +872,21 @@ export class ParliamentOrchestrator {
     senderType: 'system' | 'user',
     content: string,
     attachments?: ChatAttachment[],
-  ): void {
+    floor?: FloorMarker,
+  ): ParliamentMessage {
     const now = Date.now();
     const message: ParliamentMessage = {
       id: randomUUID(), sessionId: session.id, phase: session.phase, round: session.currentRound,
       nodeId: session.currentNodeId, nodeLabel: session.currentNodeLabel,
-      senderType, senderName: senderType === 'user' ? 'User' : 'Parliament', content, thinking: '',
+      senderType, senderName: senderType === 'user' ? 'User' : floor?.kind === 'memo' ? t('chat.floor.memo') : 'Parliament', content, thinking: '',
       toolEvents: [], attachments: attachments?.length ? attachments : undefined, streaming: false, createdAt: now, completedAt: now,
+      ...(floor ? { floor } : {}),
     };
     session.messages.push(message);
     this.save(session);
     this.publish(session, { type: 'message_started', sessionId: session.id, message });
     this.publish(session, { type: 'message_completed', sessionId: session.id, message });
+    return message;
   }
 
   private ensureDeliverable(session: ParliamentSession): void {
@@ -830,6 +914,9 @@ export class ParliamentOrchestrator {
     session.finalSummary = summary;
     session.stopReason = stopReason;
     session.completedAt = Date.now();
+    // The first delivery hands the chamber over to direct chat, so follow-up questions do not rerun the council.
+    // A mode the user has chosen before (including switching back to the council) is left alone.
+    session.conversationMode ??= 'direct';
     this.setPhase(session, 'completed', stopReason);
     this.publish(session, { type: 'session_completed', sessionId: session.id, summary, stopReason });
     this.sync(session);
