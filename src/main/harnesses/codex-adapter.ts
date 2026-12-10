@@ -2,6 +2,7 @@ import { readTokenUsage, usageSince, type TokenUsage } from '../../shared/usage'
 import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -35,13 +36,17 @@ export function existingExecutable(file: string | undefined): string | undefined
 }
 
 export function findOnPath(name: string, includeShims = false): string | undefined {
+  return executablesOnPath(name, includeShims).next().value;
+}
+
+function* executablesOnPath(name: string, includeShims = false): Generator<string, undefined> {
   const extensions = process.platform === 'win32' && !path.extname(name)
     ? (includeShims ? ['.exe', '.com', '.cmd', '.bat', ''] : ['.exe', '.com', ''])
     : [''];
   for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
     for (const extension of extensions) {
       const file = existingExecutable(path.join(dir.replace(/^"|"$/g, ''), name + extension));
-      if (file) return file;
+      if (file) yield file;
     }
   }
   return undefined;
@@ -105,28 +110,36 @@ export function asEffort(value: unknown): EffortLevel | undefined {
   return undefined;
 }
 
-async function findWindowsCodex(timeout: number): Promise<string | undefined> {
+async function* windowsCodexCandidates(timeout: number): AsyncGenerator<string> {
+  const { SystemRoot: systemRoot, ProgramW6432: nativeProgramFiles, ProgramFiles: programFiles } = process.env;
+  const systemPowerShell = systemRoot && path.isAbsolute(systemRoot)
+    ? existingExecutable(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) : undefined;
+  const query = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+    "Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -ExpandProperty InstallLocation";
   try {
-    const output = await runHarnessCommand({ file: 'powershell.exe', args: [] }, [
-      '-NoProfile', '-NonInteractive', '-Command', "(Get-AppxPackage -Name 'OpenAI.Codex').InstallLocation",
-    ], timeout);
-    for (const dir of output.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
+    const output = await runHarnessCommand({ file: systemPowerShell ?? 'powershell.exe', args: [] }, [
+      '-NoProfile', '-NonInteractive', '-Command', query,
+    ], Math.min(timeout, 5_000));
+    for (const dir of output.split(/\r?\n/).map(line => line.trim()).filter(dir => path.isAbsolute(dir))) {
       const binary = existingExecutable(path.join(dir, 'app', 'resources', 'codex.exe'));
-      if (binary) return binary;
+      if (binary) yield binary;
     }
   } catch {
     // AppX discovery may be unavailable for the current account.
   }
-  if (!process.env.ProgramFiles) return undefined;
-  const windowsApps = path.join(process.env.ProgramFiles, 'WindowsApps');
+  const programDir = nativeProgramFiles || programFiles;
+  if (!programDir) return;
+  const windowsApps = path.join(programDir, 'WindowsApps');
   try {
     const packages = readdirSync(windowsApps)
       .filter(entry => /^OpenAI\.Codex_/i.test(entry))
       .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-    return packages.map(dir => existingExecutable(path.join(windowsApps, dir, 'app', 'resources', 'codex.exe')))
-      .find(Boolean);
+    for (const dir of packages) {
+      const binary = existingExecutable(path.join(windowsApps, dir, 'app', 'resources', 'codex.exe'));
+      if (binary) yield binary;
+    }
   } catch {
-    return undefined;
+    // The current account may be unable to list WindowsApps.
   }
 }
 
@@ -141,22 +154,56 @@ function resolveCodexShim(file: string | undefined): string | undefined {
   return existingExecutable(path.join(path.dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
 }
 
-async function findCodex(timeout: number): Promise<string | undefined> {
-  const configured = process.env.CODEX_BINARY_PATH;
-  if (configured) {
-    const override = resolveCodexShim(existingExecutable(configured) ?? findOnPath(configured, true));
-    if (override) return override;
+function desktopCodexBinaries(directory: string): string[] {
+  let folders: string[];
+  try {
+    folders = readdirSync(directory, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map(entry => path.join(directory, entry.name));
+  } catch {
+    return [];
   }
-  if (process.platform === 'win32') {
-    const appx = await findWindowsCodex(timeout);
-    if (appx) return appx;
-    if (process.env.APPDATA) {
-      const npm = existingExecutable(path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
-      if (npm) return npm;
+  return [directory, ...folders].flatMap(folder => {
+    const binaryPath = path.join(folder, 'codex.exe');
+    try {
+      const stat = statSync(binaryPath);
+      return stat.isFile() ? [{ binaryPath, modified: stat.mtimeMs }] : [];
+    } catch {
+      return [];
     }
-    return resolveCodexShim(findOnPath('codex', true)) ?? findOnPath('codex');
+  }).sort((a, b) => b.modified - a.modified).map(candidate => candidate.binaryPath);
+}
+
+async function* codexCandidates(deadline: number, priority: (string | undefined)[]): AsyncGenerator<string | undefined> {
+  yield* priority;
+  if (process.platform !== 'win32') {
+    yield* executablesOnPath('codex');
+    return;
   }
-  return findOnPath('codex');
+
+  const { LOCALAPPDATA: local, APPDATA: roaming, CODEX_HOME: codexHome } = process.env;
+  if (local) {
+    yield existingExecutable(path.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+    yield* desktopCodexBinaries(path.join(local, 'OpenAI', 'Codex', 'bin'));
+    yield* desktopCodexBinaries(path.join(local, 'Packages', 'OpenAI.Codex_2p2nqsd0c76g0', 'LocalCache', 'Local', 'OpenAI', 'Codex', 'bin'));
+  }
+
+  const standalone = path.join(codexHome || path.join(homedir(), '.codex'), 'packages', 'standalone', 'current');
+  yield existingExecutable(path.join(standalone, 'bin', 'codex.exe'));
+  yield existingExecutable(path.join(standalone, 'codex.exe'));
+  if (roaming) yield existingExecutable(path.join(roaming, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+
+  const storePaths: string[] = [];
+  for (const file of executablesOnPath('codex', true)) {
+    const binary = resolveCodexShim(file);
+    if (!binary) continue;
+    if (/[\\/]WindowsApps[\\/]/i.test(binary)) storePaths.push(binary);
+    else yield binary;
+  }
+  // Store executables can be readable while Windows denies launching them from this app.
+  const remaining = deadline - Date.now();
+  if (remaining > 0) yield* windowsCodexCandidates(remaining);
+  yield* storePaths;
 }
 
 export function parseCodexModels(value: unknown): ModelInfo[] {
@@ -446,44 +493,76 @@ export class CodexAdapter implements HarnessAdapter {
   readonly id = 'codex';
   readonly name = 'OpenAI Codex';
   readonly shortName = 'Codex';
-  private binary?: Promise<string | undefined>;
+  private binary?: string;
   private readonly connections = new Set<CodexConnection>();
 
   constructor(private readonly managed?: ManagedHarnessLookup) {}
 
-  private findBinary(timeout = STARTUP_TIMEOUT, refresh = false): Promise<string | undefined> {
-    const installation = this.managed?.();
-    if (installation) return Promise.resolve(installation.binaryPath);
-    if (refresh || !this.binary) this.binary = findCodex(timeout);
-    return this.binary;
+  private async connect(cwd?: string, timeout = STARTUP_TIMEOUT, refresh = false): Promise<{ binaryPath: string; rpc: CodexConnection } | undefined> {
+    const deadline = Date.now() + timeout;
+    const configured = process.env.CODEX_BINARY_PATH;
+    const override = configured ? resolveCodexShim(existingExecutable(configured) ?? findOnPath(configured, true)) : undefined;
+    const priority = [this.managed?.()?.binaryPath, override, refresh ? undefined : this.binary];
+    const attempted = new Set<string>();
+    let launchError: Error | undefined;
+    for await (const binaryPath of codexCandidates(deadline, priority)) {
+      if (!binaryPath) continue;
+      const key = process.platform === 'win32' ? binaryPath.toLowerCase() : binaryPath;
+      if (attempted.has(key)) continue;
+      attempted.add(key);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+
+      let rpc: CodexConnection | undefined;
+      try {
+        rpc = new CodexConnection(binaryPath, cwd);
+        this.connections.add(rpc);
+        await rpc.initialize(remaining);
+        this.binary = binaryPath;
+        return { binaryPath, rpc };
+      } catch (error) {
+        if (rpc) await this.closeConnection(rpc).catch(() => {});
+        launchError ??= new Error(`${error instanceof Error ? error.message : String(error)} (${binaryPath})`);
+      }
+    }
+    if (launchError) throw launchError;
+    return undefined;
+  }
+
+  private async closeConnection(rpc: CodexConnection): Promise<void> {
+    try {
+      await rpc.dispose();
+    } finally {
+      this.connections.delete(rpc);
+    }
   }
 
   async checkAuth({ cwd }: { cwd: string }): Promise<HarnessAuthStatus> {
-    const binary = await this.findBinary(AUTH_TIMEOUT_MS, true);
-    if (!binary) return 'missing';
-    const rpc = new CodexConnection(binary, cwd);
-    this.connections.add(rpc);
+    const connection = await this.connect(cwd, AUTH_TIMEOUT_MS);
+    if (!connection) return 'missing';
+    const { rpc } = connection;
     try {
-      await rpc.initialize();
       const state = asRecord(await rpc.request('account/read', { refreshToken: false }));
       if (state.requiresOpenaiAuth === false || firstString(asRecord(state.account).type)) return 'ready';
       return state.requiresOpenaiAuth === true && state.account === null ? 'login-required' : 'unverified';
     } finally {
-      await rpc.dispose();
-      this.connections.delete(rpc);
+      await this.closeConnection(rpc);
     }
   }
 
   async probe(options?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<HarnessStatus> {
     const timeout = options?.timeoutMs ?? STARTUP_TIMEOUT;
-    const binaryPath = await this.findBinary(timeout, options?.forceRefresh);
-    const base = { id: this.id, name: this.name, shortName: this.shortName, binaryPath, checkedAt: Date.now() } as const;
-    if (!binaryPath) return { ...base, availability: 'missing', models: [], installHint: 'npm install -g @openai/codex' };
-
-    const rpc = new CodexConnection(binaryPath);
-    this.connections.add(rpc);
+    const base = { id: this.id, name: this.name, shortName: this.shortName, checkedAt: Date.now() } as const;
+    let connection;
     try {
-      await rpc.initialize(timeout);
+      connection = await this.connect(undefined, timeout, options?.forceRefresh);
+    } catch (error) {
+      return { ...base, availability: 'error', models: [], error: error instanceof Error ? error.message : String(error) };
+    }
+    if (!connection) return { ...base, availability: 'missing', models: [], installHint: 'npm install -g @openai/codex' };
+
+    const { rpc, binaryPath } = connection;
+    try {
       const deadline = Date.now() + timeout;
       const models: ModelInfo[] = [];
       const seen = new Set<string>();
@@ -498,22 +577,19 @@ export class CodexAdapter implements HarnessAdapter {
         if (cursor) seen.add(cursor);
       } while (cursor);
       if (!models.length) throw new Error('Codex model/list returned no supported models');
-      return { ...base, availability: 'ready', models };
+      return { ...base, binaryPath, availability: 'ready', models };
     } catch (error) {
-      return { ...base, availability: 'error', models: [], error: (error as Error).message };
+      return { ...base, binaryPath, availability: 'error', models: [], error: (error as Error).message };
     } finally {
-      await rpc.dispose();
-      this.connections.delete(rpc);
+      await this.closeConnection(rpc);
     }
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
-    const binary = await this.findBinary();
-    if (!binary) throw new Error('Codex executable not found');
-    const rpc = new CodexConnection(binary, config.cwd);
-    this.connections.add(rpc);
+    const connection = await this.connect(config.cwd);
+    if (!connection) throw new Error('Codex executable not found');
+    const { rpc } = connection;
     try {
-      await rpc.initialize();
       const response = asRecord(await rpc.request('thread/start', {
         cwd: config.cwd, model: config.modelId, sandbox: config.sandbox, approvalPolicy: 'never',
         config: { model_reasoning_effort: config.effort }, developerInstructions: config.systemInstructions,
@@ -522,8 +598,7 @@ export class CodexAdapter implements HarnessAdapter {
       if (!threadId) throw new Error('Codex thread/start returned no thread ID');
       return new CodexSession(rpc, threadId, config, () => this.connections.delete(rpc));
     } catch (error) {
-      await rpc.dispose();
-      this.connections.delete(rpc);
+      await this.closeConnection(rpc);
       throw error;
     }
   }

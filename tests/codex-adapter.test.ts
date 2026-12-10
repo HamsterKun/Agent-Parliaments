@@ -1,8 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCodexSandboxPolicy, CodexAdapter, parseCodexModels } from '../src/main/harnesses/codex-adapter';
+
+vi.mock('node:child_process', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+
+const realSpawn = (await vi.importActual<typeof import('node:child_process')>('node:child_process')).spawn;
 
 const server = String.raw`
 const fs = require('node:fs');
@@ -76,6 +84,7 @@ describe('Codex app-server adapter', () => {
 
   afterEach(async () => {
     await adapter.dispose();
+    vi.mocked(spawn).mockReset();
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -127,6 +136,40 @@ describe('Codex app-server adapter', () => {
       { jsonrpc: '2.0', method: 'initialized', params: {} },
       { method: 'model/list', params: {} }, { method: 'model/list', params: { cursor: 'next' } },
     ]);
+  });
+
+  it('tries an existing alternative after a launch denied by Windows', async () => {
+    const denied = path.join(dir, 'blocked-codex.exe');
+    writeFileSync(denied, 'Fixture for an executable Windows refuses to run');
+    const fallback = process.env.CODEX_BINARY_PATH;
+    adapter = new CodexAdapter(() => ({ binaryPath: denied }));
+    vi.mocked(spawn).mockImplementation((command, args, options) => {
+      if (command === denied) throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' });
+      return realSpawn(command, args, options);
+    });
+
+    await expect(adapter.probe()).resolves.toMatchObject({ availability: 'ready', binaryPath: fallback });
+    expect(spawn).toHaveBeenCalledWith(denied, ['app-server', '--stdio'], expect.anything());
+    vi.stubEnv('PARLIAMENT_CODEX_FIXTURE_ACCOUNT', JSON.stringify({ account: { type: 'apiKey' }, requiresOpenaiAuth: true }));
+    await expect(adapter.checkAuth({ cwd: dir })).resolves.toBe('ready');
+    const handle = await session();
+    await expect(handle.sendTurn('fallback')).resolves.toMatchObject({ text: 'No deltas' });
+  });
+
+  it.skipIf(process.platform !== 'win32')('automatically uses the desktop runtime already extracted to the user directory', async () => {
+    const entry = process.env.CODEX_BINARY_PATH!;
+    vi.stubEnv('CODEX_BINARY_PATH', undefined);
+    vi.stubEnv('LOCALAPPDATA', dir);
+    const folder = path.join(dir, 'OpenAI', 'Codex', 'bin', 'installed-runtime');
+    mkdirSync(folder, { recursive: true });
+    const localRuntime = path.join(folder, 'codex.exe');
+    writeFileSync(localRuntime, 'Fixture for the CLI shipped with Codex Desktop');
+    vi.mocked(spawn).mockImplementation((command, args, options) => command === localRuntime
+      ? realSpawn(process.execPath, [entry, ...args], options)
+      : realSpawn(command, args, options));
+
+    await expect(adapter.probe()).resolves.toMatchObject({ availability: 'ready', binaryPath: localRuntime });
+    expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it('returns a probe error when model/list is silent', async () => {
