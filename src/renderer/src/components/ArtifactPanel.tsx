@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -36,6 +36,7 @@ import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
+import { CHAT_MIN_WIDTH, INSPECTOR_MIN_WIDTH, PanelResizeHandle, useInspectorWidth } from './PanelResizeHandle';
 
 interface ArtifactPanelProps {
   session: ParliamentSession;
@@ -322,6 +323,8 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
 
 export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   useT();
+  const panelRef = useRef<HTMLElement>(null);
+  const { width: panelWidth, setWidth: setPanelWidth, commit: commitPanelWidth } = useInspectorWidth();
   const { harnesses, updateSession } = useParliamentStore();
 
   const [tab, setTab] = useState<'members' | 'deliverable'>('members');
@@ -465,7 +468,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   };
 
   return (
-    <aside className="w-[348px] xl:w-[392px] shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full">
+    <aside
+      ref={panelRef}
+      className={`inspector-panel relative shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full ${panelWidth === null ? 'w-[348px] xl:w-[392px]' : ''}`}
+      style={{ width: panelWidth ?? undefined, maxWidth: `calc(100% - ${CHAT_MIN_WIDTH}px)`, minWidth: INSPECTOR_MIN_WIDTH }}
+    >
+      <PanelResizeHandle panel={panelRef} width={panelWidth} onResize={setPanelWidth} onCommit={commitPanelWidth} />
       {/* Segmented Switcher */}
       <div className="px-4 h-12 border-b border-zinc-100/90 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="segmented flex items-center p-0.5 rounded-xl">

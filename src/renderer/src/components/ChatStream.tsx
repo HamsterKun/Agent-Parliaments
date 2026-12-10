@@ -4,7 +4,6 @@ import {
   ArrowUp,
   Ban,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Crown,
   FileCode2,
@@ -25,7 +24,6 @@ import {
   Sparkles,
   Square,
   Target,
-  Terminal,
   Upload,
   X,
 } from 'lucide-react';
@@ -42,6 +40,7 @@ import { useParliamentStore } from '../store/useParliamentStore';
 import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
 import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
+import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure';
 import { HarnessLogo } from './HarnessLogo';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
@@ -321,57 +320,15 @@ const MessageRow: React.FC<{
             </div>
           </div>
 
-          {/* Minimalist Thinking Disclosure Rail */}
-          {msg.thinking && (
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => setThinkingOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11.5px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
-              >
-                {thinkingOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-                <span>{isActivelyThinking ? t('chat.thinkingNow') : t('chat.thinkingProcess')}</span>
-                <span className="tabular-nums text-[10.5px] text-zinc-400">
-                  {t('chat.thinkingChars', { count: msg.thinking.length })}
-                </span>
-              </button>
-              {thinkingOpen && (
-                <div className="border-l-2 border-zinc-200/90 bg-zinc-50/75 rounded-r-lg pl-3.5 pr-3 py-2 text-[12px] leading-relaxed text-zinc-500 whitespace-pre-wrap max-h-60 overflow-y-auto">
-                  {msg.thinking}
-                </div>
+          {(msg.thinking || msg.toolEvents.length > 0) && (
+            <div className="flex flex-col items-start gap-1.5">
+              {msg.thinking && (
+                <ThinkingDisclosure thinking={msg.thinking} active={isActivelyThinking}
+                  open={thinkingOpen} onToggle={() => setThinkingOpen((v) => !v)} />
               )}
-            </div>
-          )}
-
-          {/* Compact Tool Activities */}
-          {msg.toolEvents.length > 0 && (
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => setToolsOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 -ml-1.5 px-1.5 py-0.5 rounded-md text-[11px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100/80 transition-colors cursor-pointer"
-              >
-                <Terminal className="w-3 h-3 text-zinc-400" />
-                <span>{t('chat.toolCalls', { count: msg.toolEvents.length })}</span>
-                {toolsOpen ? (
-                  <ChevronDown className="w-3 h-3" />
-                ) : (
-                  <ChevronRight className="w-3 h-3" />
-                )}
-              </button>
-              {toolsOpen && (
-                <div className="border-l-2 border-zinc-200/90 bg-zinc-50/75 rounded-r-lg pl-3 pr-3 py-2 space-y-1 max-h-40 overflow-y-auto">
-                  {msg.toolEvents.map((ev) => (
-                    <div key={ev.id} className="text-[11px] font-mono text-zinc-500 flex gap-2">
-                      <span className="text-zinc-700 uppercase shrink-0">[{ev.kind}]</span>
-                      <span className="break-all">{ev.text}</span>
-                    </div>
-                  ))}
-                </div>
+              {msg.toolEvents.length > 0 && (
+                <ToolActivityDisclosure events={msg.toolEvents} streaming={Boolean(msg.streaming)}
+                  open={toolsOpen} onToggle={() => setToolsOpen((v) => !v)} />
               )}
             </div>
           )}
