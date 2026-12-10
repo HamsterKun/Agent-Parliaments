@@ -61,6 +61,7 @@ export const IPC_CHANNELS = {
   UPDATE_INSTALL: 'parliaments:update:install',
   UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
   UPDATE_STATE: 'parliaments:update:state',
+  APP_OPEN_SESSION: 'parliaments:app:open-session',
 } as const;
 
 export interface I18nInit {
@@ -80,6 +81,8 @@ export interface ParliamentsApi {
   installUpdate(): Promise<UpdateState>;
   openReleasesPage(): Promise<void>;
   onUpdateState(listener: (state: UpdateState) => void): () => void;
+  /** The tray menu asks the window to show one of the running discussions */
+  onOpenSession(listener: (sessionId: string) => void): () => void;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;

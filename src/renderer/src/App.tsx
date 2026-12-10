@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, LoaderCircle, PanelRight, SlidersHorizontal, X } from 'lucide-react';
 import { useParliamentStore, useT } from './store/useParliamentStore';
+import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
 import { LanguageMenu } from './components/LanguageMenu';
 import { UpdateMenu } from './components/UpdateMenu';
@@ -26,8 +27,13 @@ export const App: React.FC = () => {
     setError,
     harnessDrawerOpen,
     setHarnessDrawerOpen,
+    harnesses,
   } = useParliamentStore();
   const t = useT();
+  // A CLI installing in the background keeps the Engines button spinning, even with the panel closed
+  const installingEngine = useInstallStore(state =>
+    Object.values(state.jobs).find(job => job?.state === 'running' || job?.state === 'cancelling'));
+  const installingPercent = installPercent(installingEngine?.progress);
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [newTitle, setNewTitle] = useState('');
@@ -39,6 +45,11 @@ export const App: React.FC = () => {
     void loadInitialData();
     return unsubscribe;
   }, [subscribeStream, loadInitialData]);
+
+  // The tray menu lists running discussions; picking one opens it here
+  useEffect(() => window.parliaments.onOpenSession(sessionId => {
+    void useParliamentStore.getState().selectSession(sessionId);
+  }), []);
 
   const activeSession = activeView === 'session' ? sessions.find((s) => s.id === activeSessionId) : undefined;
 
@@ -87,15 +98,20 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => setHarnessDrawerOpen(!harnessDrawerOpen)}
             aria-pressed={harnessDrawerOpen}
-            title={harnessDrawerOpen ? t('app.engines.collapse') : t('app.engines.open')}
+            title={installingEngine
+              ? t('app.engines.installing', { name: harnesses.find(h => h.id === installingEngine.id)?.name ?? installingEngine.id })
+              : harnessDrawerOpen ? t('app.engines.collapse') : t('app.engines.open')}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
               harnessDrawerOpen
                 ? 'bg-white text-zinc-950 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)]'
                 : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.045]'
             }`}
           >
-            <SlidersHorizontal className={`w-3.5 h-3.5 ${harnessDrawerOpen ? 'text-zinc-900' : 'text-zinc-500'}`} />
+            {installingEngine
+              ? <LoaderCircle className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+              : <SlidersHorizontal className={`w-3.5 h-3.5 ${harnessDrawerOpen ? 'text-zinc-900' : 'text-zinc-500'}`} />}
             <span>{t('app.engines')}</span>
+            {installingPercent !== undefined && <span className="kbd-meta text-[11px] text-zinc-400">{installingPercent}%</span>}
           </button>
           {activeSession && (
             <button

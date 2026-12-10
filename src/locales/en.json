@@ -626,6 +626,26 @@
     "update.releases": "Release notes",
     "update.install": "Download and restart",
     "update.restartNow": "Restart and install",
-    "update.check": "Check for updates"
+    "update.check": "Check for updates",
+    "install.backgroundNote": "The install runs in the background and its progress shows on the engine card, so you can keep working.",
+    "install.queued": "Waiting for the current install to finish…",
+    "install.installedNote": "Installed. Sign in to start using it.",
+    "install.failedTitle": "Install failed",
+    "install.retry": "Try again",
+    "app.engines.installing": "Installing {name} in the background",
+    "tray.show": "Show window",
+    "tray.runningHeader": "Discussions running ({count})",
+    "tray.noneRunning": "No discussions running",
+    "tray.untitled": "Untitled session",
+    "tray.more": "{count} more…",
+    "tray.quit": "Quit Agent Parliaments",
+    "tray.quitAnyway": "Quit anyway",
+    "tray.quitRunningTitle": "{count} discussions are still running. Quit anyway?",
+    "tray.quitRunningDetail": "Quitting interrupts them. Messages and deliverables so far are kept.",
+    "tray.tooltipRunning": "{count} discussions running",
+    "tray.hiddenHint": "Agent Parliaments is still running in the background, and running discussions continue. Click the tray icon to come back, or right-click it to quit.",
+    "tray.quitRunningTitle#one": "{count} discussion is still running. Quit anyway?",
+    "tray.quitRunningDetail#one": "Quitting interrupts it. Messages and deliverables so far are kept.",
+    "tray.tooltipRunning#one": "{count} discussion running"
   }
 }

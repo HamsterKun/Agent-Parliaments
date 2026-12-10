@@ -4,22 +4,17 @@ import {
   ArrowUp,
   Ban,
   CheckCircle2,
+  Check,
   ChevronRight,
   Crown,
-  FileCode2,
-  FileSpreadsheet,
   FilePenLine,
-  FileText,
-  Film,
   Flag,
   NotebookPen,
   FolderOpen,
   MessageCircle,
-  Image as ImageIcon,
   Paperclip,
   Pause,
   Play,
-  Presentation,
   Repeat,
   ShieldAlert,
   Sparkles,
@@ -46,6 +41,7 @@ import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure'
 import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { RunStats, TurnMeta } from './RunStats';
 import { HarnessLogo } from './HarnessLogo';
+import { FileTypeIcon } from './FileTypeIcon';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
@@ -92,19 +88,6 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-function docIconForExt(ext: string) {
-  if (ext === 'PPTX' || ext === 'PPT') return <Presentation className="w-4 h-4 text-orange-500" />;
-  if (ext === 'XLSX' || ext === 'XLS' || ext === 'CSV') {
-    return <FileSpreadsheet className="w-4 h-4 text-emerald-600" />;
-  }
-  if (['JSON', 'JSONL', 'HTML', 'HTM', 'XML', 'YAML', 'YML', 'TS', 'TSX', 'JS', 'JSX', 'PY'].includes(ext)) {
-    return <FileCode2 className="w-4 h-4 text-sky-600" />;
-  }
-  if (ext === 'PDF') return <FileText className="w-4 h-4 text-rose-600" />;
-  if (ext === 'DOCX' || ext === 'DOC') return <FileText className="w-4 h-4 text-blue-600" />;
-  return <FileText className="w-4 h-4 text-zinc-500" />;
-}
-
 const AttachmentCard: React.FC<{
   att: ChatAttachment;
   removable?: boolean;
@@ -148,32 +131,27 @@ const AttachmentCard: React.FC<{
 
   return (
     <div
-      className="group/att relative h-11 inline-flex items-center gap-2 max-w-[230px] rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_2px_6px_-2px_rgba(15,23,42,0.08)] px-2.5 transition-shadow"
+      className="group/att relative h-12 inline-flex items-center gap-2 max-w-[240px] rounded-xl surface-card hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_2px_6px_-2px_rgba(15,23,42,0.08)] px-2.5 transition-shadow"
     >
       <button
         type="button"
         onClick={() => void window.parliaments.openPath(att.path)}
         title={t('chat.attachment.openWithSystem', { name: att.name, path: att.path })}
-        className="flex items-center gap-2 min-w-0 h-full text-left cursor-pointer"
+        className="flex items-center gap-2.5 min-w-0 h-full text-left cursor-pointer"
       >
-        <div className="w-7 h-7 rounded-lg bg-zinc-100 inline-flex items-center justify-center shrink-0">
-          {att.kind === 'video' ? (
-            <Film className="w-4 h-4 text-violet-600 block" />
-          ) : att.kind === 'image' ? (
-            <ImageIcon className="w-4 h-4 text-blue-600 block" />
-          ) : (
-            docIconForExt(ext)
-          )}
-        </div>
-        <div className="min-w-0 flex flex-col justify-center gap-0.5 leading-none">
-          <div className="text-[11.5px] font-medium text-zinc-800 truncate leading-tight">
+        <FileTypeIcon ext={ext} kind={att.kind} className="h-[30px] w-[25px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.06)]" />
+        <div className="min-w-0 flex flex-col justify-center gap-[3px] leading-none">
+          <div className="text-[12px] font-medium text-zinc-800 truncate leading-tight">
             {att.name}
           </div>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 leading-tight">
-            <span>{ext}</span>
-            <span>·</span>
-            <span>{formatFileSize(att.size)}</span>
-            {att.extractedText && <span className="text-emerald-600 font-sans">{t('chat.attachment.parsed')}</span>}
+          <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-400 leading-tight">
+            <span className="kbd-meta">{formatFileSize(att.size)}</span>
+            {att.extractedText && (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-600/15">
+                <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                {t('chat.attachment.parsed')}
+              </span>
+            )}
           </div>
         </div>
       </button>
@@ -200,17 +178,9 @@ const MessageRowView: React.FC<{
   onPreviewImage: (att: ChatAttachment) => void;
 }> = ({ msg, onPreviewImage }) => {
   const t = useT();
-  const [thinkingOpen, setThinkingOpen] = useState(Boolean(msg.streaming && !msg.content));
+  // Reasoning stays folded, even while it streams: the pill's live dot and character count show progress
+  const [thinkingOpen, setThinkingOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-
-  const prevThinkingActive = useRef(Boolean(msg.streaming && msg.thinking && !msg.content));
-  useEffect(() => {
-    const active = Boolean(msg.streaming && msg.thinking && !msg.content);
-    if (active && !prevThinkingActive.current) {
-      setThinkingOpen(true);
-    }
-    prevThinkingActive.current = active;
-  }, [msg.streaming, msg.thinking, msg.content]);
 
   // Open floor: the memo that closes it, as a card (it is what flows on to the next stage)
   if (msg.floor?.kind === 'memo') {

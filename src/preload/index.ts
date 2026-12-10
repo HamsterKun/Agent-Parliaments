@@ -39,6 +39,11 @@ const api: ParliamentsApi = {
     ipcRenderer.on(IPC_CHANNELS.UPDATE_STATE, handler);
     return () => { ipcRenderer.off(IPC_CHANNELS.UPDATE_STATE, handler); };
   },
+  onOpenSession: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, sessionId: string) => listener(sessionId);
+    ipcRenderer.on(IPC_CHANNELS.APP_OPEN_SESSION, handler);
+    return () => { ipcRenderer.off(IPC_CHANNELS.APP_OPEN_SESSION, handler); };
+  },
   onHarnessInstallProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: HarnessInstallProgress) => listener(progress);
     ipcRenderer.on(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler);

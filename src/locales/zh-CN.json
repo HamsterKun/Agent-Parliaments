@@ -611,6 +611,23 @@
     "update.releases": "发布说明",
     "update.install": "下载并重启更新",
     "update.restartNow": "立即重启并安装",
-    "update.check": "检查更新"
+    "update.check": "检查更新",
+    "install.backgroundNote": "安装会在后台进行，进度显示在引擎卡片上，期间可以继续做别的事。",
+    "install.queued": "排队中，等待当前安装完成…",
+    "install.installedNote": "安装完成，登录后即可使用。",
+    "install.failedTitle": "安装失败",
+    "install.retry": "重试",
+    "app.engines.installing": "正在后台安装 {name}",
+    "tray.show": "显示主窗口",
+    "tray.runningHeader": "正在进行的讨论（{count}）",
+    "tray.noneRunning": "没有正在进行的讨论",
+    "tray.untitled": "未命名讨论组",
+    "tray.more": "还有 {count} 个…",
+    "tray.quit": "退出 Agent Parliaments",
+    "tray.quitAnyway": "仍然退出",
+    "tray.quitRunningTitle": "有 {count} 个讨论正在进行，确定要退出吗？",
+    "tray.quitRunningDetail": "退出会中断这些讨论，已经产生的发言和交付文档会保留。",
+    "tray.tooltipRunning": "{count} 个讨论进行中",
+    "tray.hiddenHint": "Agent Parliaments 仍在后台运行，正在进行的讨论不会中断。点击托盘图标即可回到窗口，右键可以退出。"
   }
 }

@@ -36,6 +36,7 @@ import { t } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
+import { SelectMenu } from './SelectMenu';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 import { memberUsage, usageTooltip } from './RunStats';
 import { formatTokenCount, type TokenUsage } from '@shared/usage';
@@ -284,27 +285,19 @@ const CustomApiEditor: React.FC<CustomApiEditorProps> = ({
                 className="w-full rounded-lg bg-zinc-50 border border-zinc-200 px-2.5 py-1 text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-400"
               />
             )}
-            <select
+            <SelectMenu
+              mono
               value={filteredModels.some((m) => m.id === modelId) ? modelId : ''}
-              onChange={(e) => {
-                const picked = e.target.value;
-                if (!picked) return;
+              onChange={(picked) => {
                 setModelId(picked);
                 void persistApi(baseUrl, apiKey, picked);
               }}
-              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs font-mono text-zinc-900 focus:outline-none focus:border-zinc-400"
-            >
-              <option value="">
-                {filteredModels.length > 0
-                  ? t('customApi.chooseModel', { count: filteredModels.length })
-                  : t('customApi.noMatch')}
-              </option>
-              {filteredModels.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.displayName}
-                </option>
-              ))}
-            </select>
+              placeholder={filteredModels.length > 0
+                ? t('customApi.chooseModel', { count: filteredModels.length })
+                : t('customApi.noMatch')}
+              disabled={filteredModels.length === 0}
+              options={filteredModels.map((opt) => ({ value: opt.id, label: opt.displayName }))}
+            />
           </div>
         )}
 
@@ -837,10 +830,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                               {t('artifact.member.harness')}
                             </label>
-                            <select
+                            <SelectMenu
+                              ariaLabel={t('artifact.member.harness')}
                               value={member.harnessId}
-                              onChange={(e) => {
-                                const nextId = e.target.value as HarnessId;
+                              onChange={(nextId) => {
                                 const nextHarness = getHarness(nextId);
                                 const def = defaultModelFor(nextHarness);
                                 const isDefaultName =
@@ -860,19 +853,13 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                       : undefined,
                                 });
                               }}
-                              className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-                            >
-                              {harnesses.map((opt) => (
-                                <option
-                                  key={opt.id}
-                                  value={opt.id}
-                                  disabled={opt.availability !== 'ready'}
-                                >
-                                  {opt.shortName}
-                                  {opt.availability !== 'ready' ? t('artifact.member.notReady') : ''}
-                                </option>
-                              ))}
-                            </select>
+                              options={harnesses.map((opt) => ({
+                                value: opt.id,
+                                label: opt.shortName,
+                                disabled: opt.availability !== 'ready',
+                                hint: opt.availability !== 'ready' ? t('artifact.member.notReady').trim() : undefined,
+                              }))}
+                            />
                           </div>
 
                           {!isCustomApi && (
@@ -880,10 +867,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                                 {t('common.model')}
                               </label>
-                              <select
+                              <SelectMenu
+                                ariaLabel={t('common.model')}
                                 value={member.modelId}
-                                onChange={(e) => {
-                                  const nextModelId = e.target.value;
+                                onChange={(nextModelId) => {
                                   const nextModel = harness?.models.find(
                                     (x) => x.id === nextModelId,
                                   );
@@ -895,14 +882,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                       member.effort,
                                   });
                                 }}
-                                className="w-full rounded-lg bg-white border border-zinc-200 px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-                              >
-                                {(harness?.models ?? []).map((opt) => (
-                                  <option key={opt.id} value={opt.id}>
-                                    {opt.displayName}
-                                  </option>
-                                ))}
-                              </select>
+                                options={(harness?.models ?? []).map((opt) => ({ value: opt.id, label: opt.displayName }))}
+                              />
                             </div>
                           )}
                         </div>

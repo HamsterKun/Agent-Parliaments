@@ -819,3 +819,22 @@ body.is-resizing-x {
 .markdown-body tbody tr:hover td {
   background: #fcfcfd;
 }
+
+/* Indeterminate progress (background CLI installs before the download size is known) */
+.progress-indeterminate {
+  width: 35%;
+  animation: ap-indeterminate 1.25s var(--ease-out) infinite;
+}
+
+@keyframes ap-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate {
+    width: 100%;
+    opacity: 0.35;
+    animation: none;
+  }
+}
