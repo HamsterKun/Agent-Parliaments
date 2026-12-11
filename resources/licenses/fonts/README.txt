@@ -7,6 +7,9 @@ Body text
   Inter              Latin (Chinese)  Inter-OFL.txt             (Fontsource, unmodified)
   BIZ UDMincho       Japanese         BIZUDMincho-OFL.txt       (Fontsource, unmodified)
 
+Code and counters
+  JetBrains Mono     Latin            JetBrainsMono-OFL.txt     (Fontsource, unmodified)
+
 Brand and display text
   Syne               Latin            Syne-OFL.txt              (Fontsource, unmodified)
   Kaushan Script     Latin            KaushanScript-OFL.txt     (Fontsource, unmodified)

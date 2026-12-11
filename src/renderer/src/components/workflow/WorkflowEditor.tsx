@@ -503,7 +503,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
               <div key={category}>
                 {paletteCollapsed
                   ? index > 0 && <div className="mx-auto mb-2.5 h-px w-6 bg-zinc-200/90" aria-hidden="true" />
-                  : <h2 className="mb-1.5 flex items-center gap-1.5 whitespace-nowrap px-1 text-[10.5px] font-semibold tracking-[0.02em] text-zinc-400">
+                  : <h2 className="mb-1.5 flex items-center gap-1.5 whitespace-nowrap px-1 text-[10.5px] font-medium tracking-[0.02em] text-zinc-500">
                       <span className={`h-1.5 w-1.5 rounded-full ${style.accent}`} />{style.title}
                     </h2>}
                 <div className={paletteCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1.5'}>
@@ -518,14 +518,14 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
                           event.dataTransfer.effectAllowed = 'copy';
                         }}
                         onClick={() => addNode(node.type)}
-                        className={`surface-card flex cursor-grab items-center rounded-xl text-left transition-all duration-150 enabled:hover:-translate-y-px enabled:hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_4px_12px_-6px_rgba(15,23,42,0.12)] active:cursor-grabbing disabled:cursor-default disabled:opacity-75 ${
+                        className={`surface-card flex cursor-grab items-center rounded-xl text-left transition-all duration-150 enabled:hover:-translate-y-px enabled:hover:shadow-[0_0_0_1px_rgba(15,23,42,0.12),0_4px_12px_-6px_rgba(15,23,42,0.12)] active:cursor-grabbing disabled:cursor-default ${
                           paletteCollapsed ? 'justify-center p-1.5' : 'w-full gap-2.5 p-2'
                         }`}>
                         <span className={`${workflowIconBadge} ${style.icon}`}><Icon size={14} /></span>
                         {!paletteCollapsed && <span className="min-w-0">
                           {/* Wrap to two lines rather than clip: the palette narrows below xl, and some languages run long */}
                           <span className="block line-clamp-2 break-words text-[12px] leading-snug font-medium text-zinc-900">{node.title}</span>
-                          <span className="block line-clamp-2 break-words text-[10px] leading-snug text-zinc-400" title={node.shortDesc}>{node.shortDesc}</span>
+                          <span className="mt-0.5 block line-clamp-2 break-words text-[10.5px] leading-snug text-zinc-600" title={node.shortDesc}>{node.shortDesc}</span>
                         </span>}
                       </button>
                     );

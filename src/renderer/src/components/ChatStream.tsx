@@ -47,6 +47,7 @@ import { CheckBadge } from './CodeChangesView';
 import { FileTypeIcon } from './FileTypeIcon';
 import { DockStack } from './DockStack';
 import { MarkdownView } from './MarkdownView';
+import { TerminalOutput } from './TerminalOutput';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
 import { findMentionedMember, mentionQueryAt } from '@shared/mentions';
 
@@ -252,9 +253,8 @@ const MessageRowView: React.FC<{
               <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
               {t('chat.check.output')}
             </summary>
-            <pre className="max-h-72 overflow-auto bg-zinc-950 px-3.5 py-2.5 text-[11px] leading-[1.55] text-zinc-200 font-mono whitespace-pre-wrap break-words">
-              {check.output || t('chat.check.noOutput')}
-            </pre>
+            <TerminalOutput command={check.command} output={check.output} exitCode={check.timedOut ? undefined : check.exitCode}
+              emptyLabel={t('chat.check.noOutput')} />
           </details>
         )}
       </div>
