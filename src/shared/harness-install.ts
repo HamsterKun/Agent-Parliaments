@@ -2,6 +2,22 @@ import type { HarnessId } from './types';
 
 export type InstallableHarnessId = Exclude<HarnessId, 'custom-api'>;
 
+/**
+ * CLIs the app can download and install itself on Windows. ZCode publishes no Windows CLI, so its install is a
+ * build of the official source that this app's releases carry (scripts/build-zcode-cli.mjs).
+ */
+export const ONE_CLICK_INSTALLABLE: readonly InstallableHarnessId[] = [
+  'antigravity', 'codex', 'claude', 'deepseek', 'workbuddy', 'qoder', 'qodercn', 'zcode',
+];
+
+/**
+ * Sign-in sites a CLI lets you choose, passed after its login command, preferred first for Chinese.
+ * ZCode: `zcode login bigmodel` (Zhipu BigModel, bigmodel.cn) or `zcode login zai` (Z.ai, international).
+ */
+export const LOGIN_SITES: Partial<Record<InstallableHarnessId, readonly string[]>> = {
+  zcode: ['bigmodel', 'zai'],
+};
+
 export type HarnessAuthStatus = 'ready' | 'login-required' | 'missing' | 'unverified';
 
 /** A check's status, optionally with the reason it was not ready (the CLI's or adapter's own message) */

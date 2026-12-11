@@ -106,6 +106,21 @@ const WorkBuddyMark: React.FC<{ className?: string }> = ({ className }) => {
   );
 };
 
+/** Qoder: a "Q" ring (a simple glyph, not the vendor's logo artwork) */
+const QoderMark: React.FC<{ className?: string; color?: string }> = ({ className, color = '#16A34A' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <circle cx="11.2" cy="11.2" r="6.4" stroke={color} strokeWidth="2.6" />
+    <path d="M15.4 15.4L19.4 19.4" stroke={color} strokeWidth="2.6" strokeLinecap="round" />
+  </svg>
+);
+
+/** ZCode: a "Z" stroke (a simple glyph, not the vendor's logo artwork) */
+const ZCodeMark: React.FC<{ className?: string }> = ({ className }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path d="M6.5 6.6H17.4L6.6 17.4H17.5" stroke="#2F5BEA" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 /** Custom OpenAI-compatible API endpoint mark */
 const CustomApiMark: React.FC<{ className?: string }> = ({ className }) => (
   <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
@@ -125,6 +140,9 @@ const CONTAINER_STYLE: Record<HarnessId, string> = {
   claude: 'bg-[#FFF9F6] border-[#F0D9CE] shadow-[0_1px_2px_rgba(217,119,87,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
   deepseek: 'bg-[#F5F8FF] border-[#D8E4FF] shadow-[0_1px_2px_rgba(77,107,254,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
   workbuddy: 'bg-[#F0FDF9] border-[#C5F1E2] shadow-[0_1px_2px_rgba(14,199,168,0.12),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  qoder: 'bg-[#F2FBF4] border-[#CBEBD3] shadow-[0_1px_2px_rgba(22,163,74,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  qodercn: 'bg-[#FFF5EE] border-[#FBD9C2] shadow-[0_1px_2px_rgba(234,88,12,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  zcode: 'bg-[#F3F6FF] border-[#D5DEFF] shadow-[0_1px_2px_rgba(47,91,234,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
   'custom-api': 'bg-teal-50/90 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
 };
 
@@ -145,6 +163,12 @@ export const HarnessLogo: React.FC<HarnessLogoProps> = ({
       <DeepSeekMark className={iconCls} />
     ) : harnessId === 'workbuddy' ? (
       <WorkBuddyMark className={iconCls} />
+    ) : harnessId === 'qoder' ? (
+      <QoderMark className={iconCls} />
+    ) : harnessId === 'qodercn' ? (
+      <QoderMark className={iconCls} color="#EA580C" />
+    ) : harnessId === 'zcode' ? (
+      <ZCodeMark className={iconCls} />
     ) : (
       <CustomApiMark className={iconCls} />
     );

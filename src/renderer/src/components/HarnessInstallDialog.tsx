@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Download, FolderOpen, LogIn, X } from 'lucide-react';
-import type { InstallableHarnessId } from '@shared/harness-install';
+import { LOGIN_SITES, type InstallableHarnessId } from '@shared/harness-install';
 import { HarnessLogo } from './HarnessLogo';
-import { useT } from '../store/useParliamentStore';
+import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { useInstallStore } from '../store/useInstallStore';
 
 const secondaryButton = 'btn-secondary inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
@@ -28,6 +28,10 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loginOpened, setLoginOpened] = useState(false);
+  const sites = LOGIN_SITES[engine.id];
+  const chinese = useParliamentStore(state => state.locale).startsWith('zh');
+  // Chinese UI defaults to the mainland site (listed first), other languages to the international one
+  const [site, setSite] = useState(sites ? (chinese ? sites[0] : sites[sites.length - 1]) : undefined);
 
   async function chooseDirectory() {
     try {
@@ -48,7 +52,7 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
     setError('');
     setBusy(true);
     try {
-      await window.parliaments.openHarnessLogin(engine.id);
+      await window.parliaments.openHarnessLogin(engine.id, site);
       setLoginOpened(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -113,13 +117,29 @@ export function HarnessInstallDialog({ engine, defaultDirectory, initialMode, on
                 <FolderOpen className="h-3.5 w-3.5 text-zinc-500" /> {t('common.browse')}
               </button>
             </div>
-            {(engine.id === 'deepseek' || engine.id === 'workbuddy') && (
+            {(engine.id === 'deepseek' || engine.id === 'workbuddy' || engine.id === 'qoder' || engine.id === 'qodercn') && (
               <p className="mt-2 text-xs text-zinc-500">{t('install.nodeNote')}</p>
             )}
+            {engine.id === 'zcode' && <p className="mt-2 text-xs text-zinc-500">{t('install.zcodeNote')}</p>}
             <p className="mt-2 text-xs text-zinc-500">{t('install.backgroundNote')}</p>
           </>
         ) : (
-          <p className="text-xs leading-relaxed text-zinc-600">{t(`install.loginInstructions.${engine.id}` as const)}</p>
+          <>
+            {sites && (
+              <fieldset className="mb-3" disabled={busy}>
+                <legend className="mb-1.5 text-xs font-medium text-zinc-700">{t('install.loginSite')}</legend>
+                <div className="grid gap-1.5">
+                  {sites.map(option => (
+                    <label key={option} className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 px-2.5 py-2 text-xs text-zinc-800 has-[:checked]:border-zinc-500 has-[:checked]:bg-zinc-50">
+                      <input type="radio" name="login-site" value={option} checked={site === option} onChange={() => setSite(option)} />
+                      {t(`install.loginSite.${engine.id}.${option}` as never)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <p className="text-xs leading-relaxed text-zinc-600">{t(`install.loginInstructions.${engine.id}` as const)}</p>
+          </>
         )}
 
         {error && <p role="alert" className="mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-rose-200/80 bg-rose-50/85 p-2.5 text-xs text-rose-800">{error}</p>}

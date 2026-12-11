@@ -165,13 +165,67 @@ function buildUserPayload(prompt: string, attachments: ChatAttachment[]): Record
   };
 }
 
-interface StreamJsonTurn {
+/** A turn's output so far; deltas win over the whole-message copies some CLIs also send */
+export interface StreamJsonAccumulator {
   result: TurnResult;
-  callbacks: TurnCallbacks;
   streamedText: boolean;
   streamedThinking: boolean;
   streamedTools: boolean;
+}
+
+interface StreamJsonTurn extends StreamJsonAccumulator {
+  callbacks: TurnCallbacks;
   finish: (error?: Error) => void;
+}
+
+export function newStreamJsonAccumulator(): StreamJsonAccumulator {
+  return { result: { text: '', thinking: '', toolEvents: [] }, streamedText: false, streamedThinking: false, streamedTools: false };
+}
+
+/**
+ * Folds one Claude-Code-style stream-json event into the turn (errors are left to the caller).
+ * Returns true when the event ends the turn.
+ */
+export function applyStreamJsonEvent(active: StreamJsonAccumulator, event: StreamJsonEvent, callbacks: TurnCallbacks): boolean {
+  if (event.text) {
+    active.streamedText = true;
+    active.result.text += event.text;
+    callbacks.onDelta?.(event.text);
+  }
+  if (event.thinking) {
+    active.streamedThinking = true;
+    active.result.thinking += event.thinking;
+    callbacks.onThinking?.(event.thinking);
+  }
+  if (event.tool) {
+    active.streamedTools = true;
+    const activity: ToolActivity = { ...event.tool, id: randomUUID(), timestamp: Date.now() };
+    active.result.toolEvents.push(activity);
+    callbacks.onToolActivity?.(activity);
+  }
+  if (event.assistantThinking && !active.streamedThinking) {
+    active.result.thinking += event.assistantThinking;
+    callbacks.onThinking?.(event.assistantThinking);
+  }
+  if (event.assistantTools && !active.streamedTools) {
+    for (const tool of event.assistantTools) {
+      const activity: ToolActivity = { ...tool, id: randomUUID(), timestamp: Date.now() };
+      active.result.toolEvents.push(activity);
+      callbacks.onToolActivity?.(activity);
+    }
+  }
+  if (event.assistantText && !active.streamedText) {
+    active.result.text += event.assistantText;
+    callbacks.onDelta?.(event.assistantText);
+  }
+  if (event.aborted) active.result.aborted = true;
+  if (event.usage) active.result.usage = event.usage;
+  if (!event.done) return false;
+  if (event.response !== undefined && !active.result.text) {
+    active.result.text = event.response;
+    callbacks.onDelta?.(event.response);
+  }
+  return true;
 }
 
 export class StreamJsonSession implements HarnessAgentSession {
@@ -268,52 +322,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       active.finish(this.diagnostic(event.error));
       return;
     }
-
-    if (event.text) {
-      active.streamedText = true;
-      active.result.text += event.text;
-      active.callbacks.onDelta?.(event.text);
-    }
-    if (event.thinking) {
-      active.streamedThinking = true;
-      active.result.thinking += event.thinking;
-      active.callbacks.onThinking?.(event.thinking);
-    }
-    if (event.tool) {
-      active.streamedTools = true;
-      const activity: ToolActivity = { ...event.tool, id: randomUUID(), timestamp: Date.now() };
-      active.result.toolEvents.push(activity);
-      active.callbacks.onToolActivity?.(activity);
-    }
-
-    if (event.assistantThinking && !active.streamedThinking) {
-      active.result.thinking += event.assistantThinking;
-      active.callbacks.onThinking?.(event.assistantThinking);
-    }
-    if (event.assistantTools && !active.streamedTools) {
-      for (const tool of event.assistantTools) {
-        const activity: ToolActivity = { ...tool, id: randomUUID(), timestamp: Date.now() };
-        active.result.toolEvents.push(activity);
-        active.callbacks.onToolActivity?.(activity);
-      }
-    }
-    if (event.assistantText && !active.streamedText) {
-      active.result.text += event.assistantText;
-      active.callbacks.onDelta?.(event.assistantText);
-    }
-
-    if (event.aborted) {
-      active.result.aborted = true;
-    }
-
-    if (event.usage) active.result.usage = event.usage;
-    if (event.done) {
-      if (event.response !== undefined && !active.result.text) {
-        active.result.text = event.response;
-        active.callbacks.onDelta?.(event.response);
-      }
-      active.finish();
-    }
+    if (applyStreamJsonEvent(active, event, active.callbacks)) active.finish();
   }
 
   async sendTurn(

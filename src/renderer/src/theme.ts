@@ -39,6 +39,24 @@ export const HARNESS_VISUAL: Record<HarnessId, HarnessVisual> = {
     dot: 'bg-[#0EC7A8]',
     pill: 'bg-[#F0FDF9] text-[#059669] border-[#C6F3E5]',
   },
+  qoder: {
+    get label() { return t('harness.qoder.name'); },
+    code: 'QDR',
+    dot: 'bg-[#16A34A]',
+    pill: 'bg-[#F2FBF4] text-[#15803D] border-[#CBEBD3]',
+  },
+  qodercn: {
+    get label() { return t('harness.qodercn.name'); },
+    code: 'QCN',
+    dot: 'bg-[#EA580C]',
+    pill: 'bg-[#FFF5EE] text-[#C2410C] border-[#FBD9C2]',
+  },
+  zcode: {
+    label: 'ZCode',
+    code: 'ZC',
+    dot: 'bg-[#2F5BEA]',
+    pill: 'bg-[#F3F6FF] text-[#2948C7] border-[#D5DEFF]',
+  },
   'custom-api': {
     get label() { return t('harness.customApi.name'); },
     code: 'API',

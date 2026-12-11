@@ -10,6 +10,8 @@ import type { ManagedHarness } from './harness-distributions';
 import type { HarnessAuthIssue, HarnessAuthResult, InstallableHarnessId } from '../../shared/harness-install';
 import type { HarnessAdapter } from './types';
 import { WorkBuddyAdapter } from './workbuddy-adapter';
+import { QODER_EDITIONS, QoderAdapter } from './qoder-adapter';
+import { ZCodeAdapter } from './zcode-adapter';
 
 export class HarnessAuthError extends Error {
   constructor(readonly issues: HarnessAuthIssue[]) {
@@ -32,6 +34,9 @@ export class HarnessRegistry {
       new ClaudeAdapter(() => managed?.('claude')),
       new DeepSeekAdapter(() => managed?.('deepseek')),
       new WorkBuddyAdapter(() => managed?.('workbuddy')),
+      new QoderAdapter(() => managed?.('qoder'), QODER_EDITIONS.qoder),
+      new QoderAdapter(() => managed?.('qodercn'), QODER_EDITIONS.qodercn),
+      new ZCodeAdapter(() => managed?.('zcode')),
       new CustomApiAdapter(),
     ];
     this.adapters = new Map(available.map(adapter => [adapter.id, adapter]));

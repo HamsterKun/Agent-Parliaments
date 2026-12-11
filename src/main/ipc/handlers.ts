@@ -102,9 +102,9 @@ export function registerIpcHandlers(
     return registry.refresh(id);
   });
   handle(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, (_event, id: InstallableHarnessId) => installer.cancel(id));
-  handle(IPC_CHANNELS.HARNESS_LOGIN, async (_event, id: InstallableHarnessId) => {
+  handle(IPC_CHANNELS.HARNESS_LOGIN, async (_event, id: InstallableHarnessId, site?: string) => {
     const binaryPath = installer.get(id)?.binaryPath ?? (await registry.getStatus(id)).binaryPath;
-    await installer.openLogin(id, binaryPath);
+    await installer.openLogin(id, binaryPath, site);
   });
 
   handle(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, async (_event, config: CustomApiConfig) => {

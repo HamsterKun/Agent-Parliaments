@@ -6,7 +6,7 @@
 
 **あなたの PC にいる AI エージェントを一つの円卓に集めましょう。議論し、互いにレビューし、投票して、全員が納得した答えを届けます。**
 
-Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · OpenAI 互換 API
+Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · Qoder 国際版 · Qoder 中国版 · ZCode · OpenAI 互換 API
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
@@ -103,6 +103,9 @@ Agent Parliaments では、エージェント同士が会議を開きます。�
 | **Claude Code** | ローカルの `claude` CLI を使用 |
 | **DeepSeek Harness** | DSH デスクトップアプリまたは `dsh` CLI を自動検出 |
 | **WorkBuddy** | `codebuddy` CLI を使用 |
+| **Qoder 国際版** | qoder.com アカウント。`qoder` CLI を使用。アプリからインストール可能 |
+| **Qoder 中国版** | qoder.cn アカウント（旧 Tongyi Lingma）。`qodercn` CLI を使用。アプリからインストール可能 |
+| **ZCode** | `zcode` CLI を使用。アプリからインストール可能。モデルは ZCode 側の設定に従う |
 | **カスタム API** | OpenAI 互換のモデルサービスなら何でも。URL とキーを入力するだけ |
 
 左下で各エージェントの準備状況を確認できます。「引擎」（エンジン）パネルでは、インストール場所と使えるモデルを確認でき、そのままログインもできます。**まだインストールしていないエージェントも、アプリ内からワンクリックで導入できます**。環境構築は不要です。
@@ -131,7 +134,7 @@ Agent Parliaments では、エージェント同士が会議を開きます。�
 
 <br>
 
-アプリ内のインストーラーは各社の公式配布元からダウンロードし、DeepSeek と WorkBuddy に必要な Node.js も自動で用意します。システム環境は変更しません。自分でインストールしたい場合は次のとおりです。
+アプリ内のインストーラーは各社の公式配布元からダウンロードし、DeepSeek、WorkBuddy、Qoder 国際版、Qoder 中国版に必要な Node.js も自動で用意します。システム環境は変更しません。自分でインストールしたい場合は次のとおりです。
 
 - **Codex**：Codex デスクトップアプリまたは `codex` CLI をインストールしてログインすれば、自動で検出されます。
 - **Antigravity**：PowerShell で次のコマンドを実行し、新しいターミナルで一度 `agy` を実行してログインします。
@@ -145,7 +148,19 @@ Agent Parliaments では、エージェント同士が会議を開きます。�
   ```
   API キーを使う場合は `CODEBUDDY_API_KEY` を設定します。中国サイトでは `CODEBUDDY_INTERNET_ENVIRONMENT=internal` も必要です。詳しくは[インストールガイド](https://www.codebuddy.cn/docs/cli/installation)と[認証の説明](https://www.codebuddy.cn/docs/cli/iam)をご覧ください。
 
-インストール後、エンジンパネルで「刷新」（更新）をクリックしてください。エージェントが一般的でない場所にある場合は、`CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH` などの環境変数で場所を指定できます。
+- **Qoder 国際版**：PowerShell で公式インストールスクリプトを実行してからログインします（`QODER_PERSONAL_ACCESS_TOKEN` を設定しても可）。
+  ```powershell
+  irm https://qoder.com/install.ps1 | iex
+  qoder login
+  ```
+- **Qoder 中国版**：中国本土のアカウント向けの版です。国際版とは別のアカウントで、トークンの環境変数は `QODERCN_PERSONAL_ACCESS_TOKEN`（qoder.cn/account/integrations で作成）です。詳しくは[公式ガイド](https://docs.qoder.cn/cli/installation)を参照してください。
+  ```powershell
+  irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex
+  qodercn login
+  ```
+- **ZCode**：公式の Windows 版 CLI はありません。アプリ内インストールは、[ZCode の公式ソース](https://github.com/zai-org/ZCode)（Apache-2.0）から私たちがビルドした単一ファイル版で、本プロジェクトの Releases で公開し、ダウンロード時に SHA-256 を検証します。ビルド方法は `scripts/build-zcode-cli.mjs` にあります。ZCode リポジトリの手順で自分でビルドすることもできます。その後 `zcode login` でログインします。モデルは ZCode 側の設定で選びます。
+
+インストール後、エンジンパネルで「刷新」（更新）をクリックしてください。エージェントが一般的でない場所にある場合は、`CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH`、`QODER_BINARY_PATH`、`QODERCN_BINARY_PATH`、`ZCODE_BINARY_PATH` などの環境変数で場所を指定できます。
 
 </details>
 

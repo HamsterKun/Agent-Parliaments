@@ -101,7 +101,7 @@ export interface ParliamentsApi {
   harnessInstallOptions(): Promise<HarnessInstallOptions>;
   installHarness(id: InstallableHarnessId, directory: string): Promise<HarnessStatus[]>;
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
-  openHarnessLogin(id: InstallableHarnessId): Promise<void>;
+  openHarnessLogin(id: InstallableHarnessId, site?: string): Promise<void>;
   onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
   listCustomApiModels(config: CustomApiConfig): Promise<CustomApiModelList>;
   testCustomApi(config: CustomApiConfig, modelId: string): Promise<CustomApiTestResult>;

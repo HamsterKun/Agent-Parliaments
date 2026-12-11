@@ -109,4 +109,43 @@ describe('managed harness installation', () => {
     expect(runInstallProcess).not.toHaveBeenCalled();
     expect(await readdir(destination)).toEqual([]);
   });
+
+  it("installs ZCode from this app's zcode-cli pre-release, checked against the asset's SHA-256", async () => {
+    const zip = 'zcode build archive';
+    const digest = createHash('sha256').update(zip).digest('hex');
+    const asset = (name: string) => ({ name, digest: `sha256:${digest}` });
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json([
+        { tag_name: 'v1.5.0', draft: false, assets: [asset('Agent-Parliaments-Setup-1.5.0.exe')] },
+        { tag_name: 'zcode-cli-v4.1.0', draft: true, assets: [asset('zcode-cli-windows-x64.zip')] },
+        { tag_name: 'zcode-cli-v4.0.0', draft: false, prerelease: true, assets: [asset('zcode-cli-windows-x64.zip')] },
+      ]))
+      .mockResolvedValueOnce(new Response(zip));
+    // Stands in for tar.exe unpacking the archive
+    vi.spyOn(HarnessDistributions.prototype as unknown as { extract: (archive: string, dir: string) => Promise<void> }, 'extract')
+      .mockImplementation(async (archive, dir) => {
+        await rm(archive);
+        await writeFile(path.join(dir, 'zcode.exe'), 'fixture', { mode: 0o755 });
+      });
+    const manager = new HarnessInstaller(settings, fetch);
+    await manager.install('zcode', destination, vi.fn());
+    expect(fetch.mock.calls[1][0]).toBe(
+      'https://github.com/HamsterKun/Agent-Parliaments/releases/download/zcode-cli-v4.0.0/zcode-cli-windows-x64.zip',
+    );
+    expect(manager.get('zcode')?.binaryPath).toMatch(/zcode\.exe$/);
+    expect(manager.get('zcode')?.nodePath).toBeUndefined();
+    await manager.dispose();
+  });
+
+  it('says so when no ZCode build has been published', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json([{ tag_name: 'v1.5.0', draft: false, assets: [] }]));
+    const manager = new HarnessInstaller(settings, fetch);
+    await expect(manager.install('zcode', destination, vi.fn())).rejects.toThrow('还没有可用的 ZCode CLI 构建');
+    await manager.dispose();
+  });
+
+  it('only passes the sign-in sites a CLI offers', async () => {
+    await expect(installer.openLogin('zcode', undefined, 'evil; calc')).rejects.toThrow();
+    await expect(installer.openLogin('codex', undefined, 'zai')).rejects.toThrow();
+  });
 });

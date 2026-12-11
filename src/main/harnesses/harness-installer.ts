@@ -3,16 +3,20 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from '../../shared/harness-install';
+import { LOGIN_SITES, type HarnessInstallOptions, type HarnessInstallProgress, type InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, spawnHarness } from './codex-adapter';
 import { t } from '../../shared/i18n';
 import {
-  AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES,
+  AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES, LOGIN_HARNESSES,
   loginShell, runInstallProcess, type DistributionFetch, type InstallUpdate, type ManagedHarness,
 } from './harness-distributions';
 
 function validateId(id: InstallableHarnessId): void {
   if (!INSTALLABLE_HARNESSES.includes(id)) throw new Error(t('install.notInstallable'));
+}
+
+function validateLoginId(id: InstallableHarnessId): void {
+  if (!LOGIN_HARNESSES.includes(id)) throw new Error(t('install.notInstallable'));
 }
 
 function escapePowerShell(value: string): string {
@@ -84,7 +88,7 @@ export class HarnessInstaller {
     let runtimeDir: string | undefined;
     try {
       let nodePath: string | undefined;
-      if (id === 'workbuddy' || id === 'deepseek') {
+      if (id === 'workbuddy' || id === 'deepseek' || id === 'qoder' || id === 'qodercn') {
         nodePath = Object.values(this.installations).map(entry => entry?.nodePath).find(file => Boolean(existingExecutable(file)));
         if (!nodePath) {
           runtimeDir = await mkdtemp(path.join(directory, 'node-24-'));
@@ -121,8 +125,10 @@ export class HarnessInstaller {
     if (this.active?.id === id) this.active.controller.abort(new Error(t('install.cancelled')));
   }
 
-  async openLogin(id: InstallableHarnessId, detectedPath?: string): Promise<void> {
-    validateId(id);
+  async openLogin(id: InstallableHarnessId, detectedPath?: string, site?: string): Promise<void> {
+    validateLoginId(id);
+    const sites = LOGIN_SITES[id];
+    if (site !== undefined && !sites?.includes(site)) throw new Error(t('install.notInstallable'));
     if (!distributionSupported()) throw new Error(t('install.loginUnsupported'));
     const installation = this.get(id) ?? this.detectedCli(detectedPath);
     if (!installation) throw new Error(t('install.cliNotInstalled'));
@@ -132,7 +138,8 @@ export class HarnessInstaller {
       ? existingExecutable(path.resolve(path.dirname(installation.binaryPath), '../../../../DeepSeek Harness.exe'))
       : undefined;
     const command = desktop ? { file: desktop, args: [] } : harnessCommandFor(installation);
-    const invoke = [command.file, ...command.args, ...(desktop ? [] : AUTH_ARGS[id])].map(escapePowerShell).join(' ');
+    const loginArgs = desktop ? [] : [...AUTH_ARGS[id], ...(site ? [site] : [])];
+    const invoke = [command.file, ...command.args, ...loginArgs].map(escapePowerShell).join(' ');
     const consoleScript = `& ${invoke}\nif ($LASTEXITCODE -ne 0) { Read-Host "Press Enter to close" }`;
     const encoded = Buffer.from(consoleScript, 'utf16le').toString('base64');
     const script = [

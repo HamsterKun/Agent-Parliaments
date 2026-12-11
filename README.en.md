@@ -6,7 +6,7 @@
 
 **Seat the AI agents on your computer at one round table. They discuss, review each other, vote, and hand you an answer they all agree on.**
 
-Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · any OpenAI-compatible API
+Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · Qoder · Qoder CN · ZCode · any OpenAI-compatible API
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
@@ -103,6 +103,9 @@ Supported agents:
 | **Claude Code** | Uses the local `claude` CLI |
 | **DeepSeek Harness** | Detects the DSH desktop app or the `dsh` CLI |
 | **WorkBuddy** | Uses the `codebuddy` CLI |
+| **Qoder** | International edition (qoder.com accounts), using the `qoder` CLI; installable from the app |
+| **Qoder CN** | China edition (qoder.cn accounts, formerly Tongyi Lingma), using the `qodercn` CLI; installable from the app |
+| **ZCode** | Uses the `zcode` CLI; installable from the app, with the model set in ZCode's own config |
 | **Custom API** | Any OpenAI-compatible model service; just enter the URL and key |
 
 The bottom-left corner shows which agents are ready. The Engines panel (引擎) shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
@@ -131,7 +134,7 @@ Installed copies check for new versions at launch and while running. When one is
 
 <br>
 
-The in-app installer downloads each agent from its official source and sets up the Node.js that DeepSeek and WorkBuddy need, without touching your system environment. If you prefer to install them yourself:
+The in-app installer downloads each agent from its official source and sets up the Node.js that DeepSeek, WorkBuddy, Qoder and Qoder CN need, without touching your system environment. If you prefer to install them yourself:
 
 - **Codex**: install the Codex desktop app or the `codex` CLI and sign in; the app finds it automatically.
 - **Antigravity**: run the command below in PowerShell, then run `agy` once in a new terminal to sign in.
@@ -145,7 +148,19 @@ The in-app installer downloads each agent from its official source and sets up t
   ```
   To use an API key, set `CODEBUDDY_API_KEY`. The China site also needs `CODEBUDDY_INTERNET_ENVIRONMENT=internal`. See the [installation guide](https://www.codebuddy.cn/docs/cli/installation) and [authentication docs](https://www.codebuddy.cn/docs/cli/iam).
 
-Then click 刷新 (refresh) in the Engines panel. If an agent lives somewhere unusual, point the app to it with environment variables such as `CODEX_BINARY_PATH`, `AGY_BINARY_PATH` or `CODEBUDDY_BINARY_PATH`.
+- **Qoder**: run the official install script in PowerShell, then sign in (or set `QODER_PERSONAL_ACCESS_TOKEN`).
+  ```powershell
+  irm https://qoder.com/install.ps1 | iex
+  qoder login
+  ```
+- **Qoder CN**: the edition for mainland-China accounts. Its accounts are separate from the international ones, and its token variable is `QODERCN_PERSONAL_ACCESS_TOKEN` (create one at qoder.cn/account/integrations). See the [official guide](https://docs.qoder.cn/cli/installation).
+  ```powershell
+  irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex
+  qodercn login
+  ```
+- **ZCode**: there is no official Windows CLI. The in-app install is a single-file build we make from the [official ZCode source](https://github.com/zai-org/ZCode) (Apache-2.0), published in this project's Releases and checked against its SHA-256 when downloaded; `scripts/build-zcode-cli.mjs` shows how it is built. You can also build it yourself as the ZCode repository describes. Then sign in with `zcode login`. The model is chosen in ZCode's own config.
+
+Then click 刷新 (refresh) in the Engines panel. If an agent lives somewhere unusual, point the app to it with environment variables such as `CODEX_BINARY_PATH`, `AGY_BINARY_PATH`, `CODEBUDDY_BINARY_PATH`, `QODER_BINARY_PATH`, `QODERCN_BINARY_PATH` or `ZCODE_BINARY_PATH`.
 
 </details>
 
