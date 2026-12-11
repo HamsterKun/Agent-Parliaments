@@ -13,11 +13,13 @@ import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
 import type { ParliamentStore } from '../storage/store';
 import type { WorkflowStore } from '../storage/workflow-store';
-import { hasCompleteProtocolBlock, parseMemberVote, parseModeratorDecision } from './parser';
+import { hasCompleteProtocolBlock, hasProtocolBlock, parseMemberVote, parseModeratorDecision } from './parser';
+import { groupToolEvents } from '../../shared/tool-activity';
+import { addUsage } from '../../shared/usage';
 import { ensureDeliverableFromMessages, WorkflowRunner } from './workflow-runner';
 import {
   blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, moderatorPrompt,
-  systemInstructions, votePrompt,
+  systemInstructions, votePrompt, PROTOCOL_FENCE, protocolRepairPrompt, type ProtocolKind,
 } from './prompts';
 import { findMentionedMember } from '../../shared/mentions';
 import { stripProtocolBlocks } from '../../shared/protocol-text';
@@ -66,6 +68,11 @@ function agentSignature(member: MemberConfig): string {
 export const TURN_SETTLE_MS = 15_000;
 /** A turn with no output of any kind (text, thinking or tool activity) for this long is treated as stalled. */
 export const TURN_STALL_MS = 5 * 60_000;
+/**
+ * A reply that has written text, has no tool still running, and has gone silent this long is taken as finished
+ * even without its protocol block (the block is then asked for), rather than waiting out TURN_STALL_MS.
+ */
+export const TURN_UNFINISHED_MS = 90_000;
 
 function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -79,7 +86,7 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 export class ParliamentOrchestrator {
   private readonly runs = new Map<string, Run>();
   /** How long a quiet turn is given before it is accepted (complete block) or abandoned (no output at all). */
-  readonly timing = { settleMs: TURN_SETTLE_MS, stallMs: TURN_STALL_MS };
+  readonly timing = { settleMs: TURN_SETTLE_MS, stallMs: TURN_STALL_MS, unfinishedMs: TURN_UNFINISHED_MS };
 
   constructor(
     private readonly registry: HarnessRegistry,
@@ -599,7 +606,7 @@ export class ParliamentOrchestrator {
       brief: () => {
         if (!session.messages.some(message => message.senderType === 'user')) this.addMessage(session, 'system', session.topic);
       },
-      turn: (member, phase, prompt) => this.turn(run, member, phase, prompt),
+      turn: (member, phase, prompt, protocol) => this.turn(run, member, phase, prompt, protocol),
       vote: (members, prompt, kind) => this.recordVotes(run, members, prompt, kind),
       annotate: (message, floor) => {
         message.floor = floor;
@@ -692,7 +699,7 @@ export class ParliamentOrchestrator {
           this.setPhase(session, 'finalizing');
           let summary = decision.finalReason?.trim() || decision.summary;
           if (decision.action === 'CALL_VOTE') {
-            const message = await this.turn(run, this.seats(session).moderator, 'finalizing', finalizePrompt(session));
+            const message = await this.turn(run, this.seats(session).moderator, 'finalizing', finalizePrompt(session), 'control');
             const signoff = message.error ? null : parseModeratorDecision(message.content);
             if (signoff?.action === 'FINALIZE') summary = signoff.finalReason?.trim() || signoff.summary;
           }
@@ -728,7 +735,7 @@ export class ParliamentOrchestrator {
       const revision = run.userRevision;
       const feedback = session.messages.filter(message => message.senderType === 'agent' && !message.isModerator
         && (message.phase === 'blind_draft' || message.round === session.currentRound));
-      const message = await this.turn(run, moderator, 'critique_refine', moderatorPrompt(session, feedback, afterUserReply));
+      const message = await this.turn(run, moderator, 'critique_refine', moderatorPrompt(session, feedback, afterUserReply), 'control');
       await this.checkpoint(run);
       const decision = (message.error ? null : parseModeratorDecision(message.content)) ?? {
         action: 'CONTINUE', summary: 'No valid moderator control block was received.', nextSpeakers: [],
@@ -757,7 +764,7 @@ export class ParliamentOrchestrator {
     session.votes = {};
     this.sync(session);
     const votes = await Promise.all(voters.map(async (member): Promise<MemberVote | undefined> => {
-      const message = await this.turn(run, member, 'consensus_gate', prompt);
+      const message = await this.turn(run, member, 'consensus_gate', prompt, 'vote');
       run.abort.signal.throwIfAborted();
       if (vacatedTurns.has(message)) return undefined;
       const payload = (message.error ? null : parseMemberVote(message.content)) ?? {
@@ -822,7 +829,7 @@ export class ParliamentOrchestrator {
     return pending;
   }
 
-  private async turn(run: Run, seat: MemberConfig, phase: ParliamentPhase, prompt: string): Promise<ParliamentMessage> {
+  private async turn(run: Run, seat: MemberConfig, phase: ParliamentPhase, prompt: string, protocol?: ProtocolKind): Promise<ParliamentMessage> {
     await this.checkpoint(run);
     const { session } = run;
     // Seats can change while paused: a removed member does not speak, an edited one speaks as edited
@@ -849,22 +856,86 @@ export class ParliamentOrchestrator {
     this.save(session);
     this.publish(session, { type: 'message_started', sessionId: session.id, message });
 
-    let agent: Promise<HarnessAgentSession> | undefined;
+    const allAttachments = collectSessionAttachments(session);
+    const sentSet = run.sentAttachments.get(member.id) ?? new Set<string>();
+    const unsentAttachments = allAttachments.filter(att => !sentSet.has(att.id));
+    try {
+      await this.agentReply(run, member, message, prompt, unsentAttachments, false);
+      for (const att of unsentAttachments) sentSet.add(att.id);
+      run.sentAttachments.set(member.id, sentSet);
+
+      // A convergent turn that ended without its block (forgotten in a long or compacted context): ask for the block
+      // alone, right away, rather than recording an abstention or a bare CONTINUE.
+      if (protocol && !signal.aborted && !hasProtocolBlock(protocol, message.content)) {
+        const fence = PROTOCOL_FENCE[protocol];
+        logger.warn('turn', `${member.displayName} ended without its ${fence} block; asking for it`, { session: session.id, phase });
+        try {
+          await this.agentReply(run, member, message, protocolRepairPrompt(protocol, prompt, message.content), [], true);
+          if (!hasProtocolBlock(protocol, message.content)) {
+            logger.warn('turn', `${member.displayName} still sent no ${fence} block after being asked`, { session: session.id, phase });
+          }
+        } catch (error) {
+          // The reply itself stands; only the follow-up failed
+          if (signal.aborted) throw error;
+          logger.warn('turn', `Asking ${member.displayName} for the ${fence} block failed`, error);
+        }
+      }
+    } catch (error) {
+      message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
+      if (!signal.aborted) {
+        logger.error('turn', `${member.displayName} (${member.harnessId} / ${member.modelId || 'default model'}) failed in "${session.title}"`, {
+          session: session.id, node: session.currentNodeLabel ?? phase, round: session.currentRound, error: message.error,
+        });
+      }
+    } finally {
+      message.streaming = false;
+      message.completedAt = Date.now();
+      this.save(session);
+      this.publish(session, { type: 'message_completed', sessionId: session.id, message });
+    }
+    return message;
+  }
+
+  /**
+   * Runs one prompt on the member's CLI session and streams it into the message (after what it already holds when
+   * `append`, as for a block requested after the reply).
+   *
+   * Quiet watchdog: every bit of output re-arms it. While the agent is silent it settles the reply as done when:
+   * - a complete protocol block has been written (TURN_SETTLE_MS): some CLIs never report the end of a turn;
+   * - text has been written, no tool is still running, and nothing more has come for TURN_UNFINISHED_MS: the reply
+   *   is over, just without its block (the follow-up asks for it) instead of waiting out the stall limit;
+   * and gives up once there has been no output at all for TURN_STALL_MS.
+   */
+  private async agentReply(
+    run: Run, member: MemberConfig, message: ParliamentMessage, prompt: string, attachments: ChatAttachment[], append: boolean,
+  ): Promise<void> {
+    const { session } = run;
+    const signal = run.abort.signal;
     const streaming = () => message.streaming && !signal.aborted;
-    // Quiet watchdog: every bit of output re-arms it. When it fires, a reply that already holds a complete
-    // protocol block is accepted as it is; a turn that has produced nothing for TURN_STALL_MS is given up on.
+    const base = append && message.content ? `${message.content}\n\n` : '';
+    const baseThinking = append ? message.thinking : '';
+    const baseTools = append ? message.toolEvents : [];
+    if (base) {
+      message.content = base;
+      this.publish(session, { type: 'message_delta', sessionId: session.id, messageId: message.id, delta: '\n\n' });
+    }
+
     let lastActivity = Date.now();
     let quietTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTurn!: (outcome: 'settled' | Error) => void;
     const watchdog = new Promise<'settled'>((resolve, reject) => {
       settleTurn = outcome => (outcome instanceof Error ? reject(outcome) : resolve(outcome));
     });
+    const toolRunning = () => groupToolEvents(message.toolEvents.slice(baseTools.length)).some(run => run.state === 'running');
     const checkQuiet = () => {
+      const quiet = Date.now() - lastActivity;
       if (hasCompleteProtocolBlock(message.content)) settleTurn('settled');
-      else if (Date.now() - lastActivity >= this.timing.stallMs) {
+      else if (quiet >= this.timing.stallMs) {
         settleTurn(new Error(t('error.turn.stalled', {
           name: member.displayName, minutes: Math.max(1, Math.round(this.timing.stallMs / 60_000)),
         })));
+      } else if (quiet >= this.timing.unfinishedMs && message.content.slice(base.length).trim() && !toolRunning()) {
+        settleTurn('settled');
       } else armQuiet();
     };
     const armQuiet = () => {
@@ -875,9 +946,8 @@ export class ParliamentOrchestrator {
       lastActivity = Date.now();
       armQuiet();
     };
-    const allAttachments = collectSessionAttachments(session);
-    const sentSet = run.sentAttachments.get(member.id) ?? new Set<string>();
-    const unsentAttachments = allAttachments.filter(att => !sentSet.has(att.id));
+
+    let agent: Promise<HarnessAgentSession> | undefined;
     try {
       signal.throwIfAborted();
       agent = this.getAgent(run, member);
@@ -902,41 +972,32 @@ export class ParliamentOrchestrator {
             message.toolEvents.push(activity);
             this.publish(session, { type: 'tool_activity', sessionId: session.id, messageId: message.id, activity });
           },
-        }, signal, unsentAttachments);
+          onActivity: () => {
+            if (streaming()) touch();
+          },
+        }, signal, attachments);
       });
       // The harness may still settle after the watchdog has; that late outcome is not wanted.
       operation.catch(() => undefined);
       armQuiet();
       const result = await withAbort(Promise.race([operation, watchdog]), signal);
-      for (const att of unsentAttachments) sentSet.add(att.id);
-      run.sentAttachments.set(member.id, sentSet);
       if (result === 'settled') {
         // The CLI never closed its turn: drop that session so the member's next turn starts on a clean one.
         // Prompts are self-contained, so nothing the member needs is lost.
         await this.dropAgent(run, member, agent);
       } else {
-        message.content = result.text || message.content;
-        message.thinking = result.thinking || message.thinking;
-        if (result.toolEvents.length) message.toolEvents = result.toolEvents;
-        if (result.usage) message.usage = result.usage;
+        if (result.text) message.content = base + result.text;
+        if (result.thinking) message.thinking = baseThinking + result.thinking;
+        if (result.toolEvents.length) message.toolEvents = [...baseTools, ...result.toolEvents];
+        if (result.usage) message.usage = append ? addUsage(message.usage, result.usage) : result.usage;
         if (result.aborted) throw new Error('Turn interrupted');
       }
     } catch (error) {
-      message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
-      if (!signal.aborted) {
-        logger.error('turn', `${member.displayName} (${member.harnessId} / ${member.modelId || 'default model'}) failed in "${session.title}"`, {
-          session: session.id, node: session.currentNodeLabel ?? phase, round: session.currentRound, error: message.error,
-        });
-      }
       if (!signal.aborted && agent) await this.dropAgent(run, member, agent);
+      throw error;
     } finally {
       clearTimeout(quietTimer);
-      message.streaming = false;
-      message.completedAt = Date.now();
-      this.save(session);
-      this.publish(session, { type: 'message_completed', sessionId: session.id, message });
     }
-    return message;
   }
 
   /** Closes one member's harness session after a failed or unfinished turn, if it is still the member's current one. */

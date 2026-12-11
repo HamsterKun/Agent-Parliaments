@@ -80,3 +80,10 @@ export function parseMemberVote(text: string) {
 export function hasCompleteProtocolBlock(text: string): boolean {
   return parseMemberVote(text) !== null || parseModeratorDecision(text) !== null || parseFloorTurn(text) !== null;
 }
+
+/** Whether the reply holds the specific block its task asked for */
+export function hasProtocolBlock(kind: 'vote' | 'control' | 'floor', text: string): boolean {
+  if (kind === 'vote') return parseMemberVote(text) !== null;
+  if (kind === 'control') return parseModeratorDecision(text) !== null;
+  return parseFloorTurn(text) !== null;
+}

@@ -9,14 +9,15 @@ import { parseFloorTurn, parseModeratorDecision } from './parser';
 import { t } from '../../shared/i18n';
 import {
   advanceVotePrompt, blindDraftStagePrompt, customStagePrompt, freeDiscussionPrompt, type OpenFloorState, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
-  finalizeStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt,
+  finalizeStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt, type ProtocolKind,
 } from './prompts';
 
 interface WorkflowExecution {
   checkpoint(): Promise<void>;
   enter(node: WorkflowNode, phase?: ParliamentPhase): void;
   brief(): void;
-  turn(member: MemberConfig, phase: ParliamentPhase, prompt: string): Promise<ParliamentMessage>;
+  /** `protocol`: the block this turn must end with; a reply without it is asked for the block once */
+  turn(member: MemberConfig, phase: ParliamentPhase, prompt: string, protocol?: ProtocolKind): Promise<ParliamentMessage>;
   vote(members: MemberConfig[], prompt: string, kind?: MemberVote['kind']): Promise<MemberVote[]>;
   /** Attach open-floor bookkeeping to a finished message and republish it */
   annotate(message: ParliamentMessage, floor: FloorMarker): void;
@@ -141,11 +142,11 @@ export class WorkflowRunner {
     }
   }
 
-  private async speak(members: MemberConfig[], phase: ParliamentPhase, prompt: string, sequential: boolean): Promise<ParliamentMessage[]> {
+  private async speak(members: MemberConfig[], phase: ParliamentPhase, prompt: string, sequential: boolean, protocol?: ProtocolKind): Promise<ParliamentMessage[]> {
     const { execution } = this;
-    if (!sequential) return this.spoken(await Promise.all(members.map(member => execution.turn(member, phase, prompt))));
+    if (!sequential) return this.spoken(await Promise.all(members.map(member => execution.turn(member, phase, prompt, protocol))));
     const messages: ParliamentMessage[] = [];
-    for (const member of members) messages.push(await execution.turn(member, phase, prompt));
+    for (const member of members) messages.push(await execution.turn(member, phase, prompt, protocol));
     return this.spoken(messages);
   }
 
@@ -169,9 +170,11 @@ export class WorkflowRunner {
       case 'adversarial_debate':
         return this.debate(node, custom);
       case 'custom_stage':
-        return this.speak(this.participants(node), 'critique_refine', customStagePrompt(session, last, node), sequential);
+        return this.speak(this.participants(node), 'critique_refine', customStagePrompt(session, last, node), sequential,
+          config.updateDeliverable ? 'control' : undefined);
       case 'moderator_synthesize':
-        return this.spoken([await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable))]);
+        return this.spoken([await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable),
+          (config.updateDeliverable ?? true) ? 'control' : undefined)]);
       default:
         throw new Error(t('error.workflow.nodeCannotSpeak', { label: node.label }));
     }
@@ -316,7 +319,7 @@ export class WorkflowRunner {
   private async finalize(node: WorkflowNode): Promise<string> {
     this.ensureCandidate();
     if (node.config.runModeratorSignoff !== false) {
-      const message = await this.execution.turn(this.moderator, 'finalizing', finalizeStagePrompt(this.session, this.lastStageMessages));
+      const message = await this.execution.turn(this.moderator, 'finalizing', finalizeStagePrompt(this.session, this.lastStageMessages), 'control');
       await this.execution.checkpoint();
       const decision = message.error ? null : parseModeratorDecision(message.content);
       if (decision) {

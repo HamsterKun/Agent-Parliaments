@@ -29,6 +29,8 @@ export interface TurnCallbacks {
   onDelta?: (delta: string) => void;
   onThinking?: (delta: string) => void;
   onToolActivity?: (activity: ToolActivity) => void;
+  /** Any other sign of life (an event the adapter does not display): keeps the quiet watchdog from firing */
+  onActivity?: () => void;
 }
 
 export interface TurnResult {
