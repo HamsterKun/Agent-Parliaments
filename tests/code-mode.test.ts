@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { detectCheckCommand, runCheckCommand, WorkspaceGit } from '../src/main/code/workspace-git';
 import { nextCodeSeat } from '../src/shared/code-seats';
 import { builtInWorkflowPresets, CODE_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, validateWorkflowPreset, workflowKind } from '../src/shared/workflow';
-import { formatCodeContext, systemInstructions } from '../src/main/orchestrator/prompts';
+import { formatCodeContext, implementStagePrompt, moderatorSynthesizeStagePrompt, systemInstructions } from '../src/main/orchestrator/prompts';
 import type { MemberConfig, ParliamentSession } from '../src/shared/types';
 import { HarnessRegistry } from '../src/main/harnesses/registry';
 import type { HarnessAdapter, HarnessSessionConfig } from '../src/main/harnesses/types';
@@ -145,6 +145,35 @@ describe('code seats and prompts', () => {
     expect(formatCodeContext(undefined, undefined, 'git was not found')).toContain('cannot track changes here: git was not found');
   });
 
+  it('gives the architect the team by label and has it split the work between developers', () => {
+    const session = { kind: 'code', topic: 't', acceptanceCriteria: '', messages: [], members: [], votes: {}, workspaceDir: 'D:/p', currentRound: 1 } as unknown as ParliamentSession;
+    const member = (displayName: string, modelId: string) => ({ displayName, modelId }) as MemberConfig;
+    const architect = member('WorkBuddy', 'glm-5.4');
+    const pair = { architect, developers: [member('DeepSeek', 'claude-opus-5-5'), member('DeepSeek', 'deepseek-flash')], reviewers: [member('Codex', 'gpt-6.2-sol')] };
+    const plan = moderatorSynthesizeStagePrompt(session, [], undefined, true, pair);
+    expect(plan).toContain('- Developer 1: DeepSeek (claude-opus-5-5)\n- Developer 2: DeepSeek (deepseek-flash)\n- Reviewer 1: Codex (gpt-6.2-sol)');
+    expect(plan).toContain('"Assignment" section');
+    const solo = moderatorSynthesizeStagePrompt(session, [], undefined, true, { ...pair, developers: pair.developers.slice(0, 1) });
+    expect(solo).toContain('- Developer 1: DeepSeek (claude-opus-5-5)');
+    expect(solo).not.toContain('Assignment');
+    expect(moderatorSynthesizeStagePrompt({ ...session, kind: 'discussion' } as ParliamentSession, [], undefined, true, pair)).not.toContain('# Team');
+  });
+
+  it('tells each developer which part is theirs and has the later ones build on the earlier ones', () => {
+    const session = { kind: 'code', topic: 't', acceptanceCriteria: '', messages: [], members: [], votes: {}, workspaceDir: 'D:/p', currentRound: 1 } as unknown as ParliamentSession;
+    const first = implementStagePrompt(session, [], [], true, undefined, { index: 0, count: 2 });
+    expect(first).toContain('You are Developer 1 of 2');
+    expect(first).toContain('implement only the part it gives to Developer 1');
+    expect(first).not.toContain('as the last developer');
+    const second = implementStagePrompt(session, [], [], true, undefined, { index: 1, count: 2 });
+    expect(second).toContain('You are Developer 2 of 2');
+    expect(second).toContain('do not start over');
+    expect(second).toContain('as the last developer');
+    const solo = implementStagePrompt(session, [], [], true, undefined, { index: 0, count: 1 });
+    expect(solo).toContain('Implement the plan in the workspace now');
+    expect(solo).not.toContain('Developer 1');
+  });
+
   it('ships a valid dev-loop preset that sends failures back to implementation', () => {
     const preset = builtInWorkflowPresets().find(item => item.id === CODE_WORKFLOW_ID)!;
     expect(validateWorkflowPreset(preset).valid).toBe(true);
@@ -224,6 +253,9 @@ describe('a code session', () => {
     expect(done.messages.filter(message => message.check).map(message => message.round)).toEqual([1, 2]);
     expect(done.currentRound).toBe(2);
     expect(prompts.filter(call => call.task === 'implement').map(call => call.member)).toEqual(['开发', '开发']);
+    const plan = prompts.find(call => call.task === 'moderate')!.prompt;
+    expect(plan).toContain('- Architect (you): 架构 (m)\n- Developer 1: 开发 (m)\n- Reviewer 1: 审查 (m)');
+    expect(plan).not.toContain('Assignment');
     expect(prompts.filter(call => call.task === 'implement')[1].prompt).toContain('Checks `node check.js`: failed with exit code 1');
     const review = prompts.find(call => call.task === 'code_review')!;
     expect(review.member).toBe('审查');
