@@ -2,11 +2,12 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 // Bundled typefaces, all SIL Open Font License 1.1 (free for commercial use and redistribution).
-// Body: Source Serif 4 (optical sizes) for English, BIZ UDMincho for Japanese; the Chinese UI pairs Inter
+// Code and counters: JetBrains Mono. Body: Source Serif 4 (optical sizes) for English, BIZ UDMincho for Japanese; the Chinese UI pairs Inter
 // for Latin with the system's Microsoft YaHei UI. Wordmark: Syne. Brand titles: Kaushan Script, and subsets of
 // Ma Shan Zheng and Yuji Boku declared in index.css. CJK families are split by unicode-range: only used slices load.
 import '@fontsource-variable/source-serif-4/opsz.css';
 import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
 import '@fontsource/biz-udmincho/400.css';
 import '@fontsource/biz-udmincho/700.css';
 import '@fontsource-variable/syne';

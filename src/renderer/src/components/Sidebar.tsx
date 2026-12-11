@@ -173,7 +173,7 @@ export const Sidebar: React.FC = () => {
         className={`group relative rounded-xl px-3 py-2 cursor-pointer transition-all duration-150 ${
           active
             ? 'nav-item-active font-medium'
-            : 'text-zinc-600 hover:bg-black/[0.035] hover:text-zinc-950'
+            : 'text-zinc-900 hover:bg-black/[0.035] hover:text-zinc-950'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -184,7 +184,7 @@ export const Sidebar: React.FC = () => {
                 <title>{t('sidebar.kind.code')}</title>
               </CodeXml>
             ) : (
-              <MessagesSquare role="img" aria-label={t('sidebar.kind.discussion')} className="w-3.5 h-3.5 shrink-0 text-zinc-400">
+              <MessagesSquare role="img" aria-label={t('sidebar.kind.discussion')} className="w-3.5 h-3.5 shrink-0 text-zinc-500">
                 <title>{t('sidebar.kind.discussion')}</title>
               </MessagesSquare>
             )}
@@ -206,11 +206,11 @@ export const Sidebar: React.FC = () => {
           </button>
         </div>
 
-        <div className="mt-1 pl-3.5 flex items-center justify-between gap-2 text-[11px] font-normal text-zinc-400">
-          <span className={`truncate max-w-[120px] ${active ? 'text-zinc-500' : 'text-zinc-400'}`}>
+        <div className="mt-1 pl-3.5 flex items-center justify-between gap-2 text-[11px] font-normal text-zinc-600">
+          <span className="truncate max-w-[120px]">
             {session.topic ? session.topic : t('sidebar.awaitingTopic')}
           </span>
-          <span className="shrink-0 text-[10.5px] tabular-nums text-zinc-400/90">
+          <span className="shrink-0 text-[10.5px] tabular-nums text-zinc-500">
             {t('sidebar.seatsAndPhase', { count: session.members.length, phase: phase.label })}
           </span>
         </div>
@@ -249,13 +249,13 @@ export const Sidebar: React.FC = () => {
 
       {/* Sessions */}
       <div className="flex-1 overflow-y-auto pt-5 space-y-1">
-        <div className="px-3 pb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-400">
+        <div className="px-3 pb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-500">
           <span>{t('sidebar.recent')}</span>
-          <span className="kbd-meta text-[10.5px] text-zinc-400/90">{sessions.length}</span>
+          <span className="kbd-meta text-[10.5px] text-zinc-500">{sessions.length}</span>
         </div>
 
         {sessions.length === 0 ? (
-          <div className="px-3 py-3 text-xs text-zinc-400 leading-relaxed">
+          <div className="px-3 py-3 text-xs text-zinc-500 leading-relaxed">
             {t('sidebar.empty')}
           </div>
         ) : (

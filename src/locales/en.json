@@ -735,6 +735,7 @@
     "chat.check.skipped": "Skipped: no test or build command was found. Set one in the workflow's Checks step.",
     "chat.check.output": "Output",
     "chat.check.noOutput": "(no output)",
+    "chat.check.exitCode": "exit {code}",
     "workflow.node.implement.title": "Implement",
     "workflow.node.implement.desc": "Seats with write access edit the workspace in turn",
     "workflow.node.run_checks.title": "Run checks",

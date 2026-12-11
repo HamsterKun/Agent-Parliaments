@@ -714,6 +714,7 @@
     "chat.check.skipped": "スキップ：テストまたはビルドのコマンドが見つかりません。ワークフローの「チェック」ステップで設定できます。",
     "chat.check.output": "出力",
     "chat.check.noOutput": "（出力なし）",
+    "chat.check.exitCode": "終了コード {code}",
     "workflow.node.implement.title": "実装",
     "workflow.node.implement.desc": "書き込み権限のある席が順にワークスペースを編集",
     "workflow.node.run_checks.title": "チェック実行",

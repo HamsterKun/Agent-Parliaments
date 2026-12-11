@@ -714,6 +714,7 @@
     "chat.check.skipped": "已跳过：没有找到测试或构建命令，可以在流程的「运行检查」步骤里填写。",
     "chat.check.output": "输出",
     "chat.check.noOutput": "（没有输出）",
+    "chat.check.exitCode": "退出码 {code}",
     "workflow.node.implement.title": "编码实现",
     "workflow.node.implement.desc": "有写权限的席位依次修改工作区代码",
     "workflow.node.run_checks.title": "运行检查",
