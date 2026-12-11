@@ -6,7 +6,9 @@
 
 ### 召集你的 AI Agent 议会
 
-把你电脑上的 AI Agent 请到同一张圆桌上：独立提案、交叉评审、全票表决，<br>交给你一份它们都同意的答案。现在，它们还能组成开发组，直接动手写代码。
+**让你电脑上的每个 Agent 一起干活，互相把关**
+
+背对背写方案、交叉评审、全票表决，交给你一份它们都同意的答案；<br>组成开发组时，一个动手写代码，其他人审查真实改动，全员同意才交付。
 
 [![最新版本](https://img.shields.io/github/v/release/HamsterKun/Agent-Parliaments?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=18181b)](https://github.com/HamsterKun/Agent-Parliaments/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-x64-18181b?style=flat-square)
