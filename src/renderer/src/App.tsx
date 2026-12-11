@@ -128,7 +128,7 @@ export const App: React.FC = () => {
       <div className="h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <div className="flex items-center gap-2">
           <AppLogo className="w-[22px] h-[22px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.08)]" />
-          <span className="brand-wordmark text-[13px] text-zinc-900">
+          <span className="brand-wordmark text-zinc-900">
             Agent Parliaments
           </span>
         </div>
