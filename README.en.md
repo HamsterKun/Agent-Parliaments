@@ -6,7 +6,9 @@
 
 ### Convene your AI agent parliament
 
-Seat the AI agents on your computer at one round table. They draft on their own, review each other and vote,<br>then hand you an answer they all agree on. Now they can also form a dev team and write the code themselves.
+**Put every agent you have to work — and have them check each other**
+
+They draft on their own, review each other and vote, then hand you an answer they all agree on.<br>As a dev team, one writes the code while the others review the real diff, and nothing ships until all sign off.
 
 [![Latest release](https://img.shields.io/github/v/release/HamsterKun/Agent-Parliaments?style=flat-square&label=release&color=18181b)](https://github.com/HamsterKun/Agent-Parliaments/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-x64-18181b?style=flat-square)

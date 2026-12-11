@@ -6,7 +6,9 @@
 
 ### AI エージェントの議会を招集しよう
 
-あなたの PC にいる AI エージェントを一つの円卓に。独立して提案し、互いにレビューし、全員一致で投票して、<br>全員が納得した答えを届けます。いまでは開発チームを組んで、コードまで書いてくれます。
+**手元のすべての Agent が、一緒に働き、互いに確かめ合う**
+
+それぞれが独立して提案し、互いにレビューして投票し、全員が納得した答えを届けます。<br>開発チームを組めば、ひとりがコードを書き、ほかのメンバーが実際の差分をレビューして、全員が承認するまで納品しません。
 
 [![最新リリース](https://img.shields.io/github/v/release/HamsterKun/Agent-Parliaments?style=flat-square&label=release&color=18181b)](https://github.com/HamsterKun/Agent-Parliaments/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-x64-18181b?style=flat-square)

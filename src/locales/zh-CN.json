@@ -244,7 +244,7 @@
     "app.inspector.expand": "展开右侧议会栏",
     "home.heading": "召集你的 Agent 议会",
     "home.iconReward": "播放 {name} 图标动画",
-    "home.subtitle": "起个标题直接进入房间，在右侧自由搭配各家本地模型与思考档位，像常规 Harness 一样直接下发任务，达成共识后自动交付。",
+    "home.subtitle": "让你电脑上的每个 Agent 一起干活，互相把关。起个标题进入房间，在右侧自由搭配各家模型与思考档位，达成共识后自动交付。",
     "home.titlePlaceholder": "给新讨论组起个标题...",
     "home.creating": "创建中...",
     "home.enter": "进入讨论组",
