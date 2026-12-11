@@ -59,7 +59,7 @@ interface ArtifactPanelProps {
 const CONTEXT_WINDOW_LEVELS = [undefined, 400_000, 600_000, 1_000_000];
 
 function levelButtonClass(active: boolean): string {
-  return `grid h-6 place-items-center rounded-md pb-0.5 font-sans text-xs leading-none font-medium tabular-nums transition-all cursor-pointer disabled:text-zinc-400! disabled:cursor-not-allowed ${
+  return `grid h-6 place-items-center rounded-md font-sans text-xs leading-none font-medium tabular-nums transition-all cursor-pointer disabled:text-zinc-400! disabled:cursor-not-allowed ${
     active ? 'segmented-active text-zinc-700!' : 'text-zinc-600 enabled:hover:text-zinc-700 enabled:hover:bg-white/60'
   }`;
 }
@@ -767,7 +767,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
               <div className="rounded-xl px-3.5 py-2.5 surface-card space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-500 font-medium">{t(advanceRound ? 'artifact.advanceProgress' : 'artifact.consensusProgress')}</span>
-                  <span className="kbd-meta text-[11px] font-semibold text-emerald-700">
+                  <span className="kbd-meta text-[11px] font-medium text-emerald-700">
                     {t(advanceRound ? 'artifact.advanceCount' : 'artifact.approvedCount', { approved: approvedCount, total: nonModerators.length })}
                   </span>
                 </div>
@@ -958,7 +958,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             : 'bg-amber-50/65 border-amber-200/80 text-amber-950'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 font-semibold">
+                        {/* Medium, not semibold: CJK UI fonts have no 600, and a full bold smears at this size */}
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-medium">
                           {vote.verdict === 'approve' ? (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />

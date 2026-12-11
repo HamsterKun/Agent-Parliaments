@@ -978,8 +978,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 ))}
               </DockStack>
 
-              <h3 className="text-[25px] font-semibold tracking-[-0.026em] text-zinc-950">
-                {t(isCode ? 'chat.code.empty.heading' : 'chat.empty.heading')}
+              <h3 className="text-[25px] text-zinc-950">
+                <span className="brand-display">{t(isCode ? 'chat.code.empty.heading' : 'chat.empty.heading')}</span>
               </h3>
               <p className="text-[13.5px] text-zinc-500 max-w-lg mt-2.5 leading-[1.7]">
                 {t(isCode ? 'chat.code.empty.subtitle' : 'chat.empty.subtitle')}

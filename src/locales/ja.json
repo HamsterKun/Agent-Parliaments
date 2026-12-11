@@ -242,10 +242,10 @@
     "app.engines": "エンジン",
     "app.inspector.collapse": "右側の席パネルを隠す",
     "app.inspector.expand": "右側の席パネルを表示",
-    "home.heading": "エージェント議会を招集しよう",
+    "home.heading": "Agent 議会を招集しよう",
     "home.iconReward": "{name} アイコンのアニメーションを再生",
     "home.subtitle": "タイトルを付けてすぐに入室。右側で各社のローカルモデルと思考レベルを自由に組み合わせ、いつもの Harness と同じようにタスクを出せば、合意に達した時点で成果物が届きます。",
-    "home.titlePlaceholder": "セッション名（例：決済システムのアーキテクチャレビュー）",
+    "home.titlePlaceholder": "ディスカッションの名前を入力...",
     "home.creating": "作成中...",
     "home.enter": "セッションに入る",
     "common.dismiss": "閉じる",
@@ -675,7 +675,7 @@
     "home.mode.label": "セッションの種類",
     "home.mode.discussion": "ディスカッション",
     "home.mode.code": "コード",
-    "home.code.heading": "Agent 開発チームを招集",
+    "home.code.heading": "Agent 開発チームを招集しよう",
     "home.code.subtitle": "プロジェクトフォルダを選ぶと、アーキテクトが計画し、開発者がコードを直接編集し、アプリがテストを実行し、レビュアーが実際の差分を確認してから全員で納品します。",
     "home.code.titlePlaceholder": "コーディングタスクの名前を入力...",
     "sidebar.kind.code": "コードセッション",
@@ -758,6 +758,6 @@
     "workflow.kind.codeHint": "「実装」または「チェック実行」を含むため、コーディングセッションでのみ選べます。",
     "workflow.kind.discussionHint": "コード用のステップがないため、ディスカッションでのみ選べます。「実装」か「チェック実行」を加えるとコードフローになります。",
     "workflow.picker.codeGroup": "コードフロー",
-    "home.code.enter": "開発グループへ"
+    "home.code.enter": "開発チームへ"
   }
 }
