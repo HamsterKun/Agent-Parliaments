@@ -19,16 +19,23 @@ export interface HarnessSessionConfig {
   memberName: string;
   modelId: string;
   effort: EffortLevel;
+  contextWindow?: number;
   cwd: string;
   sandbox: SandboxMode;
   apiConfig?: CustomApiConfig;
   systemInstructions: string;
+  /** Code sessions' developer seats: also run shell commands (builds, tests) in the workspace without asking */
+  allowCommands?: boolean;
+  /** The seat's earlier conversation in this session: an adapter that can continue it does, and starts a new one if it cannot */
+  resumeId?: string;
 }
 
 export interface TurnCallbacks {
   onDelta?: (delta: string) => void;
   onThinking?: (delta: string) => void;
   onToolActivity?: (activity: ToolActivity) => void;
+  /** Any other sign of life (an event the adapter does not display): keeps the quiet watchdog from firing */
+  onActivity?: () => void;
 }
 
 export interface TurnResult {
@@ -44,6 +51,8 @@ export interface HarnessAgentSession {
   readonly harnessId: HarnessId;
   readonly modelId: string;
   readonly effort: EffortLevel;
+  /** The id under which the CLI can continue this conversation later; absent where the CLI cannot */
+  readonly resumeId?: string;
   sendTurn(
     prompt: string,
     callbacks?: TurnCallbacks,

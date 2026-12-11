@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, LoaderCircle, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessagesSquare, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import type { SessionKind } from '@shared/types';
 import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
@@ -10,11 +11,14 @@ import { Sidebar } from './components/Sidebar';
 import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { HarnessDrawer } from './components/HarnessDrawer';
-import { HarnessLogo } from './components/HarnessLogo';
+import { DockReward } from './components/DockReward';
+import { ScrambleText } from './components/ScrambleText';
 import { DockStack } from './components/DockStack';
 import { AppLogo } from './components/AppLogo';
 import { WorkflowEditor } from './components/workflow/WorkflowEditor';
 import { WorkflowConfirmDialog } from './components/workflow/WorkflowConfirmDialog';
+
+const HOME_KIND_KEY = 'ap.home.kind';
 
 export const App: React.FC = () => {
   const {
@@ -40,8 +44,43 @@ export const App: React.FC = () => {
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [newTitle, setNewTitle] = useState('');
+  // What the home page creates next; remembered, since people tend to stay in one mode
+  const [newKind, setNewKind] = useState<SessionKind>(() =>
+    (localStorage.getItem(HOME_KIND_KEY) === 'code' ? 'code' : 'discussion'));
+  // The title only animates on a switch, not when the page first appears in a mode
+  const [kindSwitched, setKindSwitched] = useState(false);
+  // The engine logos glitch like a TV changing channel on every switch (restarted if one is still running)
+  const logosRef = useRef<HTMLDivElement>(null);
+  const chooseKind = (kind: SessionKind) => {
+    if (kind !== newKind) {
+      setKindSwitched(true);
+      const logos = logosRef.current;
+      if (logos && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        logos.classList.remove('glitching');
+        void logos.offsetWidth;
+        logos.classList.add('glitching');
+      }
+    }
+    setNewKind(kind);
+    localStorage.setItem(HOME_KIND_KEY, kind);
+    titleInputRef.current?.focus();
+  };
   const [creating, setCreating] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  // The mode switch's highlight slides between the two options; measured, since the labels differ in width
+  const modeTabs = useRef<Partial<Record<SessionKind, HTMLButtonElement | null>>>({});
+  const [modePill, setModePill] = useState<{ left: number; width: number }>();
+  const locale = useParliamentStore(state => state.locale);
+  useLayoutEffect(() => {
+    const tab = modeTabs.current[newKind];
+    if (!tab) return;
+    const measure = () => setModePill({ left: tab.offsetLeft, width: tab.offsetWidth });
+    measure();
+    // Labels change width when the bundled fonts finish loading (and with the language)
+    const observer = new ResizeObserver(measure);
+    Object.values(modeTabs.current).forEach(element => element && observer.observe(element));
+    return () => observer.disconnect();
+  }, [newKind, locale, activeSessionId, activeView]);
 
   useEffect(() => {
     const unsubscribe = subscribeStream();
@@ -71,6 +110,7 @@ export const App: React.FC = () => {
     setCreating(true);
     try {
       await createSession({
+        kind: newKind,
         title,
         members: [],
         moderatorIndex: 0,
@@ -88,7 +128,7 @@ export const App: React.FC = () => {
       <div className="h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <div className="flex items-center gap-2">
           <AppLogo className="w-[22px] h-[22px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.08)]" />
-          <span className="text-[12.5px] font-semibold tracking-[-0.02em] text-zinc-900">
+          <span className="brand-wordmark text-[13px] text-zinc-900">
             Agent Parliaments
           </span>
         </div>
@@ -164,58 +204,88 @@ export const App: React.FC = () => {
             </>
           ) : (
             /* Home / New Chamber Start Page — always reachable via the sidebar's "new chamber" item */
-            <main className="relative flex-1 flex flex-col items-center justify-center p-10 text-center hero-backdrop overflow-hidden">
+            <main
+              data-kind={newKind}
+              className="hero-stage relative flex-1 flex flex-col items-center justify-center p-10 text-center overflow-hidden"
+            >
+              {/* Discussion: soft breathing light. Code: a quiet graphite backdrop that dissolves in over it. */}
+              <div aria-hidden="true" className="hero-light">
+                <span className="hero-orb hero-orb-a" />
+                <span className="hero-orb hero-orb-b" />
+                <span className="hero-orb hero-orb-c" />
+              </div>
+              <div aria-hidden="true" className="hero-code">
+                <span className="hero-code-glow hero-code-glow-a" />
+                <span className="hero-code-glow hero-code-glow-b" />
+                <span className="hero-code-dots" />
+              </div>
               <div className="relative z-10 w-full flex flex-col items-center anim-rise-in">
-                <DockStack className="mb-6">
-                  <HarnessLogo
-                    harnessId="antigravity"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="codex"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="claude"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="deepseek"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="workbuddy"
-                    size="xl"
-                  />
+                <div
+                  ref={logosRef}
+                  className="hero-logos mb-6"
+                  onAnimationEnd={event => {
+                    if (event.animationName === 'ap-hero-glitch') event.currentTarget.classList.remove('glitching');
+                  }}
+                >
+                <DockStack>
+                  <DockReward harnessId="antigravity" />
+                  <DockReward harnessId="codex" />
+                  <DockReward harnessId="claude" />
+                  <DockReward harnessId="deepseek" />
+                  <DockReward harnessId="zcode" />
                 </DockStack>
+                </div>
 
-                <h2 className="text-[27px] font-semibold tracking-[-0.028em] text-zinc-950">
-                  {t('home.heading')}
-                </h2>
-                <p className="text-[13.5px] text-zinc-500 max-w-[448px] mt-2.5 leading-[1.7]">
-                  {t('home.subtitle')}
-                </p>
+                <div key={newKind} className={`${kindSwitched ? 'hero-swap ' : ''}flex flex-col items-center`}>
+                  <h2 className="hero-heading text-[27px] text-zinc-950"><span className="brand-display">
+                    {/* Entering code mode the title decodes into place; going back it simply fades in */}
+                    {newKind === 'code' && kindSwitched ? <ScrambleText text={t('home.code.heading')} /> : t(newKind === 'code' ? 'home.code.heading' : 'home.heading')}
+                    {newKind === 'code' && <span aria-hidden="true" className="hero-caret" />}
+                  </span></h2>
+                  <p className="hero-subtitle text-[13.5px] text-zinc-500 max-w-[448px] mt-2.5 leading-[1.7]">
+                    {t(newKind === 'code' ? 'home.code.subtitle' : 'home.subtitle')}
+                  </p>
+                </div>
 
                 {/* Inline Start-Page Quick-Create Bar */}
                 <form
                   onSubmit={handleQuickCreate}
-                  className="w-full max-w-[500px] mt-8 space-y-3"
+                  className="w-full max-w-[500px] mt-8 flex flex-col items-center gap-3"
                 >
-                  <div className="composer-dock rounded-2xl p-1.5 pl-4 flex items-center gap-2">
+                  <div role="radiogroup" aria-label={t('home.mode.label')} className="segmented hero-segmented relative flex items-center p-0.5 rounded-xl">
+                    {modePill && (
+                      <span aria-hidden="true" className="hero-pill" style={{ width: modePill.width, transform: `translateX(${modePill.left}px)` }} />
+                    )}
+                    {([['discussion', MessagesSquare, 'home.mode.discussion'], ['code', CodeXml, 'home.mode.code']] as const).map(([kind, Icon, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        role="radio"
+                        aria-checked={newKind === kind}
+                        ref={element => { modeTabs.current[kind] = element; }}
+                        onClick={() => chooseKind(kind)}
+                        className="hero-tab relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[9px] text-[12px] font-medium cursor-pointer"
+                      >
+                        <Icon className={`w-3.5 h-3.5 ${newKind === kind && kind === 'code' ? 'hero-code-icon' : ''}`} />
+                        {t(label)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="composer-dock hero-composer w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
                     <input
                       ref={titleInputRef}
                       type="text"
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder={t('home.titlePlaceholder')}
-                      className="flex-1 bg-transparent py-2 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+                      placeholder={t(newKind === 'code' ? 'home.code.titlePlaceholder' : 'home.titlePlaceholder')}
+                      className="hero-input flex-1 bg-transparent py-2 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={creating}
-                      className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium shrink-0 cursor-pointer"
+                      className="btn-primary hero-submit relative isolate inline-flex items-center gap-1.5 px-[15px] py-[7px] rounded-xl text-xs font-medium shrink-0 cursor-pointer"
                     >
-                      <span>{creating ? t('home.creating') : t('home.enter')}</span>
+                      <span>{creating ? t('home.creating') : t(newKind === 'code' ? 'home.code.enter' : 'home.enter')}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>

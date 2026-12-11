@@ -4,6 +4,8 @@ import { t, type MessageKey } from './i18n';
 const nodeTypes = [
   'start', 'blind_draft', 'round_robin', 'free_discussion', 'peer_critique', 'adversarial_debate', 'custom_stage',
   'moderator_synthesize', 'consensus_vote', 'advance_vote', 'human_gate', 'finalize',
+  // Code sessions: members edit the workspace, and the app runs the project's checks
+  'implement', 'run_checks',
 ] as const;
 
 export type WorkflowNodeType = typeof nodeTypes[number];
@@ -11,9 +13,12 @@ export type WorkflowNodeCategory = 'lifecycle' | 'collaboration' | 'governance' 
 
 export const FREE_DISCUSSION_MAX_PASSES_LIMIT = 10;
 export const FREE_DISCUSSION_DEFAULT_MAX_PASSES = 5;
+export const CHECK_DEFAULT_TIMEOUT_MINUTES = 10;
+export const CHECK_MAX_TIMEOUT_MINUTES = 120;
 
 const configSchema = z.object({
-  participants: z.enum(['non_moderators', 'all', 'moderator', 'role_match']).optional(),
+  /** writers: seats allowed to edit the workspace; reviewers: the other, read-only voting seats */
+  participants: z.enum(['non_moderators', 'all', 'moderator', 'role_match', 'writers', 'reviewers']).optional(),
   roleKeyword: z.string().optional(),
   executionMode: z.enum(['parallel', 'sequential']).optional(),
   promptTemplate: z.string().optional(),
@@ -27,6 +32,9 @@ const configSchema = z.object({
   runModeratorSignoff: z.boolean().optional(),
   /** Open floor: safety cap on how many times the floor goes round before it closes anyway */
   maxPasses: z.number().int().min(1).max(FREE_DISCUSSION_MAX_PASSES_LIMIT).optional(),
+  /** Checks: the shell command to run in the workspace; empty = detect it from the project */
+  command: z.string().optional(),
+  timeoutMinutes: z.number().int().min(1).max(CHECK_MAX_TIMEOUT_MINUTES).optional(),
 });
 
 const sourceHandleSchema = z.enum(['default', 'approved', 'rejected']);
@@ -76,6 +84,19 @@ export type SaveWorkflowInput = Omit<WorkflowPreset, 'id' | 'createdAt' | 'updat
 export type HumanGateDecision = 'approve' | 'reject';
 
 export const DEFAULT_WORKFLOW_ID = 'standard-consensus';
+/** What a new code session runs: plan, implement, check, review, deliver */
+export const CODE_WORKFLOW_ID = 'code-dev-loop';
+
+/** Which sessions a workflow serves: one that edits or checks code belongs to code sessions only, any other to discussions */
+export type WorkflowKind = 'discussion' | 'code';
+
+export function workflowKind(preset: { nodes: Array<{ type: string }> }): WorkflowKind {
+  return preset.nodes.some(node => node.type === 'implement' || node.type === 'run_checks') ? 'code' : 'discussion';
+}
+
+export function defaultWorkflowId(kind: WorkflowKind = 'discussion'): string {
+  return kind === 'code' ? CODE_WORKFLOW_ID : DEFAULT_WORKFLOW_ID;
+}
 // Matching is language-independent, so the default covers role names written in any supported language.
 export const DEFAULT_RED_TEAM_KEYWORDS = '红队,审稿,质疑,反方,critic,red,audit,レッド,批評,反論';
 
@@ -128,6 +149,9 @@ export const WORKFLOW_NODE_CATALOG: WorkflowNodeMetadata[] = [
   catalogEntry('consensus_vote', 'governance', { approvalRule: 'unanimous' }, true, branches('workflow.output.passed', 'workflow.output.failed')),
   catalogEntry('advance_vote', 'governance', { approvalRule: 'majority' }, true, branches('workflow.output.advance', 'workflow.output.refine')),
   catalogEntry('human_gate', 'control', {}, true, branches('workflow.output.release', 'workflow.output.sendBack')),
+  catalogEntry('implement', 'collaboration', { participants: 'writers', executionMode: 'sequential' }, true, next),
+  catalogEntry('run_checks', 'control', { command: '', timeoutMinutes: CHECK_DEFAULT_TIMEOUT_MINUTES }, true,
+    branches('workflow.output.checksPassed', 'workflow.output.checksFailed')),
 ];
 
 export function workflowNodeMetadata(type: WorkflowNodeType): WorkflowNodeMetadata {
@@ -273,8 +297,27 @@ function buildBuiltInPresets(): WorkflowPreset[] {
   redBlue.edges.push({ id: 'human-rejected', source: redBlue.nodes[5].id, target: redBlue.nodes[3].id,
     sourceHandle: 'rejected', label: t('workflow.preset.redBlue.rejectedEdge'), maxTraversals: 3 });
 
+  // Code: the architect plans, writers implement, the app runs the checks, reviewers judge the real diff, and
+  // anything sent back returns to the implementation step.
+  const code = preset(CODE_WORKFLOW_ID, t('workflow.preset.code.name'), t('workflow.preset.code.desc'), [
+    ['start'],
+    ['moderator_synthesize', t('workflow.preset.code.plan')],
+    ['implement'],
+    ['run_checks'],
+    ['advance_vote', t('workflow.preset.code.review'), { participants: 'reviewers', approvalRule: 'unanimous' }],
+    ['consensus_vote', t('workflow.preset.code.deliveryVote')],
+    ['finalize', t('workflow.preset.code.finalize')],
+  ]);
+  const [, , implement, checks, review, delivery] = code.nodes;
+  code.edges.push(
+    { id: 'checks-failed', source: checks.id, target: implement.id, sourceHandle: 'rejected', label: t('workflow.preset.code.checksFailedEdge'), maxTraversals: 6 },
+    { id: 'review-rejected', source: review.id, target: implement.id, sourceHandle: 'rejected', label: t('workflow.preset.code.reviewRejectedEdge'), maxTraversals: 6, routeOffsetY: 56 },
+    { id: 'delivery-rejected', source: delivery.id, target: implement.id, sourceHandle: 'rejected', label: t('workflow.preset.code.deliveryRejectedEdge'), maxTraversals: 3, routeOffsetY: 112 },
+  );
+
   return [
     standard,
+    code,
     preset('quick-roundtable', t('workflow.preset.roundtable.name'), t('workflow.preset.roundtable.desc'), [
       ['start'], ['round_robin'], ['moderator_synthesize', t('workflow.preset.roundtable.synthesize')], ['finalize', t('workflow.preset.roundtable.finalize'), { runModeratorSignoff: false }],
     ]),

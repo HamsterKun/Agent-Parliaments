@@ -4,7 +4,7 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { HarnessInstallProgress, InstallableHarnessId } from '../../shared/harness-install';
+import { ONE_CLICK_INSTALLABLE, type HarnessInstallProgress, type InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, firstString, killHarnessTree, spawnHarness, type HarnessCommand } from './codex-adapter';
 import { t } from '../../shared/i18n';
 
@@ -17,9 +17,10 @@ export type ManagedHarnessLookup = () => ManagedHarness | undefined;
 export type InstallUpdate = (progress: Omit<HarnessInstallProgress, 'id'>) => void;
 export type DistributionFetch = (url: string, init: { signal: AbortSignal }) => Promise<Response>;
 
-export const INSTALLABLE_HARNESSES: readonly InstallableHarnessId[] = [
-  'antigravity', 'codex', 'claude', 'deepseek', 'workbuddy',
-];
+export const INSTALLABLE_HARNESSES: readonly InstallableHarnessId[] = ONE_CLICK_INSTALLABLE;
+
+/** CLIs whose sign-in window the app can open */
+export const LOGIN_HARNESSES: readonly InstallableHarnessId[] = ONE_CLICK_INSTALLABLE;
 
 export const AUTH_ARGS: Record<InstallableHarnessId, string[]> = {
   antigravity: [],
@@ -27,12 +28,34 @@ export const AUTH_ARGS: Record<InstallableHarnessId, string[]> = {
   claude: ['auth', 'login'],
   deepseek: ['--profile', 'web', '--host', '127.0.0.1', '--port', '0'],
   workbuddy: [],
+  qoder: ['login'],
+  qodercn: ['login'],
+  zcode: ['login'],
 };
 
 const AGY_RELEASES = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app';
 const NODE_RELEASES = 'https://nodejs.org/dist/latest-v24.x';
-const NPM_PACKAGES = { deepseek: '@deepseek-ai/dsh', workbuddy: '@tencent-ai/codebuddy-code' } as const;
+/**
+ * zai-org/ZCode publishes no CLI build, so this app's own releases carry one: the official source built into
+ * a single-file executable (Node SEA) by scripts/build-zcode-cli.mjs, as a pre-release tagged zcode-cli-v<version>
+ * (a pre-release never becomes the "latest" release that app updates read).
+ */
+const ZCODE_RELEASES = 'https://api.github.com/repos/HamsterKun/Agent-Parliaments/releases?per_page=50';
+const ZCODE_DOWNLOADS = 'https://github.com/HamsterKun/Agent-Parliaments/releases/download';
+const ZCODE_TAG = /^zcode-cli-v\d+\.\d+\.\d+$/;
+const ZCODE_ASSET = 'zcode-cli-windows-x64.zip';
+const NPM_PACKAGES = {
+  deepseek: '@deepseek-ai/dsh', workbuddy: '@tencent-ai/codebuddy-code', qoder: '@qoder-ai/qodercli', qodercn: '@qodercn-ai/qoderclicn',
+} as const;
 const anyVersion = /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i;
+
+export function isNpmHarness(id: InstallableHarnessId): id is keyof typeof NPM_PACKAGES {
+  return Object.hasOwn(NPM_PACKAGES, id);
+}
+
+export function npmCliPath(nodePath: string): string {
+  return path.join(path.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+}
 
 export function distributionSupported(): boolean {
   return process.platform === 'win32' && ['x64', 'arm64'].includes(process.arch);
@@ -194,11 +217,11 @@ export class HarnessDistributions {
   async install(
     id: InstallableHarnessId, dir: string, nodePath: string | undefined, update: InstallUpdate, signal: AbortSignal,
   ): Promise<string> {
-    if (id === 'deepseek' || id === 'workbuddy') {
+    if (isNpmHarness(id)) {
       if (!nodePath) throw new Error(t('install.nodeNotReady'));
       const packageName = NPM_PACKAGES[id];
       update({ phase: 'installing', detail: t('install.fetchingNpm', { package: packageName }) });
-      const npm = path.join(path.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+      const npm = npmCliPath(nodePath);
       const cache = path.join(dir, '.npm-cache');
       await runInstallProcess(harnessCommandFor({ binaryPath: npm, nodePath }), [
         'install', '--prefix', dir, '--cache', cache, '--registry', 'https://registry.npmjs.org',
@@ -208,6 +231,9 @@ export class HarnessDistributions {
       ], signal, dir);
       await rm(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       const packageDir = path.join(dir, 'node_modules', packageName);
+      // Qoder: run the CLI bundle directly; its `qoder` dispatcher would open the IDE for a path-like first argument
+      if (id === 'qoder') return path.join(packageDir, 'bundle', 'qodercli.js');
+      if (id === 'qodercn') return path.join(packageDir, 'bundle', 'qoderclicn.js');
       return id === 'deepseek' ? path.join(packageDir, 'lib', 'bin.js') : path.join(packageDir, 'bin', 'codebuddy');
     }
 
@@ -221,6 +247,23 @@ export class HarnessDistributions {
       const file = path.join(dir, 'agy.exe');
       await this.download(url, file, firstString(manifest.sha512), 'sha512', t('install.downloading', { name: 'Antigravity CLI' }), update, signal);
       return file;
+    }
+
+    if (id === 'zcode') {
+      // One x64 build: Windows on Arm runs it under emulation
+      const releases = JSON.parse(await this.metadata(ZCODE_RELEASES, signal));
+      const release = (Array.isArray(releases) ? releases.map(asRecord) : [])
+        .find(item => item.draft !== true && ZCODE_TAG.test(firstString(item.tag_name) ?? ''));
+      const tag = firstString(release?.tag_name);
+      const asset = Array.isArray(release?.assets) ? release.assets.map(asRecord).find(item => item.name === ZCODE_ASSET) : undefined;
+      if (!tag || !asset) throw new Error(t('install.zcodeUnavailable'));
+      const archive = path.join(dir, ZCODE_ASSET);
+      await this.download(
+        `${ZCODE_DOWNLOADS}/${tag}/${ZCODE_ASSET}`, archive, firstString(asset.digest)?.replace(/^sha256:/, ''),
+        'sha256', t('install.downloading', { name: 'ZCode CLI' }), update, signal,
+      );
+      await this.extract(archive, dir, update, signal);
+      return this.findWindowsExecutable(dir, /^zcode\.exe$/i, 'ZCode');
     }
 
     if (id === 'claude') {

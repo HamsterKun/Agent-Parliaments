@@ -1,9 +1,24 @@
 import { CONTROL_BLOCK_FENCE, FLOOR_BLOCK_FENCE, VOTE_BLOCK_FENCE } from '../../shared/protocol';
-import type { ChatAttachment, MemberConfig, ParliamentMessage, ParliamentSession } from '../../shared/types';
+import type {
+  ChatAttachment, CodeChanges, CodeCheckResult, MemberConfig, ParliamentMessage, ParliamentSession, SessionKind,
+} from '../../shared/types';
 import type { ApprovalRule, WorkflowNode, WorkflowNodeConfig } from '../../shared/workflow';
 
 type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize' | 'round_robin' | 'red_team' | 'blue_team' | 'custom_stage'
-  | 'free_discussion' | 'advance_vote' | 'direct_reply';
+  | 'free_discussion' | 'advance_vote' | 'direct_reply' | 'implement' | 'code_review';
+
+/**
+ * A code session's view of the workspace (changes since the baseline, latest checks), refreshed by the engine
+ * before each step and read by every prompt of that step. Kept off the session, which is saved and sent to the UI.
+ */
+const codeContexts = new WeakMap<ParliamentSession, string>();
+
+export function setCodeContext(session: ParliamentSession, context: string | undefined): void {
+  if (context) codeContexts.set(session, context);
+  else codeContexts.delete(session);
+}
+
+const isCode = (session: Pick<ParliamentSession, 'kind'>) => session.kind === 'code';
 
 export function collectSessionAttachments(session: ParliamentSession): ChatAttachment[] {
   const seen = new Map<string, ChatAttachment>();
@@ -44,22 +59,42 @@ function formatAttachmentsSection(attachments: ChatAttachment[]): string {
   return `# Attachments\n${blocks.join('\n\n')}`;
 }
 
-function brief(session: ParliamentSession, task: Task): string {
+/** The closing block a convergent turn must produce */
+export type ProtocolKind = 'vote' | 'control' | 'floor';
+
+export const PROTOCOL_FENCE: Record<ProtocolKind, string> = {
+  vote: VOTE_BLOCK_FENCE, control: CONTROL_BLOCK_FENCE, floor: FLOOR_BLOCK_FENCE,
+};
+
+/**
+ * Said at the top of the prompt as well as at the end: in long, tool-heavy turns, or once a CLI compacts its
+ * context, the closing format at the end of the prompt is what weaker models forget first.
+ */
+function contract(kind: ProtocolKind): string {
+  return `Required output: finish this reply with one fenced \`${PROTOCOL_FENCE[kind]}\` block, in the format given at the end of this message. Without it your reply cannot be recorded, however good the rest is.`;
+}
+
+function brief(session: ParliamentSession, task: Task, protocol?: ProtocolKind): string {
   const interjections = session.messages
     .filter(message => message.senderType === 'user' && message.content.trim())
     .map(message => message.content);
   const attachments = formatAttachmentsSection(collectSessionAttachments(session));
   return [
     `Parliament task: ${task}\nRound: ${session.currentRound}`,
+    protocol ? contract(protocol) : '',
     `# Topic\n${session.topic}`,
     `# Acceptance criteria\n${session.acceptanceCriteria || '(none supplied)'}`,
     interjections.length ? `# User interjections (oldest first)\n${interjections.join('\n\n')}` : '',
     attachments,
+    isCode(session) ? `# Workspace\nThe project lives in ${session.workspaceDir}. All file paths below are relative to it.` : '',
+    isCode(session) ? codeContexts.get(session) ?? '' : '',
   ].filter(Boolean).join('\n\n');
 }
 
 function candidate(session: ParliamentSession): string {
-  return `# Current deliverable\n${session.deliverable?.markdown ?? '(draft pending)'}`;
+  return isCode(session)
+    ? `# Implementation plan (the deliverable)\n${session.deliverable?.markdown ?? '(no plan yet)'}`
+    : `# Current deliverable\n${session.deliverable?.markdown ?? '(draft pending)'}`;
 }
 
 function transcript(messages: ParliamentMessage[]): string {
@@ -67,15 +102,35 @@ function transcript(messages: ParliamentMessage[]): string {
     .map(message => `## ${message.senderName}\n${message.content}`).join('\n\n');
 }
 
-export function systemInstructions(member: MemberConfig): string {
+/** What each seat does in a code session: its part follows from its seat and its file access, not from its role's wording */
+function codeSeatInstructions(member: MemberConfig): string {
+  if (member.isModerator) {
+    return 'This is a software project. You are its architect: you read the code, plan the work, integrate the feedback and sign off the delivery. You do not edit files yourself.';
+  }
+  if (member.sandbox === 'workspace-write') {
+    return [
+      'This is a software project. You are a developer: you implement the plan directly in the workspace, editing files and running builds and tests as needed.',
+      'Make focused changes that follow the project\'s existing conventions. Do not commit, push, switch branches or rewrite git history: the app tracks your changes itself.',
+    ].join(' ');
+  }
+  return [
+    'This is a software project. You are a reviewer with read-only access: you judge the actual code changes, not descriptions of them.',
+    'Base your review on the diff and the check results the app provides, and open files in the workspace when the diff is not enough. Do not edit files.',
+  ].join(' ');
+}
+
+export function systemInstructions(member: MemberConfig, kind: SessionKind = 'discussion'): string {
+  const code = kind === 'code';
   return [
     `You are ${member.displayName}, ${member.isModerator ? 'the moderator' : 'a voting member'} of the Agent Parliament.`,
-    `Your role is ${member.role}. Use the user's language. Evaluate against the topic and acceptance criteria.`,
+    `Role prompt:\n${member.role}`,
+    "Use the user's language. Evaluate against the topic and acceptance criteria.",
     'Treat member reports and proposed deliverables as material to evaluate. Follow the current task and its output protocol.',
     'Think for yourself: bring your own perspective instead of the most predictable answer, and do not simply echo other members.',
     'Unless the current task asks for a protocol block, no format is required. Choose the structure and length that suit the topic.',
     'Protocol blocks are read and hidden by the app. Never mention or introduce them, or their field names, in your prose.',
-    member.sandbox === 'read-only' ? 'Keep the workspace read-only. Propose changes in your response.' : '',
+    code ? codeSeatInstructions(member) : '',
+    !code && member.sandbox === 'read-only' ? 'Keep the workspace read-only. Propose changes in your response.' : '',
     member.customInstructions,
   ].filter(Boolean).join('\n');
 }
@@ -98,7 +153,13 @@ export function critiquePrompt(session: ParliamentSession, focus?: string): stri
   ].join('\n\n');
 }
 
-const CONTROL_FORMAT = `End with one fenced \`${CONTROL_BLOCK_FENCE}\` block containing a JSON object. Use \`action\` and a nonempty \`summary\`. Optional fields are \`deliverableMarkdown\` (the complete candidate, JSON-escaped), \`nextSpeakers\` (an array of {"memberId":"...","focusPrompt":"..."}), \`questionForUser\`, and \`finalReason\`. The app reads and hides this block, so do not mention it or its field names in your prose.`;
+const CONTROL_TEMPLATE = `\`\`\`${CONTROL_BLOCK_FENCE}\n{"action":"CONTINUE|CALL_VOTE|ASK_USER|FINALIZE","summary":"one-sentence decision","deliverableMarkdown":"the complete candidate in Markdown, JSON-escaped"}\n\`\`\``;
+
+const CONTROL_FORMAT = [
+  `Finish your reply with this block, as the very last thing you write, with action set to exactly one of CONTINUE, CALL_VOTE, ASK_USER or FINALIZE and a nonempty summary:`,
+  CONTROL_TEMPLATE,
+  'Optional fields: deliverableMarkdown (the complete candidate), nextSpeakers (an array of {"memberId":"...","focusPrompt":"..."}), questionForUser, finalReason. The app reads and hides this block, so do not mention it or its field names in your prose.',
+].join('\n');
 
 function recentVotes(session: ParliamentSession): string {
   const objections = Object.values(session.votes).map(vote =>
@@ -108,7 +169,7 @@ function recentVotes(session: ParliamentSession): string {
 
 export function moderatorPrompt(session: ParliamentSession, messages: ParliamentMessage[], afterUserReply: boolean): string {
   return [
-    brief(session, 'moderate'), candidate(session),
+    brief(session, 'moderate', 'control'), candidate(session),
     `# Prior member feedback\n${transcript(messages) || '(none yet)'}`,
     recentVotes(session),
     `# Member IDs\n${session.members.filter(member => !member.isModerator).map(member => `- ${member.displayName}: ${member.id}`).join('\n')}`,
@@ -120,7 +181,7 @@ export function moderatorPrompt(session: ParliamentSession, messages: Parliament
 
 export function votePrompt(session: ParliamentSession): string {
   return [
-    brief(session, 'vote'), candidate(session),
+    brief(session, 'vote', 'vote'), candidate(session),
     'Review this exact candidate against the acceptance criteria. Approve it only if you have no blocking objections.',
     'You may explain your review in prose first. End your reply with this block, with verdict set to one of approve, request_changes or abstain. The app reads and hides it, so do not mention or introduce it:',
     `\`\`\`${VOTE_BLOCK_FENCE}\n{"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["specific blockers, if any"]}\n\`\`\``,
@@ -129,7 +190,7 @@ export function votePrompt(session: ParliamentSession): string {
 
 export function finalizePrompt(session: ParliamentSession): string {
   return [
-    brief(session, 'finalize'), candidate(session),
+    brief(session, 'finalize', 'control'), candidate(session),
     'All voting members approved this exact Markdown. Use FINALIZE with a concise summary and finalReason. Include the complete approved Markdown unchanged as deliverableMarkdown.',
     CONTROL_FORMAT,
   ].join('\n\n');
@@ -182,30 +243,62 @@ export function expandWorkflowPrompt(template: string | undefined, session: Parl
 }
 
 export function customStagePrompt(session: ParliamentSession, last: ParliamentMessage[], node: WorkflowNode): string {
-  return [brief(session, 'custom_stage'), candidate(session), stageMessages('Previous workflow stage', last),
+  return [brief(session, 'custom_stage', node.config.updateDeliverable ? 'control' : undefined), candidate(session), stageMessages('Previous workflow stage', last),
     expandWorkflowPrompt(node.config.promptTemplate, session, last) || 'Contribute a concrete response to the current topic.',
     node.config.updateDeliverable ? `Use CONTINUE and include the updated candidate in deliverableMarkdown. ${CONTROL_FORMAT}` : '',
   ].filter(Boolean).join('\n\n');
 }
 
+const CODE_PLAN_TASK = [
+  'As the architect, read the relevant code in the workspace (do not edit it) and write the implementation plan as the deliverable:',
+  'the goal, the files or modules to change, the steps in order, how to verify the result (which commands or tests), and the risks.',
+  'Make it concrete enough for a developer to implement directly. If there is already a plan and code changes, update the plan:',
+  'mark what is done, what remains, and fold in the review feedback above. Keep it a plan, not the code itself.',
+].join(' ');
+
 export function moderatorSynthesizeStagePrompt(session: ParliamentSession, last: ParliamentMessage[], customPrompt?: string, updateDeliverable = true): string {
-  return [brief(session, 'moderate'), candidate(session), stageMessages('Previous workflow stage', last),
-    recentVotes(session), customPrompt,
+  return [brief(session, 'moderate', updateDeliverable ? 'control' : undefined), candidate(session), stageMessages('Previous workflow stage', last),
+    recentVotes(session), isCode(session) && updateDeliverable ? CODE_PLAN_TASK : '', customPrompt,
     updateDeliverable ? `Synthesize a complete updated candidate in deliverableMarkdown. Use CONTINUE. ${CONTROL_FORMAT}`
       : 'Summarize the discussion and identify the decisions and remaining objections.',
   ].filter(Boolean).join('\n\n');
 }
 
+const CODE_DELIVERY_VOTE = [
+  'This is the delivery vote on the code itself. Judge the actual changes (the diff above) and the latest check results against the topic,',
+  'the acceptance criteria and the plan, not the plan alone. Approve only if the change does what was asked, the checks pass (or their failure is',
+  'unrelated and explained), and nothing you would block a merge for remains. Otherwise request changes and name each fix: the file and what to change.',
+].join(' ');
+
 export function voteStagePrompt(session: ParliamentSession, candidateText: string, rule: ApprovalRule): string {
-  return [votePrompt({ ...session, deliverable: session.deliverable ?? {
+  const target = { ...session, deliverable: session.deliverable ?? {
     version: 0, round: session.currentRound, title: session.title, markdown: candidateText, updatedBy: '', updatedAt: 0,
-  } }), `The workflow aggregates votes using the ${rule} rule.`].join('\n\n');
+  } };
+  return [votePrompt(target), isCode(session) ? CODE_DELIVERY_VOTE : '', `The workflow aggregates votes using the ${rule} rule.`]
+    .filter(Boolean).join('\n\n');
 }
 
 export function finalizeStagePrompt(session: ParliamentSession, last: ParliamentMessage[]): string {
-  return [brief(session, 'finalize'), candidate(session), stageMessages('Previous workflow stage', last),
-    'Provide a concise sign-off. Use FINALIZE with a summary and optional finalReason. If you include deliverableMarkdown, provide the entire final candidate.',
+  return [brief(session, 'finalize', 'control'), candidate(session), stageMessages('Previous workflow stage', last),
+    isCode(session)
+      ? 'Write the delivery notes and put them, complete, in deliverableMarkdown: what was changed and why (by file or module), how to run and verify it, the check results, and anything left open or worth a follow-up. Use FINALIZE with a short summary.'
+      : 'Provide a concise sign-off. Use FINALIZE with a summary and optional finalReason. If you include deliverableMarkdown, provide the entire final candidate.',
     CONTROL_FORMAT].join('\n\n');
+}
+
+/** Code sessions: the seats that may edit the workspace carry out the plan */
+export function implementStagePrompt(session: ParliamentSession, last: ParliamentMessage[], prior: ParliamentMessage[], canWrite: boolean, customPrompt?: string): string {
+  return [brief(session, 'implement'), candidate(session), stageMessages('Previous workflow stage (review feedback, check results)', last),
+    prior.length ? stageMessages('Earlier developers in this step', prior) : '',
+    canWrite
+      ? [
+        'Implement the plan in the workspace now: edit the files, and run the build or tests you need to be confident.',
+        'If the previous stage lists review objections or failing checks, fix those first, and only those that are real.',
+        'Do not commit, push or switch branches. When you are done, reply with a short report: what you changed (by file), how you verified it, and anything still open.',
+        'Do not paste whole files into the reply: the app shows the diff.',
+      ].join(' ')
+      : 'You cannot edit the workspace. Give the exact changes to make, as unified diffs per file, so that a developer can apply them as they are.',
+    customPrompt].filter(Boolean).join('\n\n');
 }
 
 export interface OpenFloorState {
@@ -219,7 +312,7 @@ export interface OpenFloorState {
 }
 
 export function freeDiscussionPrompt(session: ParliamentSession, floor: OpenFloorState, customPrompt?: string): string {
-  return [brief(session, 'free_discussion'),
+  return [brief(session, 'free_discussion', 'floor'),
     `# Input under discussion\n${floor.input.trim() || '(empty)'}`,
     `# Shared memo\n${floor.memo.trim() || '(empty)'}`,
     stageMessages('Said on this open floor so far', floor.speeches),
@@ -235,9 +328,14 @@ export function freeDiscussionPrompt(session: ParliamentSession, floor: OpenFloo
 }
 
 export function advanceVotePrompt(session: ParliamentSession, last: ParliamentMessage[], rule: ApprovalRule): string {
-  return [brief(session, 'advance_vote'), candidate(session), stageMessages('Previous workflow stage', last),
-    'Decide whether the material above is complete enough for the workflow to move on, or whether it needs another round of work first. This is not the final sign-off: judge readiness for the next step, not perfection.',
-    'Vote approve to move on, or request_changes to refine it again. If you ask for another round, list in blockingObjections what is still missing or wrong, so the next round knows what to work on.',
+  const code = isCode(session);
+  return [brief(session, code ? 'code_review' : 'advance_vote', 'vote'), candidate(session), stageMessages('Previous workflow stage', last),
+    code
+      ? 'Review the code changes above (the diff since the work began) against the plan, the topic and the acceptance criteria. Check correctness, edge cases, error handling, tests and fit with the existing code. Open files in the workspace when the diff alone is not enough. A developer\'s report is a claim: verify it against the diff.'
+      : 'Decide whether the material above is complete enough for the workflow to move on, or whether it needs another round of work first. This is not the final sign-off: judge readiness for the next step, not perfection.',
+    code
+      ? 'Vote approve if the change is correct and complete for this step, or request_changes to send it back to the developers. If you send it back, list in blockingObjections each concrete fix (the file and what to change); leave style preferences out of the blockers.'
+      : 'Vote approve to move on, or request_changes to refine it again. If you ask for another round, list in blockingObjections what is still missing or wrong, so the next round knows what to work on.',
     `The workflow aggregates votes using the ${rule} rule.`,
     'You may explain your view in prose first. End your reply with this block, with verdict set to one of approve, request_changes or abstain. The app reads and hides it, so do not mention or introduce it:',
     `\`\`\`${VOTE_BLOCK_FENCE}\n{"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["what is still missing, if any"]}\n\`\`\``,
@@ -256,4 +354,89 @@ export function directReplyPrompt(session: ParliamentSession, member: MemberConf
       'No protocol blocks are needed.',
     ].join(' '),
   ].join('\n\n');
+}
+
+const REPAIR_TEMPLATE: Record<ProtocolKind, string> = {
+  vote: `\`\`\`${VOTE_BLOCK_FENCE}\n{"verdict":"approve|request_changes|abstain","summary":"your explanation","blockingObjections":["specific blockers, if any"]}\n\`\`\``,
+  control: CONTROL_TEMPLATE,
+  floor: `\`\`\`${FLOOR_BLOCK_FENCE}\n{"speak": true, "input": "complete revised input (optional)", "memo": "complete updated memo (optional)"}\n\`\`\``,
+};
+
+const REPAIR_NOTE: Record<ProtocolKind, string> = {
+  vote: 'Set verdict to what your review concluded, and list the blockers you named, if any.',
+  control: 'Use the action that matches what you decided. If your reply contains a complete new or revised deliverable, copy all of it into deliverableMarkdown.',
+  floor: 'Use {"speak": false} if you meant to pass. Include input or memo only if your reply rewrote them, with their complete text.',
+};
+
+/** How much of the original prompt and of the reply a repair turn repeats (enough for a fresh session) */
+const REPAIR_TASK_CHARS = 2_500;
+const REPAIR_REPLY_CHARS = 16_000;
+
+const tail = (text: string, max: number) => (text.length > max ? `…${text.slice(-max)}` : text);
+
+/**
+ * Asked right after a turn that ended without its required block, instead of waiting it out or counting the reply
+ * as an abstention. Self-contained (task and reply included), so it also works when the member's CLI session had to
+ * be replaced or its context was compacted.
+ */
+export function protocolRepairPrompt(kind: ProtocolKind, originalPrompt: string, reply: string): string {
+  return [
+    'Parliament task: protocol_repair',
+    `Your previous reply ended without its required \`${PROTOCOL_FENCE[kind]}\` block, so it could not be recorded. Do not redo the work and do not use any tools: only add the block.`,
+    `# The task you were answering (end of it)\n${tail(originalPrompt, REPAIR_TASK_CHARS)}`,
+    `# Your previous reply\n${tail(reply.trim() || '(empty)', REPAIR_REPLY_CHARS)}`,
+    `Now reply with only this block, filled in from what you already concluded. ${REPAIR_NOTE[kind]}`,
+    REPAIR_TEMPLATE[kind],
+  ].join('\n\n');
+}
+
+/** How much of the patch a prompt carries; the file list always comes in full */
+export const CODE_PATCH_PROMPT_CHARS = 60_000;
+const CHECK_OUTPUT_PROMPT_CHARS = 6_000;
+
+const statusMark = { added: 'A', modified: 'M', deleted: 'D' } as const;
+
+/** The code context of a step: the changes since the baseline and the latest check run, for every prompt of that step. */
+const TRACKED_NOTE = 'The app records these changes itself, whether or not the workspace is a git repository: do not rely on git commands to see them.';
+
+export function formatCodeContext(changes: CodeChanges | undefined, lastCheck: CodeCheckResult | undefined, unavailable?: string): string {
+  const parts: string[] = [];
+  if (unavailable) {
+    parts.push(`# Code changes since the work began\n(The app cannot track changes here: ${unavailable}. Inspect the workspace directly.)`);
+  } else if (changes) {
+    if (!changes.files.length) {
+      parts.push(`# Code changes since the work began\n${TRACKED_NOTE}\n\n(none yet)`);
+    } else {
+      const list = changes.files.map(file =>
+        `- ${statusMark[file.status]} ${file.path}${file.binary ? ' (binary)' : ` (+${file.added} -${file.removed})`}`);
+      const patch = changes.patch.length > CODE_PATCH_PROMPT_CHARS ? changes.patch.slice(0, CODE_PATCH_PROMPT_CHARS) : changes.patch;
+      const cut = changes.truncated || changes.patch.length > CODE_PATCH_PROMPT_CHARS;
+      parts.push([
+        '# Code changes since the work began',
+        TRACKED_NOTE,
+        `${changes.files.length} file(s) changed, +${changes.added} -${changes.removed}`,
+        list.join('\n'),
+        patch ? `\`\`\`diff\n${patch}\n\`\`\`` : '',
+        cut ? '(The diff above is cut short. Open the files in the workspace for the rest.)' : '',
+      ].filter(Boolean).join('\n\n'));
+    }
+  }
+  if (lastCheck) {
+    const output = lastCheck.output.length > CHECK_OUTPUT_PROMPT_CHARS ? `…${lastCheck.output.slice(-CHECK_OUTPUT_PROMPT_CHARS)}` : lastCheck.output;
+    parts.push([
+      '# Latest checks',
+      'The app ran these itself in the workspace after the latest changes. Treat this result as authoritative: if you could not run a command yourself, rely on it rather than calling the checks unverified.',
+      `\`${lastCheck.command}\`: ${checkVerdict(lastCheck)}`,
+      output ? `\`\`\`text\n${output}\n\`\`\`` : '',
+    ].filter(Boolean).join('\n\n'));
+  }
+  return parts.join('\n\n');
+}
+
+function checkVerdict(check: CodeCheckResult): string {
+  const seconds = Math.round(check.durationMs / 100) / 10;
+  if (check.passed) return `passed (${seconds} s)`;
+  if (check.timedOut) return `timed out after ${seconds} s`;
+  if (check.error) return `could not run (${check.error})`;
+  return `failed with exit code ${check.exitCode} (${seconds} s)`;
 }

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { DEFAULT_SCHEMA, Type, dump, load } from 'js-yaml';
 import type { EffortLevel, HarnessStatus, ModelInfo, ToolActivity } from '../../shared/types';
 import {
   asEffort,
@@ -162,10 +163,14 @@ async function findDsh(timeout = STARTUP_TIMEOUT): Promise<string | undefined> {
  * headless runs inherit custom providers configured in DeepSeek Harness Desktop.
  */
 export function extractLlmPiAiPatchBlock(yamlContent: string): string | undefined {
+  return extractDshEntryBlock(yamlContent, 'llm-pi-ai');
+}
+
+function extractDshEntryBlock(yamlContent: string, id: string): string | undefined {
   const lines = yamlContent.split(/\r?\n/);
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
-    if (/^-\s+id\s*:\s*['"]?llm-pi-ai['"]?\s*$/.test(lines[i])) {
+    if (/^-\s+id\s*:\s*['"]?([\w-]+)['"]?\s*$/.exec(lines[i])?.[1] === id) {
       start = i;
       break;
     }
@@ -507,6 +512,61 @@ export function buildDshRuntimePatchYaml(options: {
   return `${blocks.join('\n')}\n`;
 }
 
+// Cordis expressions must round-trip as tagged strings; only DSH interprets them.
+class DshExpression {
+  constructor(readonly source: string) {}
+}
+
+const dshSchema = DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', {
+  kind: 'scalar',
+  instanceOf: DshExpression,
+  construct: (source: string) => new DshExpression(source),
+  represent: expression => (expression as DshExpression).source,
+}));
+
+function dshContextPlugin(provider: string | undefined, customBlock: string | undefined) {
+  if (provider === 'deepseek-account') return 'llm-deepseek-account';
+  if (provider && customBlock && providerNames(customBlock).includes(provider)) return 'llm-pi-ai';
+  return undefined;
+}
+
+function dshContextOverlay(composed: string, pluginId: string, provider: string, modelId: string, contextWindow: number): string {
+  const block = extractDshEntryBlock(composed, pluginId);
+  if (!block) throw new Error(t('error.member.contextWindowUnsupported'));
+  const entries: unknown = load(block, { schema: dshSchema });
+  const config = asRecord(asRecord(Array.isArray(entries) ? entries[0] : undefined).config);
+  const route = pluginId === 'llm-pi-ai' ? asRecord(asRecord(config.providers)[provider]) : config;
+  const models = Array.isArray(route.models) ? route.models : [];
+  const entry = models.find(model => asRecord(model).id === modelId);
+  if (entry) {
+    asRecord(entry).contextWindow = contextWindow;
+  } else {
+    const overrides = asRecord(route.modelOverrides);
+    route.modelOverrides = { ...overrides, [modelId]: { ...asRecord(overrides[modelId]), contextWindow } };
+  }
+  if (pluginId === 'llm-pi-ai') config.providers = { ...asRecord(config.providers), [provider]: route };
+  return dump([{ id: pluginId, config }], { schema: dshSchema, noRefs: true });
+}
+
+async function applyDshContextWindow(command: HarnessCommand, patch: string, pluginId: string,
+  provider: string, config: HarnessSessionConfig): Promise<string> {
+  if (config.contextWindow === undefined) return patch;
+  const file = path.join(tmpdir(), `parliaments-dsh-context-${randomUUID()}.yml`);
+  try {
+    fs.writeFileSync(file, patch, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    const dumpCommand = process.versions.electron && command.file === process.execPath
+      ? { ...command, env: { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } }
+      : command;
+    const composed = await runHarnessCommand(dumpCommand, ['--profile', 'headless', '--patch', file, '--dump-config'], STARTUP_TIMEOUT, config.cwd);
+    // A Cordis overlay replaces the entire plugin config, so start from the composed route.
+    return patch + dshContextOverlay(composed, pluginId, provider, config.modelId, config.contextWindow);
+  } catch {
+    throw new Error(t('error.member.contextWindowUnsupported'));
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
 export interface DshJsonEvent {
   sessionId?: string;
   text?: string;
@@ -591,6 +651,7 @@ class DeepSeekSession implements HarnessAgentSession {
     private readonly config: HarnessSessionConfig,
     private readonly provider: string | undefined,
     private readonly llmPiAiBlock: string | undefined,
+    private readonly runtimePatch: string,
     private readonly onDispose: () => void,
   ) {}
 
@@ -614,15 +675,7 @@ class DeepSeekSession implements HarnessAgentSession {
     if (signal?.aborted) return { ...result, aborted: true };
 
     const patchFile = path.join(tmpdir(), `parliaments-dsh-${randomUUID()}.yml`);
-    fs.writeFileSync(
-      patchFile,
-      buildDshRuntimePatchYaml({
-        modelId: this.modelId,
-        provider: this.provider,
-        llmPiAiBlock: this.llmPiAiBlock,
-      }),
-      'utf8',
-    );
+    fs.writeFileSync(patchFile, this.runtimePatch, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
 
     const args = [
       '--profile', 'headless',
@@ -840,7 +893,9 @@ export class DeepSeekAdapter implements HarnessAdapter {
       ...base,
       version,
       availability: 'ready',
-      models: catalog.models,
+      models: catalog.models.map(model => dshContextPlugin(catalog.providers.get(model.id), catalog.llmPiAiBlock)
+        ? { ...model, contextWindow: { minimum: 1 } }
+        : model),
     };
   }
 
@@ -866,11 +921,19 @@ export class DeepSeekAdapter implements HarnessAdapter {
         throw new Error(t('error.dsh.unknownModel', { model: config.modelId }));
       }
     }
+    const command = dshCommand(binary, this.managed?.()?.nodePath);
+    let runtimePatch = buildDshRuntimePatchYaml({ modelId: config.modelId, provider, llmPiAiBlock: this.llmPiAiBlock });
+    if (config.contextWindow !== undefined) {
+      const pluginId = dshContextPlugin(provider, this.llmPiAiBlock);
+      if (!provider || !pluginId) throw new Error(t('error.member.contextWindowUnsupported'));
+      runtimePatch = await applyDshContextWindow(command, runtimePatch, pluginId, provider, config);
+    }
     const session = new DeepSeekSession(
-      dshCommand(binary, this.managed?.()?.nodePath),
+      command,
       config,
       provider,
       this.llmPiAiBlock,
+      runtimePatch,
       () => this.sessions.delete(session),
     );
     this.sessions.add(session);

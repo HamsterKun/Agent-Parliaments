@@ -3,16 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from '../../shared/harness-install';
+import { LOGIN_SITES, type HarnessInstallOptions, type HarnessInstallProgress, type InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, spawnHarness } from './codex-adapter';
 import { t } from '../../shared/i18n';
 import {
-  AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES,
-  loginShell, runInstallProcess, type DistributionFetch, type InstallUpdate, type ManagedHarness,
+  AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES, LOGIN_HARNESSES,
+  isNpmHarness, loginShell, npmCliPath, runInstallProcess, type DistributionFetch, type InstallUpdate, type ManagedHarness,
 } from './harness-distributions';
+
+function usableNode(nodePath?: string): string | undefined {
+  return nodePath && existingExecutable(nodePath) && existingExecutable(npmCliPath(nodePath)) ? nodePath : undefined;
+}
 
 function validateId(id: InstallableHarnessId): void {
   if (!INSTALLABLE_HARNESSES.includes(id)) throw new Error(t('install.notInstallable'));
+}
+
+function validateLoginId(id: InstallableHarnessId): void {
+  if (!LOGIN_HARNESSES.includes(id)) throw new Error(t('install.notInstallable'));
 }
 
 function escapePowerShell(value: string): string {
@@ -23,6 +31,7 @@ export class HarnessInstaller {
   private readonly file: string;
   private directory: string;
   private installations: Partial<Record<InstallableHarnessId, ManagedHarness>> = {};
+  private sharedNodePath?: string;
   private active?: { id: InstallableHarnessId; controller: AbortController; promise: Promise<void> };
   private readonly loginWindows = new Map<InstallableHarnessId, ChildProcess>();
   private readonly distributions: HarnessDistributions;
@@ -44,6 +53,8 @@ export class HarnessInstaller {
           this.installations[id] = { binaryPath, nodePath };
         }
       }
+      const sharedNodePath = firstString(data.sharedNodePath);
+      this.sharedNodePath = sharedNodePath && path.isAbsolute(sharedNodePath) ? sharedNodePath : undefined;
     } catch {
       // A new installation starts with an empty catalog.
     }
@@ -58,8 +69,10 @@ export class HarnessInstaller {
 
   get(id: InstallableHarnessId): ManagedHarness | undefined {
     const entry = this.installations[id];
-    if (entry && existingExecutable(entry.binaryPath) && (!entry.nodePath || existingExecutable(entry.nodePath))) return entry;
-    return undefined;
+    if (!entry || !existingExecutable(entry.binaryPath)) return undefined;
+    if (!isNpmHarness(id)) return !entry.nodePath || existingExecutable(entry.nodePath) ? entry : undefined;
+    const nodePath = usableNode(this.sharedNodePath) ?? this.findLegacyNode() ?? existingExecutable(entry.nodePath);
+    return nodePath ? { binaryPath: entry.binaryPath, nodePath } : undefined;
   }
 
   install(
@@ -81,17 +94,8 @@ export class HarnessInstaller {
     update({ phase: 'preparing', detail: t('install.preparing') });
     await mkdir(directory, { recursive: true });
     const engineDir = await mkdtemp(path.join(directory, `${id}-`));
-    let runtimeDir: string | undefined;
     try {
-      let nodePath: string | undefined;
-      if (id === 'workbuddy' || id === 'deepseek') {
-        nodePath = Object.values(this.installations).map(entry => entry?.nodePath).find(file => Boolean(existingExecutable(file)));
-        if (!nodePath) {
-          runtimeDir = await mkdtemp(path.join(directory, 'node-24-'));
-          const extracted = await this.distributions.installNode(runtimeDir, update, signal);
-          nodePath = path.join(extracted, 'node.exe');
-        }
-      }
+      const nodePath = isNpmHarness(id) ? await this.ensureSharedNode(directory, update, signal) : undefined;
       const binaryPath = await this.distributions.install(id, engineDir, nodePath, update, signal);
       update({ phase: 'checking', detail: t('install.verifying') });
       await runInstallProcess(
@@ -100,20 +104,62 @@ export class HarnessInstaller {
       );
       signal.throwIfAborted();
       const installations = { ...this.installations, [id]: { binaryPath, nodePath } };
-      await mkdir(this.settingsDir, { recursive: true });
-      const settingsStage = `${this.file}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(settingsStage, JSON.stringify({ directory, installations }, null, 2), { flag: 'wx' });
-        await rename(settingsStage, this.file);
-      } finally {
-        await rm(settingsStage, { force: true }).catch(() => {});
-      }
+      await this.save(directory, installations, this.sharedNodePath);
       this.installations = installations;
       this.directory = directory;
     } catch (error) {
-      const cleanup = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 } as const;
-      await Promise.allSettled([rm(engineDir, cleanup), runtimeDir && rm(runtimeDir, cleanup)]);
+      await rm(engineDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
       throw error;
+    }
+  }
+
+  private findLegacyNode(): string | undefined {
+    for (const id of INSTALLABLE_HARNESSES) {
+      if (!isNpmHarness(id)) continue;
+      const nodePath = usableNode(this.installations[id]?.nodePath);
+      if (nodePath) return nodePath;
+    }
+    return undefined;
+  }
+
+  private async ensureSharedNode(directory: string, update: InstallUpdate, signal: AbortSignal): Promise<string> {
+    const shared = usableNode(this.sharedNodePath);
+    if (shared) return shared;
+
+    const legacy = this.findLegacyNode();
+    if (legacy) {
+      await this.save(this.directory, this.installations, legacy);
+      this.sharedNodePath = legacy;
+      return legacy;
+    }
+
+    const runtimeDir = await mkdtemp(path.join(directory, 'agent-parliaments-node-24-'));
+    try {
+      const extracted = await this.distributions.installNode(runtimeDir, update, signal);
+      const nodePath = usableNode(path.join(extracted, 'node.exe'));
+      if (!nodePath) throw new Error(t('install.nodeNotReady'));
+      signal.throwIfAborted();
+      await this.save(this.directory, this.installations, nodePath);
+      this.sharedNodePath = nodePath;
+      return nodePath;
+    } catch (error) {
+      await rm(runtimeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+      throw error;
+    }
+  }
+
+  private async save(
+    directory: string,
+    installations: typeof this.installations,
+    sharedNodePath: string | undefined,
+  ): Promise<void> {
+    await mkdir(this.settingsDir, { recursive: true });
+    const stage = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(stage, JSON.stringify({ directory, sharedNodePath, installations }, null, 2), { flag: 'wx' });
+      await rename(stage, this.file);
+    } finally {
+      await rm(stage, { force: true }).catch(() => {});
     }
   }
 
@@ -121,8 +167,10 @@ export class HarnessInstaller {
     if (this.active?.id === id) this.active.controller.abort(new Error(t('install.cancelled')));
   }
 
-  async openLogin(id: InstallableHarnessId, detectedPath?: string): Promise<void> {
-    validateId(id);
+  async openLogin(id: InstallableHarnessId, detectedPath?: string, site?: string): Promise<void> {
+    validateLoginId(id);
+    const sites = LOGIN_SITES[id];
+    if (site !== undefined && !sites?.includes(site)) throw new Error(t('install.notInstallable'));
     if (!distributionSupported()) throw new Error(t('install.loginUnsupported'));
     const installation = this.get(id) ?? this.detectedCli(detectedPath);
     if (!installation) throw new Error(t('install.cliNotInstalled'));
@@ -132,7 +180,8 @@ export class HarnessInstaller {
       ? existingExecutable(path.resolve(path.dirname(installation.binaryPath), '../../../../DeepSeek Harness.exe'))
       : undefined;
     const command = desktop ? { file: desktop, args: [] } : harnessCommandFor(installation);
-    const invoke = [command.file, ...command.args, ...(desktop ? [] : AUTH_ARGS[id])].map(escapePowerShell).join(' ');
+    const loginArgs = desktop ? [] : [...AUTH_ARGS[id], ...(site ? [site] : [])];
+    const invoke = [command.file, ...command.args, ...loginArgs].map(escapePowerShell).join(' ');
     const consoleScript = `& ${invoke}\nif ($LASTEXITCODE -ne 0) { Read-Host "Press Enter to close" }`;
     const encoded = Buffer.from(consoleScript, 'utf16le').toString('base64');
     const script = [

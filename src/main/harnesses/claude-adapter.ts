@@ -13,6 +13,11 @@ import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig } from '
 export { parseStreamJsonLine as parseClaudeStreamLine } from './stream-json-session';
 
 const installHint = () => t('harness.claude.installHint');
+const CLAUDE_EXTENDED_CONTEXT = 1_000_000;
+
+function supportsExtendedContext(model: string): boolean {
+  return /^(?:(?:opus|sonnet|opusplan)|claude-(?:opus|sonnet)-4-6)(?:\[1m\])?$/i.test(model) || /\[1m\]$/i.test(model);
+}
 
 const DEFAULT_CLAUDE_MODELS: ModelInfo[] = [
   {
@@ -155,7 +160,9 @@ export class ClaudeAdapter implements HarnessAdapter {
         ...base,
         version,
         availability: 'ready',
-        models: discoverClaudeModels(),
+        models: discoverClaudeModels().map(model => supportsExtendedContext(model.id)
+          ? { ...model, contextWindow: { choices: [CLAUDE_EXTENDED_CONTEXT] } }
+          : model),
       };
     } catch (error) {
       return {
@@ -170,7 +177,15 @@ export class ClaudeAdapter implements HarnessAdapter {
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
     const binary = this.managed?.()?.binaryPath ?? findClaude();
     if (!binary) throw new Error('Claude Code executable not found');
-    const session = new StreamJsonSession(this.id, this.name, claudeCommand(binary), config, () => this.sessions.delete(session));
+    let launchModel = config.modelId;
+    if (config.contextWindow !== undefined) {
+      if (config.contextWindow !== CLAUDE_EXTENDED_CONTEXT || !supportsExtendedContext(config.modelId)) {
+        throw new Error(t('error.member.contextWindowUnsupported'));
+      }
+      if (!/\[1m\]$/i.test(launchModel)) launchModel += '[1m]';
+    }
+    const session = new StreamJsonSession(this.id, this.name, claudeCommand(binary), config,
+      () => this.sessions.delete(session), undefined, [], launchModel);
     this.sessions.add(session);
     return session;
   }

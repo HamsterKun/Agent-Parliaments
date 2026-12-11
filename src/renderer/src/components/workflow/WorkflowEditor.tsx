@@ -8,7 +8,7 @@ import { CheckCircle2, CircleAlert, Copy, LayoutPanelTop, LockKeyhole, PanelLeft
 import '@xyflow/react/dist/style.css';
 import {
   DEFAULT_WORKFLOW_ID, validateWorkflowPreset, WORKFLOW_COLUMN_STEP, WORKFLOW_NODE_CATALOG,
-  WorkflowPresetSchema, workflowBackEdges, workflowNodeMetadata,
+  WorkflowPresetSchema, workflowBackEdges, workflowKind, workflowNodeMetadata,
   type WorkflowEdge, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset, type WorkflowSourceHandle, type WorkflowValidationIssue,
 } from '@shared/workflow';
 import { t } from '@shared/i18n';
@@ -417,6 +417,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
           options={workflows.map(preset => ({
             value: preset.id,
             label: preset.name,
+            ...(workflowKind(preset) === 'code' ? { hint: t('workflow.kind.code') } : {}),
             group: preset.isBuiltIn ? t('workflow.editor.builtIn') : t('workflow.editor.mine'),
           }))} />
         {readOnly ? (

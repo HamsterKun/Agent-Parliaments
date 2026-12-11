@@ -102,9 +102,9 @@ export function registerIpcHandlers(
     return registry.refresh(id);
   });
   handle(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, (_event, id: InstallableHarnessId) => installer.cancel(id));
-  handle(IPC_CHANNELS.HARNESS_LOGIN, async (_event, id: InstallableHarnessId) => {
+  handle(IPC_CHANNELS.HARNESS_LOGIN, async (_event, id: InstallableHarnessId, site?: string) => {
     const binaryPath = installer.get(id)?.binaryPath ?? (await registry.getStatus(id)).binaryPath;
-    await installer.openLogin(id, binaryPath);
+    await installer.openLogin(id, binaryPath, site);
   });
 
   handle(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, async (_event, config: CustomApiConfig) => {
@@ -169,6 +169,9 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.SESSION_FORCE_FINALIZE, async (_event, sessionId: string) => {
     return orchestrator.forceFinalizeSession(sessionId);
   });
+
+  handle(IPC_CHANNELS.CODE_CHANGES, (_event, sessionId: string) => orchestrator.codeChanges(sessionId));
+  handle(IPC_CHANNELS.CODE_REVERT, async (_event, sessionId: string) => ({ files: await orchestrator.revertCodeChanges(sessionId) }));
 
   handle(IPC_CHANNELS.SESSION_DELETE, async (_event, sessionId: string) => {
     const deleted = await orchestrator.deleteSession(sessionId);

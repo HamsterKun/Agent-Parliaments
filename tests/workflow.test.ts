@@ -239,8 +239,8 @@ describe('computeNodeSnapAlignment', () => {
 });
 
 describe('validateWorkflowPreset', () => {
-  it('accepts the four built-ins, including cycles with implicit limits', () => {
-    expect(builtInWorkflowPresets()).toHaveLength(4);
+  it('accepts the five built-ins, including cycles with implicit limits', () => {
+    expect(builtInWorkflowPresets()).toHaveLength(5);
     for (const preset of builtInWorkflowPresets()) {
       expect(validateWorkflowPreset(preset)).toEqual({ valid: true, issues: [] });
       expect(validateWorkflowPreset({ ...preset, edges: preset.edges.map(edge => ({ ...edge, maxTraversals: undefined })) }).valid).toBe(true);
@@ -343,7 +343,7 @@ describe('workflow storage and execution', () => {
     expect(duplicate).toMatchObject({ version: 1, name: '改名 (副本)', nodes: updated.nodes, isBuiltIn: false });
     expect(duplicate.id).not.toBe(saved.id);
     expect(readdirSync(path.join(directory, 'workflows')).sort()).toEqual([`${saved.id}.json`, `${duplicate.id}.json`].sort());
-    expect(fromDisk.listPresets()).toHaveLength(6);
+    expect(fromDisk.listPresets()).toHaveLength(7);
     expect(fromDisk.deletePreset(saved.id)).toBe(true);
     expect(fromDisk.deletePreset(saved.id)).toBe(false);
     expect(fromDisk.resolvePreset(saved.id).id).toBe(DEFAULT_WORKFLOW_ID);
@@ -662,6 +662,8 @@ describe('workflow storage and execution', () => {
     await engine.updateSession(id, { workflowId: 'quick-roundtable' });
     await engine.resolveHumanGate(id, 'reject', '补充降级方案');
     const second = await state(id, session => Boolean(session.pendingHumanGate) && session.currentRound > first.currentRound);
+    // One send-back is one more round, though it passes the debate, the revision and the gate again
+    expect([first.currentRound, second.currentRound]).toEqual([1, 2]);
     expect(second.workflowSnapshot).toEqual(first.workflowSnapshot);
     expect(test.calls.filter(call => call.task === 'red_team')[1].prompt).toContain('补充降级方案');
     await engine.resolveHumanGate(id, 'approve');
@@ -674,6 +676,43 @@ describe('workflow storage and execution', () => {
     const followUp = await state(id, session => completed(session) && session.workflowSnapshot?.id === 'quick-roundtable');
     expect(followUp.currentRound).toBe(1);
     expect(followUp.stopReason).toBe('workflow_completed');
+  });
+
+  it('continues each seat in its own CLI conversation across runs of one session', async () => {
+    const test = scripted();
+    const opened: Array<{ member: string; resumeId?: string }> = [];
+    let threads = 0;
+    const adapter: HarnessAdapter = {
+      ...test.adapter,
+      async createSession(config) {
+        opened.push({ member: config.memberName, resumeId: config.resumeId });
+        const session = await test.adapter.createSession(config);
+        return { ...session, resumeId: config.resumeId ?? `thread-${++threads}` };
+      },
+    };
+    const engine = useAdapter(adapter);
+    const { id } = await engine.createSession({ ...input, autoStart: true, workflowId: 'quick-roundtable' });
+    const first = await state(id, completed);
+    const firstThreads = { ...first.agentThreads };
+    expect(Object.keys(firstThreads)).toHaveLength(input.members!.length);
+    expect(opened.every(entry => entry.resumeId === undefined)).toBe(true);
+
+    opened.length = 0;
+    await engine.dispatchPrompt(id, { message: '再补充一下', workflowId: 'quick-roundtable' });
+    const asked = (session: ParliamentSession) => session.messages.filter(message => message.senderType === 'user').length;
+    const second = await state(id, session => completed(session) && asked(session) === asked(first) + 1);
+    expect(opened.map(entry => entry.resumeId).sort()).toEqual(Object.values(firstThreads).map(thread => thread.id).sort());
+    expect(second.agentThreads).toEqual(firstThreads);
+
+    // A seat whose model changed starts a new conversation; the others carry on
+    const edited = second.members.find(seat => seat.displayName === '评审')!;
+    await engine.updateSession(id, { members: second.members.map(seat => seat.id === edited.id ? { ...seat, modelId: 'other' } : seat) });
+    opened.length = 0;
+    await engine.dispatchPrompt(id, { message: '最后确认', workflowId: 'quick-roundtable' });
+    const third = await state(id, session => completed(session) && asked(session) === asked(first) + 2);
+    expect(opened.find(entry => entry.member === '评审')?.resumeId).toBeUndefined();
+    expect(opened.filter(entry => entry.resumeId).length).toBe(input.members!.length - 1);
+    expect(third.agentThreads?.[edited.id]?.id).not.toBe(firstThreads[edited.id].id);
   });
 
   it('routes a regular chat reply through the rejected handle and can stop while waiting', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "agent-parliaments",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Local multi-agent harness council desktop app (Antigravity, Codex, Claude Code, DeepSeek Harness, WorkBuddy, Custom API)",
   "main": "./out/main/index.js",
   "author": "Agent Parliaments",
@@ -18,6 +18,7 @@
   "dependencies": {
     "@xyflow/react": "^12.12.1",
     "electron-updater": "^6.8.11",
+    "js-yaml": "^4.3.3",
     "lucide-react": "^0.511.0",
     "marked": "^15.0.12",
     "unpdf": "^3.0.0",
@@ -25,7 +26,13 @@
     "zustand": "^5.0.5"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/source-serif-4": "^5.3.2",
+    "@fontsource-variable/syne": "^5.3.1",
+    "@fontsource/biz-udmincho": "^5.3.1",
+    "@fontsource/kaushan-script": "^5.3.1",
     "@tailwindcss/vite": "^4.1.8",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.15.29",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.6",
@@ -63,7 +70,8 @@
     "files": [
       "out/**/*",
       "resources/icon.ico",
-      "resources/icon.png"
+      "resources/icon.png",
+      "resources/licenses/**/*"
     ],
     "extraResources": [
       {

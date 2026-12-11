@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, MessageCircle, Workflow } from 'lucide-react';
-import { DEFAULT_WORKFLOW_ID } from '@shared/workflow';
+import { defaultWorkflowId, workflowKind } from '@shared/workflow';
 import type { ParliamentSession } from '@shared/types';
 import { useParliamentStore, useT } from '../../store/useParliamentStore';
 
@@ -11,7 +11,10 @@ export function WorkflowPresetPicker({ session, disabled, directAvailable }: {
   directAvailable: boolean;
 }) {
   const t = useT();
-  const workflows = useParliamentStore(state => state.workflows);
+  const allWorkflows = useParliamentStore(state => state.workflows);
+  // Code sessions run code workflows only, discussions the rest
+  const kind = session.kind ?? 'discussion';
+  const workflows = allWorkflows.filter(preset => workflowKind(preset) === kind);
   const updateSession = useParliamentStore(state => state.updateSession);
   const openWorkflowEditor = useParliamentStore(state => state.openWorkflowEditor);
   const [open, setOpen] = useState(false);
@@ -21,7 +24,8 @@ export function WorkflowPresetPicker({ session, disabled, directAvailable }: {
   const picker = useRef<HTMLDivElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const chosen = workflows.find(workflow => workflow.id === session.workflowId) ?? workflows[0];
+  const chosen = workflows.find(workflow => workflow.id === session.workflowId)
+    ?? workflows.find(workflow => workflow.id === defaultWorkflowId(kind)) ?? workflows[0] ?? allWorkflows[0];
   const current = disabled && session.workflowSnapshot ? session.workflowSnapshot : chosen;
   const direct = !disabled && directAvailable && session.conversationMode === 'direct';
   const title = direct ? t('workflow.picker.directDesc') : disabled ? t('workflow.picker.running', { name: current.name })
@@ -86,7 +90,7 @@ export function WorkflowPresetPicker({ session, disabled, directAvailable }: {
               </span>
             </span>
           </button>
-          <div className="border-t border-zinc-100 px-2 pb-1 pt-2 text-[10.5px] font-medium text-zinc-400">{t('workflow.picker.councilGroup')}</div>
+          <div className="border-t border-zinc-100 px-2 pb-1 pt-2 text-[10.5px] font-medium text-zinc-400">{t(kind === 'code' ? 'workflow.picker.codeGroup' : 'workflow.picker.councilGroup')}</div>
           <div className="max-h-60 overflow-y-auto space-y-0.5" role="group" aria-label={t('workflow.picker.group')}>
             {workflows.map(preset => {
               const selected = !direct && preset.id === chosen.id;
@@ -113,7 +117,7 @@ export function WorkflowPresetPicker({ session, disabled, directAvailable }: {
           </div>
           <div className="mt-1 border-t border-zinc-100 pt-1">
             <button type="button" className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-100/80 transition-colors cursor-pointer"
-              onClick={() => openWorkflowEditor(chosen.id || DEFAULT_WORKFLOW_ID)}>
+              onClick={() => openWorkflowEditor(chosen.id || defaultWorkflowId(kind))}>
               {t('workflow.picker.openEditor')} <ArrowRight size={13} className="text-zinc-400" />
             </button>
           </div>

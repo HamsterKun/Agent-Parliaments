@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CircleAlert, CircleCheck, Download, LoaderCircle, LogIn, RotateCw, X, RefreshCw, Terminal } from 'lucide-react';
-import type { HarnessInstallOptions, InstallableHarnessId } from '@shared/harness-install';
+import { ONE_CLICK_INSTALLABLE, type HarnessInstallOptions, type InstallableHarnessId } from '@shared/harness-install';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { installPercent, isInstallBusy, useInstallStore, type InstallJob } from '../store/useInstallStore';
 import { AVAILABILITY_DOT } from '../theme';
@@ -170,7 +170,7 @@ export const HarnessDrawer: React.FC = () => {
             const isConnected = h.availability === 'ready';
             const isCustomApi = h.id === 'custom-api';
             const embeddedWorkBuddy = h.id === 'workbuddy' && h.binaryPath?.endsWith('codebuddy-lite-wb.mjs');
-            const canInstall = options?.supported && h.id !== 'custom-api' && (!h.binaryPath || embeddedWorkBuddy);
+            const canInstall = options?.supported && Boolean(installId && ONE_CLICK_INSTALLABLE.includes(installId)) && (!h.binaryPath || embeddedWorkBuddy);
             const canLogin = options?.supported && h.id !== 'custom-api' && h.binaryPath && !embeddedWorkBuddy;
             const installHint = (options || optionsError) && !canInstall && !isConnected ? h.installHint : undefined;
             const job = installId ? jobs[installId] : undefined;

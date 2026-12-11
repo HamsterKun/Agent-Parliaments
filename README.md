@@ -6,7 +6,7 @@
 
 **把你电脑上的 AI Agent 请到同一张圆桌上，让它们讨论、互评、表决，再交给你一份它们都同意的答案。**
 
-Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · 任意 OpenAI 兼容 API
+Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · Qoder国际版 · Qoder中国版 · ZCode · 任意 OpenAI 兼容 API
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
@@ -101,6 +101,9 @@ Agent Parliaments 让它们直接开会：每位成员先各自独立写方案�
 | **Claude Code** | 使用本机的 `claude` 命令行 |
 | **DeepSeek Harness** | 自动识别 DSH 桌面版或 `dsh` 命令行 |
 | **WorkBuddy** | 使用 `codebuddy` 命令行 |
+| **Qoder国际版** | qoder.com 账号，使用 `qoder` 命令行，可在应用内一键安装 |
+| **Qoder中国版** | qoder.cn 账号（原通义灵码），使用 `qodercn` 命令行，可在应用内一键安装 |
+| **ZCode** | 使用 `zcode` 命令行，可在应用内一键安装，模型沿用 ZCode 自己的配置 |
 | **自定义 API** | 任何兼容 OpenAI 接口的模型服务，填上地址和密钥即可 |
 
 左下角能看到每个 Agent 是否已就绪。打开「引擎」面板，可以查看安装位置、可用模型，并直接登录；**还没装的 Agent 可以在应用里一键安装**，不需要自己配环境。
@@ -129,7 +132,7 @@ Agent Parliaments 让它们直接开会：每位成员先各自独立写方案�
 
 <br>
 
-应用内的一键安装会从各家官方渠道下载程序，DeepSeek 和 WorkBuddy 需要的 Node.js 也会自动准备好，不会改动你的系统环境。如果你更习惯自己安装：
+应用内的一键安装会从各家官方渠道下载程序。DeepSeek、WorkBuddy、Qoder 国际版和 Qoder 中国版共用应用管理的 Node.js，首次需要时会自动准备。如果你更习惯自己安装：
 
 - **Codex**：安装 Codex 桌面版或 `codex` 命令行并登录，应用会自动识别。
 - **Antigravity**：在 PowerShell 中运行下面的命令，装好后在新终端里执行一次 `agy` 完成登录。
@@ -143,7 +146,19 @@ Agent Parliaments 让它们直接开会：每位成员先各自独立写方案�
   ```
   使用 API Key 时，设置环境变量 `CODEBUDDY_API_KEY`；中国站还需设置 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`。详见 [官方安装指南](https://www.codebuddy.cn/docs/cli/installation) 和 [认证说明](https://www.codebuddy.cn/docs/cli/iam)。
 
-装好后回到应用，在「引擎」面板里点「刷新」即可。如果 Agent 装在不常见的位置，可以用 `CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH` 等环境变量告诉应用去哪里找。
+- **Qoder国际版**：在 PowerShell 运行官方安装脚本，然后登录（也可以设置 `QODER_PERSONAL_ACCESS_TOKEN`）。
+  ```powershell
+  irm https://qoder.com/install.ps1 | iex
+  qoder login
+  ```
+- **Qoder中国版**：中国大陆账号用这个版本。它和国际版是两套独立的账号，令牌变量是 `QODERCN_PERSONAL_ACCESS_TOKEN`（在 qoder.cn/account/integrations 创建）。详见 [官方说明](https://docs.qoder.cn/cli/installation)。
+  ```powershell
+  irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex
+  qodercn login
+  ```
+- **ZCode**：官方没有提供 Windows 版命令行。应用内一键安装的是我们用 [ZCode 官方源码](https://github.com/zai-org/ZCode)（Apache-2.0）构建的单文件版本，发布在本项目的 Releases 里，下载时会校验 SHA-256；构建方法见 `scripts/build-zcode-cli.mjs`。也可以自己按 ZCode 仓库的说明构建。装好后运行 `zcode login` 登录，模型在 ZCode 自己的配置里选择。
+
+装好后回到应用，在「引擎」面板里点「刷新」即可。如果 Agent 装在不常见的位置，可以用 `CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH`、`QODER_BINARY_PATH`、`QODERCN_BINARY_PATH`、`ZCODE_BINARY_PATH` 等环境变量告诉应用去哪里找。
 
 </details>
 

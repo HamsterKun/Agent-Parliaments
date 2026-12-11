@@ -1,7 +1,7 @@
 import type { TokenUsage } from './usage';
 import type { WorkflowPreset } from './workflow';
 
-export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'custom-api';
+export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'qoder' | 'qodercn' | 'zcode' | 'custom-api';
 
 export interface CustomApiConfig {
   baseUrl: string;
@@ -22,12 +22,15 @@ export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
 export type SandboxMode = 'read-only' | 'workspace-write';
 
+export type ContextWindowOptions = { minimum: number } | { choices: number[] };
+
 export interface ModelInfo {
   id: string;
   displayName: string;
   efforts: EffortLevel[];
   defaultEffort?: EffortLevel;
   description?: string;
+  contextWindow?: ContextWindowOptions;
 }
 
 export type HarnessAvailability = 'ready' | 'missing' | 'coming_soon' | 'error';
@@ -41,6 +44,7 @@ export interface HarnessStatus {
   binaryPath?: string;
   version?: string;
   models: ModelInfo[];
+  contextWindow?: ContextWindowOptions;
   installHint?: string;
   error?: string;
   checkedAt: number;
@@ -52,6 +56,7 @@ export interface MemberConfig {
   harnessId: HarnessId;
   modelId: string;
   effort: EffortLevel;
+  contextWindow?: number;
   role: string;
   isModerator: boolean;
   sandbox: SandboxMode;
@@ -148,6 +153,8 @@ export interface ParliamentMessage {
   error?: string;
   /** Tokens the engine reported for this turn */
   usage?: TokenUsage;
+  /** A check run by the app in a code session */
+  check?: CodeCheckResult;
   createdAt: number;
   completedAt?: number;
 }
@@ -171,7 +178,68 @@ export interface PendingHumanGate {
 /** council: a message starts the workflow; direct: after a run, the moderator (or an @-mentioned member) just answers */
 export type ConversationMode = 'council' | 'direct';
 
+/** discussion: the council debates and delivers a document; code: it works on the files in the workspace */
+export type SessionKind = 'discussion' | 'code';
+
+export interface CodeChangedFile {
+  /** Relative to the workspace, with forward slashes */
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+  added: number;
+  removed: number;
+  binary?: boolean;
+}
+
+/** What changed in a code session's workspace since its baseline */
+export interface CodeChanges {
+  files: CodeChangedFile[];
+  patch: string;
+  /** The patch was cut short */
+  truncated: boolean;
+  added: number;
+  removed: number;
+}
+
+export interface CodeCheckResult {
+  command: string;
+  exitCode: number | null;
+  passed: boolean;
+  output: string;
+  durationMs: number;
+  timedOut?: boolean;
+  error?: string;
+  finishedAt: number;
+}
+
+/** A code session's bookkeeping: the snapshot its changes are measured from, and the latest check run */
+export interface CodeSessionState {
+  /** Git tree of the workspace when the first run began */
+  baseline?: string;
+  /** Why changes cannot be tracked (no git, unreadable folder...) */
+  unavailable?: string;
+  lastCheck?: CodeCheckResult;
+}
+
+/** Answer to "what changed": the changes, or why they cannot be shown */
+export type CodeChangesResult =
+  | { state: 'ready'; changes: CodeChanges }
+  | { state: 'no_baseline' }
+  | { state: 'unavailable'; reason: string };
+
+/** A seat's conversation in its CLI, kept so the seat's later turns in the same session carry on in it */
+export interface AgentThread {
+  /** What the conversation was started with (engine, model, role, workspace...): a seat changed since starts a new one */
+  key: string;
+  /** The CLI's own id for the conversation (Codex thread, Claude Code session) */
+  id: string;
+}
+
 export interface ParliamentSession {
+  /** Absent on sessions made before code mode: a discussion */
+  kind?: SessionKind;
+  code?: CodeSessionState;
+  /** Each seat's CLI conversation, by member id */
+  agentThreads?: Record<string, AgentThread>;
   workflowId?: string;
   conversationMode?: ConversationMode;
   workflowSnapshot?: WorkflowPreset;
@@ -205,6 +273,7 @@ export interface ParliamentSession {
 }
 
 export interface CreateParliamentInput {
+  kind?: SessionKind;
   workflowId?: string;
   title: string;
   topic?: string;

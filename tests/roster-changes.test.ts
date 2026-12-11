@@ -13,7 +13,7 @@ const control = (action: string, fields: Record<string, unknown> = {}) =>
   `\`\`\`parliament_control\n${JSON.stringify({ action, summary: 'Moderator decision', ...fields })}\n\`\`\``;
 const vote = () => `\`\`\`parliament_vote\n${JSON.stringify({ verdict: 'approve', summary: 'Fine', blockingObjections: [] })}\n\`\`\``;
 
-interface Call { member: string; model: string; task?: string; prompt: string }
+interface Call { member: string; model: string; task?: string; prompt: string; contextWindow?: number; instructions: string }
 
 /** A harness whose replies are scripted, recording who was asked what, with which model */
 function scripted(reply: (config: HarnessSessionConfig, prompt: string) => string | Promise<string>) {
@@ -26,7 +26,8 @@ function scripted(reply: (config: HarnessSessionConfig, prompt: string) => strin
       return {
         harnessId: 'codex', modelId: config.modelId, effort: config.effort,
         async sendTurn(prompt: string, callbacks?: TurnCallbacks) {
-          calls.push({ member: config.memberName, model: config.modelId, task: task(prompt), prompt });
+          calls.push({ member: config.memberName, model: config.modelId, task: task(prompt), prompt,
+            contextWindow: config.contextWindow, instructions: config.systemInstructions });
           const text = await reply(config, prompt);
           callbacks?.onDelta?.(text);
           return { text, thinking: '', toolEvents: [] };
@@ -123,7 +124,7 @@ describe('changing seats while a discussion is paused', () => {
     expect(fixture.calls.map(call => call.member)).not.toContain('Reviewer B');
   });
 
-  it('a seat edited while paused speaks with its new model on the next turn', async () => {
+  it('seats edited while paused use their new model, role prompt, and context length on the next turn', async () => {
     let release!: () => void;
     const drafting = new Promise<void>(resolve => { release = resolve; });
     const fixture = scripted(async (_config, prompt) => {
@@ -139,14 +140,20 @@ describe('changing seats while a discussion is paused', () => {
     release();
     await vi.waitFor(() => expect(engine.getSession(id)?.messages.filter(m => m.phase === 'blind_draft' && m.completedAt)).toHaveLength(2));
 
-    const members = engine.getSession(id)!.members.map(member =>
-      member.displayName === 'Reviewer A' ? { ...member, modelId: 'sim-pro' } : member);
+    const role = 'Be skeptical.\nUse a dry sense of humor.';
+    const members = engine.getSession(id)!.members.map(member => {
+      if (member.displayName === 'Reviewer A') return { ...member, modelId: 'sim-pro', role };
+      if (member.displayName === 'Reviewer B') return { ...member, contextWindow: 200_000 };
+      return member;
+    });
     await engine.updateSession(id, { members });
     await engine.resumeSession(id);
     await waitFor(id, 'completed');
     const votes = fixture.calls.filter(call => call.task === 'vote');
     expect(votes.find(call => call.member === 'Reviewer A')?.model).toBe('sim-pro');
-    expect(votes.find(call => call.member === 'Reviewer B')?.model).toBe('sim-fast');
+    expect(votes.find(call => call.member === 'Reviewer A')?.instructions).toContain(role);
+    expect(votes.find(call => call.member === 'Reviewer B')).toMatchObject({ model: 'sim-fast', contextWindow: 200_000 });
     expect(fixture.disposed).toContain('Reviewer A');
+    expect(fixture.disposed).toContain('Reviewer B');
   });
 });

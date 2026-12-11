@@ -82,9 +82,9 @@ export const DockStack: React.FC<DockStackProps> = ({
       item.style.width = `${size * scale}px`;
       item.style.marginLeft = index === 0 ? '0px' : `${spacing}px`;
       face.style.transform = scale === 1 ? '' : `scale(${scale})`;
-      face.style.boxShadow = lift > 0.02
+      face.style.setProperty('--dock-item-shadow', lift > 0.02
         ? `0 ${10 * lift}px ${18 * lift}px -${8 * lift}px rgba(15, 23, 42, ${0.28 * lift})`
-        : '';
+        : 'none');
     }
   };
 

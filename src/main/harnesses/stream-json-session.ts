@@ -28,6 +28,8 @@ export interface StreamJsonEvent {
   assistantThinking?: string;
   assistantTools?: Array<Pick<ToolActivity, 'kind' | 'text'>>;
   toolPermissionRequestId?: string;
+  /** The CLI's id for the conversation, which --resume continues */
+  sessionId?: string;
   done?: boolean;
   response?: string;
   aborted?: boolean;
@@ -45,6 +47,11 @@ export function parseStreamJsonLine(line: string, name = 'Claude Code'): StreamJ
 
   const type = firstString(msg.type)?.toLowerCase();
   if (!type) return null;
+
+  if (type === 'system') {
+    const sessionId = firstString(msg.session_id);
+    return sessionId ? { sessionId } : null;
+  }
 
   if (type === 'control_request' && asRecord(msg.request).subtype === 'can_use_tool') {
     const toolPermissionRequestId = firstString(msg.request_id);
@@ -165,13 +172,67 @@ function buildUserPayload(prompt: string, attachments: ChatAttachment[]): Record
   };
 }
 
-interface StreamJsonTurn {
+/** A turn's output so far; deltas win over the whole-message copies some CLIs also send */
+export interface StreamJsonAccumulator {
   result: TurnResult;
-  callbacks: TurnCallbacks;
   streamedText: boolean;
   streamedThinking: boolean;
   streamedTools: boolean;
+}
+
+interface StreamJsonTurn extends StreamJsonAccumulator {
+  callbacks: TurnCallbacks;
   finish: (error?: Error) => void;
+}
+
+export function newStreamJsonAccumulator(): StreamJsonAccumulator {
+  return { result: { text: '', thinking: '', toolEvents: [] }, streamedText: false, streamedThinking: false, streamedTools: false };
+}
+
+/**
+ * Folds one Claude-Code-style stream-json event into the turn (errors are left to the caller).
+ * Returns true when the event ends the turn.
+ */
+export function applyStreamJsonEvent(active: StreamJsonAccumulator, event: StreamJsonEvent, callbacks: TurnCallbacks): boolean {
+  if (event.text) {
+    active.streamedText = true;
+    active.result.text += event.text;
+    callbacks.onDelta?.(event.text);
+  }
+  if (event.thinking) {
+    active.streamedThinking = true;
+    active.result.thinking += event.thinking;
+    callbacks.onThinking?.(event.thinking);
+  }
+  if (event.tool) {
+    active.streamedTools = true;
+    const activity: ToolActivity = { ...event.tool, id: randomUUID(), timestamp: Date.now() };
+    active.result.toolEvents.push(activity);
+    callbacks.onToolActivity?.(activity);
+  }
+  if (event.assistantThinking && !active.streamedThinking) {
+    active.result.thinking += event.assistantThinking;
+    callbacks.onThinking?.(event.assistantThinking);
+  }
+  if (event.assistantTools && !active.streamedTools) {
+    for (const tool of event.assistantTools) {
+      const activity: ToolActivity = { ...tool, id: randomUUID(), timestamp: Date.now() };
+      active.result.toolEvents.push(activity);
+      callbacks.onToolActivity?.(activity);
+    }
+  }
+  if (event.assistantText && !active.streamedText) {
+    active.result.text += event.assistantText;
+    callbacks.onDelta?.(event.assistantText);
+  }
+  if (event.aborted) active.result.aborted = true;
+  if (event.usage) active.result.usage = event.usage;
+  if (!event.done) return false;
+  if (event.response !== undefined && !active.result.text) {
+    active.result.text = event.response;
+    callbacks.onDelta?.(event.response);
+  }
+  return true;
 }
 
 export class StreamJsonSession implements HarnessAgentSession {
@@ -180,6 +241,11 @@ export class StreamJsonSession implements HarnessAgentSession {
   private disposed = false;
   private active?: StreamJsonTurn;
   private stderr = '';
+  /** The conversation to continue whenever the CLI is (re)started: the earlier one, then the one the CLI reports */
+  private sessionId?: string;
+  /** The running CLI was asked to continue a conversation and has not confirmed it yet */
+  private resuming = false;
+  private pendingPayload?: string;
 
   constructor(
     readonly harnessId: HarnessId,
@@ -189,7 +255,14 @@ export class StreamJsonSession implements HarnessAgentSession {
     private readonly onDispose: () => void,
     private readonly formatError = (message: string) => message,
     private readonly extraArgs: string[] = [],
-  ) {}
+    private readonly launchModel = config.modelId,
+  ) {
+    this.sessionId = config.resumeId;
+  }
+
+  get resumeId(): string | undefined {
+    return this.sessionId;
+  }
 
   get modelId() {
     return this.config.modelId;
@@ -206,11 +279,16 @@ export class StreamJsonSession implements HarnessAgentSession {
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
-      '--model', this.modelId,
+      '--model', this.launchModel,
       '--effort', this.effort,
       '--permission-mode', this.config.sandbox === 'workspace-write' ? 'acceptEdits' : 'plan',
+      // Edits are accepted in acceptEdits mode, but commands still need approval, which nobody is there to give.
+      // Windows builds run commands through the PowerShell tool rather than Bash.
+      ...(this.config.allowCommands && this.config.sandbox === 'workspace-write' ? ['--allowedTools', 'Bash,PowerShell'] : []),
       ...this.extraArgs,
+      ...(this.sessionId ? ['--resume', this.sessionId] : []),
     ];
+    this.resuming = Boolean(this.sessionId);
     if (this.config.systemInstructions.trim()) {
       args.push('--append-system-prompt', this.config.systemInstructions);
     }
@@ -225,6 +303,15 @@ export class StreamJsonSession implements HarnessAgentSession {
 
     const fail = (error: Error) => {
       if (this.child !== child) return;
+      if (this.resuming && this.active && this.pendingPayload !== undefined) {
+        // The earlier conversation is gone (cleared, or kept by another machine): carry on in a new one
+        const payload = this.pendingPayload;
+        this.sessionId = undefined;
+        this.child = undefined;
+        void killHarnessTree(child).finally(() => child.stdin.destroy());
+        this.launch().stdin.write(payload);
+        return;
+      }
       this.active?.finish(error);
       void this.closeChild();
     };
@@ -237,6 +324,11 @@ export class StreamJsonSession implements HarnessAgentSession {
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
       if (this.child !== child) return;
       const event = parseStreamJsonLine(line, this.name);
+      if (event?.sessionId) {
+        this.sessionId = event.sessionId;
+        this.resuming = false;
+        if (Object.keys(event).length === 1) return;
+      }
       if (event?.toolPermissionRequestId) {
         child.stdin.write(`${JSON.stringify({
           type: 'control_response',
@@ -268,52 +360,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       active.finish(this.diagnostic(event.error));
       return;
     }
-
-    if (event.text) {
-      active.streamedText = true;
-      active.result.text += event.text;
-      active.callbacks.onDelta?.(event.text);
-    }
-    if (event.thinking) {
-      active.streamedThinking = true;
-      active.result.thinking += event.thinking;
-      active.callbacks.onThinking?.(event.thinking);
-    }
-    if (event.tool) {
-      active.streamedTools = true;
-      const activity: ToolActivity = { ...event.tool, id: randomUUID(), timestamp: Date.now() };
-      active.result.toolEvents.push(activity);
-      active.callbacks.onToolActivity?.(activity);
-    }
-
-    if (event.assistantThinking && !active.streamedThinking) {
-      active.result.thinking += event.assistantThinking;
-      active.callbacks.onThinking?.(event.assistantThinking);
-    }
-    if (event.assistantTools && !active.streamedTools) {
-      for (const tool of event.assistantTools) {
-        const activity: ToolActivity = { ...tool, id: randomUUID(), timestamp: Date.now() };
-        active.result.toolEvents.push(activity);
-        active.callbacks.onToolActivity?.(activity);
-      }
-    }
-    if (event.assistantText && !active.streamedText) {
-      active.result.text += event.assistantText;
-      active.callbacks.onDelta?.(event.assistantText);
-    }
-
-    if (event.aborted) {
-      active.result.aborted = true;
-    }
-
-    if (event.usage) active.result.usage = event.usage;
-    if (event.done) {
-      if (event.response !== undefined && !active.result.text) {
-        active.result.text = event.response;
-        active.callbacks.onDelta?.(event.response);
-      }
-      active.finish();
-    }
+    if (applyStreamJsonEvent(active, event, active.callbacks)) active.finish();
   }
 
   async sendTurn(
@@ -349,6 +396,7 @@ export class StreamJsonSession implements HarnessAgentSession {
         streamedTools: false,
         finish: (error) => {
           this.active = undefined;
+          this.pendingPayload = undefined;
           clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           if (error) reject(error);
@@ -357,7 +405,8 @@ export class StreamJsonSession implements HarnessAgentSession {
       };
 
       signal?.addEventListener('abort', abort, { once: true });
-      child.stdin.write(`${JSON.stringify(payload)}\n`);
+      this.pendingPayload = `${JSON.stringify(payload)}\n`;
+      child.stdin.write(this.pendingPayload);
     });
   }
 

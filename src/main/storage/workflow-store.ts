@@ -33,8 +33,8 @@ export class WorkflowStore {
     return template ? structuredClone(template) : this.readCustom(id);
   }
 
-  resolvePreset(id?: string): WorkflowPreset {
-    return (id && this.getPreset(id)) || structuredClone(builtIn(DEFAULT_WORKFLOW_ID)!);
+  resolvePreset(id?: string, fallbackId = DEFAULT_WORKFLOW_ID): WorkflowPreset {
+    return (id && this.getPreset(id)) || structuredClone(builtIn(fallbackId) ?? builtIn(DEFAULT_WORKFLOW_ID)!);
   }
 
   savePreset(input: SaveWorkflowInput): WorkflowPreset {

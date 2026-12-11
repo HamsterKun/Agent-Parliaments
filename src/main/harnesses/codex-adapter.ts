@@ -2,7 +2,7 @@ import { readTokenUsage, usageSince, type TokenUsage } from '../../shared/usage'
 import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -11,6 +11,7 @@ import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCal
 import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAuthStatus } from '../../shared/harness-install';
 import { AUTH_TIMEOUT_MS } from './auth-check';
+import { logger } from '../logger';
 
 const runFile = promisify(execFile);
 const STARTUP_TIMEOUT = 15_000;
@@ -149,6 +150,44 @@ function codexCommand(binaryPath: string): HarnessCommand {
     : { file: binaryPath, args: [] };
 }
 
+// On Windows, Codex's preferred sandbox runs each command as a separate local sandbox user. Where policy denies that
+// user's logon (common on managed machines: CreateProcessWithLogonW error 1385), every command fails, so a read-only
+// seat cannot even read a file. Codex's unelevated sandbox keeps the same read-only or workspace-only limits under a
+// restricted token of the signed-in user; it is used only when the default fails that way and Codex accepts it.
+const LOGON_DENIED = /CreateProcessWithLogonW failed/i;
+const UNELEVATED_SANDBOX = ['-c', 'windows.sandbox="unelevated"'];
+const PROBE_EXIT = 7;
+
+async function probeCodexSandbox(binaryPath: string, extra: string[]): Promise<{ ran: boolean; output: string }> {
+  const command = codexCommand(binaryPath);
+  const env = command.file === process.execPath && process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : undefined;
+  try {
+    const pending = runFile(command.file, [...command.args, 'sandbox', ...extra, 'cmd', '/d', '/c', `exit ${PROBE_EXIT}`],
+      { timeout: 10_000, windowsHide: true, cwd: tmpdir(), env });
+    // Nothing is typed in: a build without the sandbox command must not sit waiting for input
+    pending.child.stdin?.end();
+    await pending;
+    return { ran: false, output: '' };
+  } catch (error) {
+    const failure = error as { code?: unknown; stdout?: string; stderr?: string };
+    return { ran: failure.code === PROBE_EXIT, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}`.trim() };
+  }
+}
+
+/** Extra app-server arguments that let sandboxed commands run on this machine; none where the default sandbox works. */
+export async function codexSandboxArgs(binaryPath: string, platform = process.platform, probe = probeCodexSandbox): Promise<string[]> {
+  if (platform !== 'win32') return [];
+  const preferred = await probe(binaryPath, []);
+  if (preferred.ran || !LOGON_DENIED.test(preferred.output)) return [];
+  const fallback = await probe(binaryPath, UNELEVATED_SANDBOX);
+  if (!fallback.ran) {
+    logger.warn('codex', 'Codex sandbox cannot start commands on this machine', { preferred: preferred.output, unelevated: fallback.output });
+    return [];
+  }
+  logger.warn('codex', 'Windows denies the logon of the Codex sandbox user; using the unelevated sandbox', { detail: preferred.output });
+  return UNELEVATED_SANDBOX;
+}
+
 function resolveCodexShim(file: string | undefined): string | undefined {
   if (!file || process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return file;
   return existingExecutable(path.join(path.dirname(file), 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
@@ -252,8 +291,8 @@ class CodexConnection {
   onNotification?: (method: string, params: RpcObject) => void;
   onFailure?: (error: Error) => void;
 
-  constructor(file: string, cwd?: string) {
-    this.child = spawnHarness(codexCommand(file), ['app-server', '--stdio'], cwd);
+  constructor(file: string, cwd?: string, extraArgs: string[] = []) {
+    this.child = spawnHarness(codexCommand(file), ['app-server', ...extraArgs, '--stdio'], cwd);
     this.child.stderr.setEncoding('utf8').on('data', (text: string) => { this.stderr = (this.stderr + text).slice(-4_096); });
     this.child.on('error', error => this.fail(error));
     this.child.stdin.on('error', error => this.fail(error));
@@ -354,6 +393,8 @@ class CodexSession implements HarnessAgentSession {
   constructor(
     private readonly rpc: CodexConnection, private readonly threadId: string,
     private readonly config: HarnessSessionConfig, private readonly onDispose: () => void,
+    /** A continued thread: its first usage report also counts the turns of earlier runs */
+    private resumed = false,
   ) {
     rpc.onNotification = (method, params) => this.onNotification(method, params);
     rpc.onFailure = error => this.active?.finish(error);
@@ -361,11 +402,18 @@ class CodexSession implements HarnessAgentSession {
 
   get modelId() { return this.config.modelId; }
   get effort() { return this.config.effort; }
+  get resumeId() { return this.threadId; }
 
   private onNotification(method: string, params: RpcObject): void {
     if (method === 'thread/tokenUsage/updated' && params.threadId === this.threadId) {
       const total = readTokenUsage(asRecord(params.tokenUsage).total);
       if (total) {
+        if (this.resumed && !this.threadUsage && this.active && !this.active.usageBaseline) {
+          // Before this report the thread held total minus its latest model call
+          const last = readTokenUsage(asRecord(params.tokenUsage).last);
+          this.active.usageBaseline = last ? usageSince(total, last) : total;
+        }
+        this.resumed = false;
         this.threadUsage = total;
         if (this.active) this.active.result.usage = usageSince(total, this.active.usageBaseline);
       }
@@ -495,10 +543,22 @@ export class CodexAdapter implements HarnessAdapter {
   readonly shortName = 'Codex';
   private binary?: string;
   private readonly connections = new Set<CodexConnection>();
+  // Probed once per executable: it only changes when the machine's policy does
+  private readonly sandboxArgs = new Map<string, Promise<string[]>>();
 
   constructor(private readonly managed?: ManagedHarnessLookup) {}
 
-  private async connect(cwd?: string, timeout = STARTUP_TIMEOUT, refresh = false): Promise<{ binaryPath: string; rpc: CodexConnection } | undefined> {
+  private sandboxArgsFor(binaryPath: string): Promise<string[]> {
+    const key = binaryPath.toLowerCase();
+    let args = this.sandboxArgs.get(key);
+    if (!args) {
+      args = codexSandboxArgs(binaryPath).catch(() => []);
+      this.sandboxArgs.set(key, args);
+    }
+    return args;
+  }
+
+  private async connect(cwd?: string, timeout = STARTUP_TIMEOUT, refresh = false, forSession = false): Promise<{ binaryPath: string; rpc: CodexConnection } | undefined> {
     const deadline = Date.now() + timeout;
     const configured = process.env.CODEX_BINARY_PATH;
     const override = configured ? resolveCodexShim(existingExecutable(configured) ?? findOnPath(configured, true)) : undefined;
@@ -515,9 +575,10 @@ export class CodexAdapter implements HarnessAdapter {
 
       let rpc: CodexConnection | undefined;
       try {
-        rpc = new CodexConnection(binaryPath, cwd);
+        const extraArgs = forSession ? await this.sandboxArgsFor(binaryPath) : [];
+        rpc = new CodexConnection(binaryPath, cwd, extraArgs);
         this.connections.add(rpc);
-        await rpc.initialize(remaining);
+        await rpc.initialize(Math.max(1_000, deadline - Date.now()));
         this.binary = binaryPath;
         return { binaryPath, rpc };
       } catch (error) {
@@ -577,7 +638,7 @@ export class CodexAdapter implements HarnessAdapter {
         if (cursor) seen.add(cursor);
       } while (cursor);
       if (!models.length) throw new Error('Codex model/list returned no supported models');
-      return { ...base, binaryPath, availability: 'ready', models };
+      return { ...base, binaryPath, availability: 'ready', models, contextWindow: { minimum: 1 } };
     } catch (error) {
       return { ...base, binaryPath, availability: 'error', models: [], error: (error as Error).message };
     } finally {
@@ -586,14 +647,22 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
-    const connection = await this.connect(config.cwd);
+    const connection = await this.connect(config.cwd, STARTUP_TIMEOUT, false, true);
     if (!connection) throw new Error('Codex executable not found');
     const { rpc } = connection;
     try {
-      const response = asRecord(await rpc.request('thread/start', {
+      const settings = {
         cwd: config.cwd, model: config.modelId, sandbox: config.sandbox, approvalPolicy: 'never',
-        config: { model_reasoning_effort: config.effort }, developerInstructions: config.systemInstructions,
-      }));
+        config: { model_reasoning_effort: config.effort, model_context_window: config.contextWindow },
+        developerInstructions: config.systemInstructions,
+      };
+      if (config.resumeId) {
+        // Carry on in the seat's earlier thread; one Codex no longer has (archived, deleted) gives way to a new thread
+        const resumed = await rpc.request('thread/resume', { ...settings, threadId: config.resumeId, excludeTurns: true })
+          .then(response => firstString(asRecord(asRecord(response).thread).id), () => undefined);
+        if (resumed) return new CodexSession(rpc, resumed, config, () => this.connections.delete(rpc), true);
+      }
+      const response = asRecord(await rpc.request('thread/start', settings));
       const threadId = firstString(asRecord(response.thread).id);
       if (!threadId) throw new Error('Codex thread/start returned no thread ID');
       return new CodexSession(rpc, threadId, config, () => this.connections.delete(rpc));

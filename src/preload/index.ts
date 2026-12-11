@@ -40,7 +40,7 @@ const api: ParliamentsApi = {
   harnessInstallOptions: () => invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
   installHarness: (id, directory) => invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
   cancelHarnessInstall: id => invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
-  openHarnessLogin: id => invoke(IPC_CHANNELS.HARNESS_LOGIN, id),
+  openHarnessLogin: (id, site) => invoke(IPC_CHANNELS.HARNESS_LOGIN, id, site),
   getUpdateState: () => invoke(IPC_CHANNELS.UPDATE_GET_STATE),
   checkForUpdates: () => invoke(IPC_CHANNELS.UPDATE_CHECK),
   installUpdate: () => invoke(IPC_CHANNELS.UPDATE_INSTALL),
@@ -86,6 +86,8 @@ const api: ParliamentsApi = {
     invoke(IPC_CHANNELS.SESSION_INTERJECT, sessionId, message, attachments),
   forceFinalizeSession: (sessionId: string) =>
     invoke(IPC_CHANNELS.SESSION_FORCE_FINALIZE, sessionId),
+  codeChanges: sessionId => invoke(IPC_CHANNELS.CODE_CHANGES, sessionId),
+  revertCodeChanges: sessionId => invoke(IPC_CHANNELS.CODE_REVERT, sessionId),
   deleteSession: (sessionId: string) =>
     invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
   selectDirectory: defaultPath => invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),
