@@ -128,9 +128,16 @@ describe('Qoder adapter', () => {
     expect(QODER_EDITIONS.qodercn).toMatchObject({ commands: ['qoderclicn', 'qodercn'], binaryEnv: 'QODERCN_BINARY_PATH', configDir: '.qoder-cn' });
   });
 
-  it('reads model IDs from --list-models output and skips headers', () => {
-    expect(parseQoderModels('Available models:\n  * auto (default)\n  - performance   Higher quality\n  lite\n\nUsage: qoder -m <model>'))
-      .toEqual(['auto', 'performance', 'lite']);
+  it('reads display names and keys from --list-models output', () => {
+    const long = 'a'.repeat(39) + '…';
+    expect(parseQoderModels(`MODEL\nAuto (auto)\n快速 (efficient)\nDeepSeek V4 Pro (deepseek-v4-pro)\nqwen4-max\nCustom Gateway Model (${long})\nWarning: something odd\n`))
+      .toEqual([
+        { id: 'auto', displayName: 'Auto' },
+        { id: 'efficient', displayName: '快速' },
+        { id: 'deepseek-v4-pro', displayName: 'DeepSeek V4 Pro' },
+        { id: 'qwen4-max', displayName: 'qwen4-max' },
+        { id: 'Custom Gateway Model', displayName: 'Custom Gateway Model' },
+      ]);
   });
 });
 

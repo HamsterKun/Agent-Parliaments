@@ -13,6 +13,7 @@ import type {
   CustomApiConfig,
   DispatchPromptInput,
   HarnessId,
+  HarnessStatus,
   ParliamentSession,
   ParliamentStreamEvent,
   UpdateParliamentInput,
@@ -104,7 +105,11 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, (_event, id: InstallableHarnessId) => installer.cancel(id));
   handle(IPC_CHANNELS.HARNESS_LOGIN, async (_event, id: InstallableHarnessId, site?: string) => {
     const binaryPath = installer.get(id)?.binaryPath ?? (await registry.getStatus(id)).binaryPath;
-    await installer.openLogin(id, binaryPath, site);
+    // Once the login window closes, check the engine again: a fresh sign-in can change what it offers (Qoder lists
+    // its models only when signed in), and the user should not have to press refresh for it
+    await installer.openLogin(id, binaryPath, site, () => {
+      registry.refresh(id).then(broadcastHarnessStatus, error => logger.warn('ipc', `Re-checking ${id} after login failed`, error));
+    });
   });
 
   handle(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, async (_event, config: CustomApiConfig) => {
@@ -239,6 +244,12 @@ export function registerIpcHandlers(
 export function broadcastUpdateState(state: UpdateState): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.UPDATE_STATE, state);
+  }
+}
+
+export function broadcastHarnessStatus(harnesses: HarnessStatus[]): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.HARNESS_STATUS, harnesses);
   }
 }
 

@@ -36,6 +36,16 @@ export const AUTH_ARGS: Record<InstallableHarnessId, string[]> = {
 const AGY_RELEASES = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app';
 const NODE_RELEASES = 'https://nodejs.org/dist/latest-v24.x';
 /**
+ * Mirrors for networks where the official hosts crawl (mainland China above all): npmmirror carries both the npm
+ * registry and Node's builds. The one that answers first is used; Node's checksums still come from nodejs.org when
+ * it can be reached, since the mirror's latest-v24.x alias lags behind (its versioned folders do not).
+ */
+const NODE_DIST = 'https://nodejs.org/dist';
+const NODE_MIRROR = 'https://npmmirror.com/mirrors/node';
+const NPM_REGISTRY = 'https://registry.npmjs.org';
+const NPM_MIRROR = 'https://registry.npmmirror.com';
+const SOURCE_PROBE_MS = 8_000;
+/**
  * zai-org/ZCode publishes no CLI build, so this app's own releases carry one: the official source built into
  * a single-file executable (Node SEA) by scripts/build-zcode-cli.mjs, as a pre-release tagged zcode-cli-v<version>
  * (a pre-release never becomes the "latest" release that app updates read).
@@ -105,7 +115,46 @@ export async function runInstallProcess(
 }
 
 export class HarnessDistributions {
+  private readonly sources = new Map<string, Promise<string>>();
+
   constructor(private readonly fetchImpl: DistributionFetch = fetch) {}
+
+  /**
+   * Of an official host and its mirror, the one whose small `probe` request answers first (each key is raced once
+   * per app run). The official host when neither answers in time, so a failed probe never blocks an install.
+   */
+  private fastestSource(key: string, candidates: Array<{ base: string; probe: string }>, signal: AbortSignal): Promise<string> {
+    let pending = this.sources.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const race = new AbortController();
+        const timed = AbortSignal.any([signal, race.signal, AbortSignal.timeout(SOURCE_PROBE_MS)]);
+        try {
+          return await Promise.any(candidates.map(async ({ base, probe }) => {
+            const response = await this.request(probe, timed);
+            await response.body?.cancel().catch(() => {});
+            return base;
+          }));
+        } catch {
+          return candidates[0].base;
+        } finally {
+          race.abort();
+        }
+      })();
+      this.sources.set(key, pending);
+      // A cancelled install should not settle the choice for the next one
+      void pending.then(() => { if (signal.aborted) this.sources.delete(key); });
+    }
+    return pending;
+  }
+
+  private npmRegistry(packageName: string, signal: AbortSignal): Promise<string> {
+    const latest = `/${packageName.replace('/', '%2F')}/latest`;
+    return this.fastestSource('npm', [
+      { base: NPM_REGISTRY, probe: NPM_REGISTRY + latest },
+      { base: NPM_MIRROR, probe: NPM_MIRROR + latest },
+    ], signal);
+  }
 
   private async request(url: string, signal: AbortSignal): Promise<Response> {
     if (!url.startsWith('https://')) throw new Error(t('install.httpsRequired'));
@@ -202,14 +251,23 @@ export class HarnessDistributions {
   }
 
   async installNode(dir: string, update: InstallUpdate, signal: AbortSignal): Promise<string> {
-    const manifest = await this.metadata(`${NODE_RELEASES}/SHASUMS256.txt`, signal);
+    const checksums = `${NODE_RELEASES}/SHASUMS256.txt`;
+    const [host, manifest] = await Promise.all([
+      this.fastestSource('node', [
+        { base: NODE_DIST, probe: checksums },
+        { base: NODE_MIRROR, probe: `${NODE_MIRROR}/latest-v24.x/SHASUMS256.txt` },
+      ], signal),
+      this.metadata(checksums, signal),
+    ]);
     const row = manifest.split(/\r?\n/).map(line => line.trim().split(/\s+/)).find(
       ([, name]) => name?.endsWith(`-win-${process.arch}.zip`) && /^node-v24\.\d+\.\d+-win-(x64|arm64)\.zip$/.test(name),
     );
     if (!row) throw new Error(t('install.nodeUnavailable'));
     const [digest, name] = row;
     const archive = path.join(dir, name);
-    await this.download(`${NODE_RELEASES}/${name}`, archive, digest, 'sha256', t('install.downloadingNode'), update, signal);
+    // The versioned folder, which the mirror keeps current; the digest above is nodejs.org's either way
+    const version = name.slice('node-'.length, name.indexOf('-win-'));
+    await this.download(`${host}/${version}/${name}`, archive, digest, 'sha256', t('install.downloadingNode'), update, signal);
     await this.extract(archive, dir, update, signal);
     return path.join(dir, name.slice(0, -4));
   }
@@ -223,8 +281,9 @@ export class HarnessDistributions {
       update({ phase: 'installing', detail: t('install.fetchingNpm', { package: packageName }) });
       const npm = npmCliPath(nodePath);
       const cache = path.join(dir, '.npm-cache');
+      const registry = await this.npmRegistry(packageName, signal);
       await runInstallProcess(harnessCommandFor({ binaryPath: npm, nodePath }), [
-        'install', '--prefix', dir, '--cache', cache, '--registry', 'https://registry.npmjs.org',
+        'install', '--prefix', dir, '--cache', cache, '--registry', registry,
         '--userconfig', path.join(dir, '.npmrc-user'), '--globalconfig', path.join(dir, '.npmrc-global'),
         '--fetch-retries', '1', '--fetch-retry-mintimeout', '1500', '--fetch-retry-maxtimeout', '5000', '--fetch-timeout', '30000',
         '--omit=dev', '--no-audit', '--no-fund', '--no-package-lock', '--ignore-scripts', packageName,

@@ -718,39 +718,41 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           </button>
         ) : (
           tab === 'deliverable' && activeDeliverable && (
-            <div className="flex items-center gap-1.5">
+            // In a narrow panel the two actions keep their icons and move their labels to the tooltip
+            <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => void handleDownload()}
               title={t('artifact.downloadTitle')}
-              className="btn-secondary inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg cursor-pointer"
+              className="btn-secondary inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap px-2.5 py-1.5 @max-[24rem]/tabs:px-2 rounded-lg cursor-pointer"
             >
               {downloaded ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  {t('artifact.downloaded')}
+                  <span className="@max-[24rem]/tabs:sr-only">{t('artifact.downloaded')}</span>
                 </>
               ) : (
                 <>
                   <Download className="w-3.5 h-3.5 text-zinc-500" />
-                  {t('artifact.download')}
+                  <span className="@max-[24rem]/tabs:sr-only">{t('artifact.download')}</span>
                 </>
               )}
             </button>
             <button
               type="button"
               onClick={() => void handleCopy()}
-              className="btn-secondary inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg cursor-pointer"
+              title={t('artifact.copy')}
+              className="btn-secondary inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap px-2.5 py-1.5 @max-[24rem]/tabs:px-2 rounded-lg cursor-pointer"
             >
               {copied ? (
                 <>
                   <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  {t('artifact.copied')}
+                  <span className="@max-[24rem]/tabs:sr-only">{t('artifact.copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5 text-zinc-500" />
-                  {t('artifact.copy')}
+                  <span className="@max-[24rem]/tabs:sr-only">{t('artifact.copy')}</span>
                 </>
               )}
             </button>

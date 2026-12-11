@@ -5,6 +5,14 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HarnessDistributions, distributionSupported, npmCliPath, runInstallProcess } from '../src/main/harnesses/harness-distributions';
 import { HarnessInstaller } from '../src/main/harnesses/harness-installer';
+import { spawnHarness } from '../src/main/harnesses/codex-adapter';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+
+vi.mock('../src/main/harnesses/codex-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/main/harnesses/codex-adapter')>();
+  return { ...actual, spawnHarness: vi.fn(actual.spawnHarness) };
+});
 
 vi.mock('../src/main/harnesses/harness-distributions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/harnesses/harness-distributions')>();
@@ -160,6 +168,24 @@ describe('managed harness installation', () => {
     expect(installer.get('claude')?.binaryPath).toContain(destination);
   });
 
+  it("downloads Node from whichever source answers first, checked against nodejs.org's checksum", async () => {
+    const name = `node-v24.24.0-win-${process.arch}.zip`;
+    const digest = createHash('sha256').update('node archive').digest('hex');
+    const later = <T,>(value: T) => new Promise<T>(resolve => setTimeout(() => resolve(value), 30));
+    const fetch = vi.fn(async (url: string) => {
+      if (url === 'https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt') return later(new Response(`${digest}  ${name}\n`));
+      if (url.startsWith('https://npmmirror.com/mirrors/node/latest-v24.x/')) return new Response('stale alias');
+      if (url === `https://npmmirror.com/mirrors/node/v24.24.0/${name}`) return new Response('node archive');
+      return new Response('unexpected', { status: 404 });
+    });
+    const extract = vi.spyOn(HarnessDistributions.prototype as never, 'extract').mockResolvedValue(undefined as never);
+    await mkdir(destination, { recursive: true });
+    const runtime = await new HarnessDistributions(fetch).installNode(destination, vi.fn(), new AbortController().signal);
+    expect(runtime).toBe(path.join(destination, name.slice(0, -4)));
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(`https://npmmirror.com/mirrors/node/v24.24.0/${name}`);
+    expect(extract).toHaveBeenCalledOnce();
+  });
+
   it('stops a checksum mismatch before running a downloaded executable', async () => {
     const digest = createHash('sha512').update('official binary').digest('hex');
     const fetch = vi.fn()
@@ -206,6 +232,23 @@ describe('managed harness installation', () => {
     const manager = new HarnessInstaller(settings, fetch);
     await expect(manager.install('zcode', destination, vi.fn())).rejects.toThrow('还没有可用的 ZCode CLI 构建');
     await manager.dispose();
+  });
+
+  it('reports when the login window closes, so the engine can be checked again', async () => {
+    const cli = path.join(root, 'qoderclicn.exe');
+    await writeFile(cli, 'fixture', { mode: 0o755 });
+    const loginWindow = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), stderr: new PassThrough(), stdin: { end: vi.fn() },
+    });
+    vi.mocked(spawnHarness).mockReturnValueOnce(loginWindow as never);
+    const onClosed = vi.fn();
+    const opening = installer.openLogin('qodercn', cli, undefined, onClosed);
+    await vi.waitFor(() => expect(spawnHarness).toHaveBeenCalled());
+    loginWindow.stdout.write('started\n');
+    await opening;
+    expect(onClosed).not.toHaveBeenCalled();
+    loginWindow.emit('close', 0);
+    expect(onClosed).toHaveBeenCalledOnce();
   });
 
   it('only passes the sign-in sites a CLI offers', async () => {

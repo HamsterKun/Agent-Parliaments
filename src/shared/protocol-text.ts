@@ -55,8 +55,9 @@ function dropDanglingTail(text: string): string {
 export function stripProtocolBlocks(raw: string): string {
   // 1. Explicit protocol fenced blocks (vote / control / open-floor turn)
   let cleaned = raw
-    // The closing fence must start a line: a JSON string may itself contain ``` (e.g. a rewritten draft).
-    .replace(new RegExp(`\`\`\`(?:${FENCES})[\\s\\S]*?(?:\\n[ \\t]*\`\`\`|$)`, 'gi'), '')
+    // The closing fence is a line of its own: a JSON string may itself contain ``` (e.g. a rewritten draft), and a
+    // block sent again after one left open starts with ```parliament_… rather than closing it.
+    .replace(new RegExp(`\`\`\`(?:${FENCES})[\\s\\S]*?(?:\\n[ \\t]*\`\`\`[ \\t]*(?=\\r?\\n|$)|$)`, 'gi'), '')
     // 2. ```json or plain ``` fenced blocks whose payload is a protocol vote/control JSON
     .replace(/```(?:json)?\s*\n([\s\S]*?)```/gi, (match, inner: string) => (isProtocolJson(inner) ? '' : match))
     .trim();

@@ -29,6 +29,8 @@ export const IPC_CHANNELS = {
   HARNESS_CANCEL_INSTALL: 'parliaments:harness:cancel-install',
   HARNESS_INSTALL_PROGRESS: 'parliaments:harness:install-progress',
   HARNESS_LOGIN: 'parliaments:harness:login',
+  /** Main → window: engines re-checked without being asked (after a login window closes) */
+  HARNESS_STATUS: 'parliaments:harness:status',
   CUSTOM_API_LIST_MODELS: 'parliaments:custom-api:list-models',
   CUSTOM_API_TEST: 'parliaments:custom-api:test',
   SESSION_LIST: 'parliaments:session:list',
@@ -106,6 +108,8 @@ export interface ParliamentsApi {
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
   openHarnessLogin(id: InstallableHarnessId, site?: string): Promise<void>;
   onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
+  /** Engines re-checked by the app itself, e.g. once a login window closes, so a new sign-in shows its models */
+  onHarnessStatus(listener: (harnesses: HarnessStatus[]) => void): () => void;
   listCustomApiModels(config: CustomApiConfig): Promise<CustomApiModelList>;
   testCustomApi(config: CustomApiConfig, modelId: string): Promise<CustomApiTestResult>;
   listSessions(): Promise<ParliamentSession[]>;

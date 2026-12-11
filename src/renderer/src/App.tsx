@@ -88,6 +88,11 @@ export const App: React.FC = () => {
     return unsubscribe;
   }, [subscribeStream, loadInitialData]);
 
+  // Engines the app re-checked on its own (after a login window closes)
+  useEffect(() => window.parliaments.onHarnessStatus(harnesses => {
+    useParliamentStore.setState({ harnesses });
+  }), []);
+
   // The tray menu lists running discussions; picking one opens it here
   useEffect(() => window.parliaments.onOpenSession(sessionId => {
     void useParliamentStore.getState().selectSession(sessionId);
