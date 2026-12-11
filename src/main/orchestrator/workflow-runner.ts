@@ -9,7 +9,7 @@ import { parseFloorTurn, parseModeratorDecision } from './parser';
 import { t } from '../../shared/i18n';
 import {
   advanceVotePrompt, blindDraftStagePrompt, customStagePrompt, freeDiscussionPrompt, type OpenFloorState, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
-  finalizeStagePrompt, implementStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt, type ProtocolKind,
+  finalizeStagePrompt, implementStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt, type CodeTeam, type ProtocolKind,
 } from './prompts';
 
 interface WorkflowExecution {
@@ -163,6 +163,17 @@ export class WorkflowRunner {
     }
   }
 
+  /**
+   * The team the architect plans for: the developers of the workflow's (first) implementation step, in the order they
+   * take it, so the plan's "Developer 1, 2, …" match the seats; everyone else who votes reviews.
+   */
+  private codeTeam(): CodeTeam | undefined {
+    const implement = this.session.kind === 'code' ? this.preset.nodes.find(node => node.type === 'implement') : undefined;
+    if (!implement) return undefined;
+    const developers = this.participants(implement);
+    return { architect: this.moderator, developers, reviewers: this.voters.filter(member => !developers.includes(member)) };
+  }
+
   /** Who votes at a gate: the voters, unless the gate names a narrower group */
   private electorate(node: WorkflowNode): MemberConfig[] {
     return node.config.participants ? this.participants(node) : this.voters;
@@ -198,8 +209,9 @@ export class WorkflowRunner {
       case 'implement': {
         // One after another: developers share one working tree, so each builds on what the previous one left
         const messages: ParliamentMessage[] = [];
-        for (const member of this.participants(node)) {
-          const prompt = implementStagePrompt(session, last, messages, member.sandbox === 'workspace-write', custom);
+        const developers = this.participants(node);
+        for (const [index, member] of developers.entries()) {
+          const prompt = implementStagePrompt(session, last, messages, member.sandbox === 'workspace-write', custom, { index, count: developers.length });
           messages.push(...this.spoken([await execution.turn(member, 'critique_refine', prompt)]));
           await execution.prepare?.();
         }
@@ -209,7 +221,7 @@ export class WorkflowRunner {
         return this.speak(this.participants(node), 'critique_refine', customStagePrompt(session, last, node), sequential,
           config.updateDeliverable ? 'control' : undefined);
       case 'moderator_synthesize':
-        return this.spoken([await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable),
+        return this.spoken([await execution.turn(moderator, 'critique_refine', moderatorSynthesizeStagePrompt(session, last, custom, config.updateDeliverable, this.codeTeam()),
           (config.updateDeliverable ?? true) ? 'control' : undefined)]);
       default:
         throw new Error(t('error.workflow.nodeCannotSpeak', { label: node.label }));

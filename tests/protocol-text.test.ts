@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MemberConfig, ParliamentSession } from '../src/shared/types';
 import { stripProtocolBlocks } from '../src/shared/protocol-text';
-import { parseFloorTurn, parseMemberVote } from '../src/main/orchestrator/parser';
+import { parseFloorTurn, parseMemberVote, parseModeratorDecision } from '../src/main/orchestrator/parser';
 import {
   blindDraftPrompt, critiquePrompt, peerCritiqueStagePrompt, systemInstructions, votePrompt,
 } from '../src/main/orchestrator/prompts';
@@ -71,5 +71,22 @@ describe('open floor protocol', () => {
     expect(stripProtocolBlocks(`我的看法。\n\n${turn}`)).toBe('我的看法。');
     expect(stripProtocolBlocks('```parliament_floor\n{"speak":false}\n```')).toBe('');
     expect(stripProtocolBlocks('{"speak": false}')).toBe('');
+  });
+});
+
+describe('a control block left open, then sent again', () => {
+  // A real moderator reply: the first block lost its closing fence, and the protocol repair appended a second copy
+  const json = '{"action":"CONTINUE","summary":"走查完成。","deliverableMarkdown":"# 计划\\n\\n- 第一步\\n- 第二步\\n"}';
+  const prose = '我已只读走查了入口和路由，下面给出实施计划。';
+
+  it('parses the decision from an unclosed block and from the repaired reply', () => {
+    expect(parseModeratorDecision(`${prose}\n\n\`\`\`parliament_control\n${json}`)?.action).toBe('CONTINUE');
+    const repaired = parseModeratorDecision(`${prose}\n\n\`\`\`parliament_control\n${json}\n\n\`\`\`parliament_control\n${json}\n\`\`\``);
+    expect(repaired?.deliverableMarkdown).toBe('# 计划\n\n- 第一步\n- 第二步\n');
+  });
+
+  it('hides both copies from the chat', () => {
+    expect(stripProtocolBlocks(`${prose}\n\n\`\`\`parliament_control\n${json}\n\n\`\`\`parliament_control\n${json}\n\`\`\``)).toBe(prose);
+    expect(stripProtocolBlocks(`${prose}\n\n\`\`\`parliament_control\n${json}`)).toBe(prose);
   });
 });

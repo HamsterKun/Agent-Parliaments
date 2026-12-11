@@ -99,16 +99,25 @@ function findQoder(edition: QoderEdition): QoderCli | undefined {
   return found ? resolveCli(found, edition) : undefined;
 }
 
-/** `qoder --list-models` prints one model per line; anything that does not look like a model ID is skipped */
-export function parseQoderModels(output: string): string[] {
-  const skip = new Set(['available', 'models', 'model', 'id', 'name', 'usage', 'default', 'current', 'tier']);
-  const ids: string[] = [];
+/**
+ * `qoder --list-models` prints a `MODEL` header, then one model per line: `Display name (key)`, or the key alone when
+ * the two are the same. `--model` takes the key (or the display name, which it also matches); a key longer than 40
+ * characters is shortened with "…", so the display name stands in for it.
+ */
+export function parseQoderModels(output: string): Array<Pick<ModelInfo, 'id' | 'displayName'>> {
+  const models: Array<Pick<ModelInfo, 'id' | 'displayName'>> = [];
   for (const raw of output.split(/\r?\n/)) {
-    const token = raw.trim().replace(/^[-*•>]+\s*/, '').split(/\s+/)[0]?.replace(/[,:;]+$/, '');
-    if (!token || !/^[a-z0-9][\w.:/@+-]*$/i.test(token) || skip.has(token.toLowerCase())) continue;
-    if (!ids.includes(token)) ids.push(token);
+    const line = raw.trim();
+    if (!line || /^models?:?$/i.test(line)) continue;
+    const named = /^(.+?)\s+\(([^()\s]+)\)$/.exec(line);
+    // A line with spaces and no "(key)" is a message, not a model
+    if (!named && /\s/.test(line)) continue;
+    const displayName = named ? named[1].trim() : line;
+    const key = named?.[2];
+    const id = key && !key.endsWith('…') ? key : displayName;
+    if (!models.some(model => model.id === id)) models.push({ id, displayName });
   }
-  return ids.slice(0, 40);
+  return models.slice(0, 60);
 }
 
 function withLoginHint(message: string, edition: QoderEdition): string {
@@ -244,14 +253,15 @@ export class QoderAdapter implements HarnessAdapter {
         runHarnessCommand(cli.command, ['--help'], timeout).catch(() => ''),
       ]);
       const version = versionOutput.trim().split(/\r?\n/)[0];
-      let ids: string[] = [];
+      let listed: Array<Pick<ModelInfo, 'id' | 'displayName'>> = [];
       try {
-        ids = parseQoderModels(await runHarnessCommand(cli.command, ['--list-models'], timeout));
+        listed = parseQoderModels(await runHarnessCommand(cli.command, ['--list-models'], timeout));
       } catch (error) {
+        // Most often not signed in yet: the full list appears once the engine is refreshed after login
         logger.warn(this.edition.id, 'Could not list models; offering the documented tiers', error);
       }
-      const models: ModelInfo[] = (ids.length ? ids : FALLBACK_MODELS).map(id => ({
-        id, displayName: id, efforts: EFFORTS, defaultEffort: 'medium',
+      const models: ModelInfo[] = (listed.length ? listed : FALLBACK_MODELS.map(id => ({ id, displayName: id }))).map(model => ({
+        ...model, efforts: EFFORTS, defaultEffort: 'medium',
       }));
       return {
         ...base, availability: 'ready', binaryPath: cli.binaryPath, version, models,

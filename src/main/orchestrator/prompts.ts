@@ -256,9 +256,41 @@ const CODE_PLAN_TASK = [
   'mark what is done, what remains, and fold in the review feedback above. Keep it a plan, not the code itself.',
 ].join(' ');
 
-export function moderatorSynthesizeStagePrompt(session: ParliamentSession, last: ParliamentMessage[], customPrompt?: string, updateDeliverable = true): string {
+/** A code session's seats as its workflow uses them: the developers in the order they take the implementation step */
+export interface CodeTeam {
+  architect: MemberConfig;
+  developers: MemberConfig[];
+  reviewers: MemberConfig[];
+}
+
+/** Seats often share a name (two DeepSeek seats), so each is named with its model and given a numbered label */
+const seatName = (member: MemberConfig) => `${member.displayName} (${member.modelId || 'default model'})`;
+
+function codeRoster(team: CodeTeam): string {
+  return ['# Team',
+    `- Architect (you): ${seatName(team.architect)}`,
+    ...team.developers.map((member, index) => `- Developer ${index + 1}: ${seatName(member)}`),
+    ...team.reviewers.map((member, index) => `- Reviewer ${index + 1}: ${seatName(member)}`),
+  ].join('\n');
+}
+
+function assignmentTask(team: CodeTeam): string {
+  if (team.developers.length < 2) return '';
+  return [
+    `${team.developers.length} developers carry out this plan one after another in the same workspace, in the order listed under Team; each sees what the earlier ones changed.`,
+    'End the plan with an "Assignment" section that gives each developer its own part, by label (Developer 1, Developer 2, …: keep these labels exactly as written, whatever language the plan is in).',
+    'Make the parts not overlap, ideally split by file or module, and order them so that each can build on the earlier ones. Work that has to stay in one pair of hands, such as many edits to the same file, goes to a single developer.',
+    'If the task is too small to split, give all of it to Developer 1 and have the others review the changes, test the edge cases and fix what they find.',
+    'When you update an existing plan, keep the assignment current: hand unfinished work and review fixes to whoever should do them.',
+  ].join(' ');
+}
+
+export function moderatorSynthesizeStagePrompt(
+  session: ParliamentSession, last: ParliamentMessage[], customPrompt?: string, updateDeliverable = true, team?: CodeTeam,
+): string {
+  const plan = isCode(session) && updateDeliverable;
   return [brief(session, 'moderate', updateDeliverable ? 'control' : undefined), candidate(session), stageMessages('Previous workflow stage', last),
-    recentVotes(session), isCode(session) && updateDeliverable ? CODE_PLAN_TASK : '', customPrompt,
+    recentVotes(session), plan && team ? codeRoster(team) : '', plan ? CODE_PLAN_TASK : '', plan && team ? assignmentTask(team) : '', customPrompt,
     updateDeliverable ? `Synthesize a complete updated candidate in deliverableMarkdown. Use CONTINUE. ${CONTROL_FORMAT}`
       : 'Summarize the discussion and identify the decisions and remaining objections.',
   ].filter(Boolean).join('\n\n');
@@ -287,13 +319,38 @@ export function finalizeStagePrompt(session: ParliamentSession, last: Parliament
 }
 
 /** Code sessions: the seats that may edit the workspace carry out the plan */
-export function implementStagePrompt(session: ParliamentSession, last: ParliamentMessage[], prior: ParliamentMessage[], canWrite: boolean, customPrompt?: string): string {
+/** Which of the developers taking this step one after another this seat is (0-based) */
+export interface DeveloperSeat {
+  index: number;
+  count: number;
+}
+
+/** With several developers: each takes its own part of the plan, and the later ones build on the earlier ones */
+function developerShare({ index, count }: DeveloperSeat): string[] {
+  const last = index === count - 1;
+  return [
+    `You are Developer ${index + 1} of ${count}. The developers work one after another in the same workspace.`,
+    `If the plan has an Assignment section, implement only the part it gives to Developer ${index + 1}, and leave the other developers' parts to them.`,
+    index === 0
+      ? 'If the plan assigns nothing, implement the plan.'
+      : 'The earlier developers\' reports are above and their edits are already in the workspace: build on them rather than redoing or rewriting them, unless something is actually broken. If the plan assigns nothing, do not start over: check their changes against the plan, finish what is missing and fix what is wrong.',
+    last
+      ? 'If the previous stage lists review objections or failing checks, fix the real ones that concern your part, and, as the last developer, also any real ones that fall in no part or were left unfinished.'
+      : 'If the previous stage lists review objections or failing checks, fix the real ones that concern your part.',
+  ];
+}
+
+export function implementStagePrompt(
+  session: ParliamentSession, last: ParliamentMessage[], prior: ParliamentMessage[], canWrite: boolean, customPrompt?: string, seat?: DeveloperSeat,
+): string {
+  const shared = seat && seat.count > 1;
   return [brief(session, 'implement'), candidate(session), stageMessages('Previous workflow stage (review feedback, check results)', last),
     prior.length ? stageMessages('Earlier developers in this step', prior) : '',
     canWrite
       ? [
-        'Implement the plan in the workspace now: edit the files, and run the build or tests you need to be confident.',
-        'If the previous stage lists review objections or failing checks, fix those first, and only those that are real.',
+        shared ? 'Implement your part of the plan in the workspace now: edit the files, and run the build or tests you need to be confident.'
+          : 'Implement the plan in the workspace now: edit the files, and run the build or tests you need to be confident.',
+        ...(shared ? developerShare(seat) : ['If the previous stage lists review objections or failing checks, fix those first, and only those that are real.']),
         'Do not commit, push or switch branches. When you are done, reply with a short report: what you changed (by file), how you verified it, and anything still open.',
         'Do not paste whole files into the reply: the app shows the diff.',
       ].join(' ')

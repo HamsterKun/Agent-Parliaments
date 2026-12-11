@@ -9,6 +9,7 @@ import type {
   CustomApiConfig,
   DispatchPromptInput,
   HarnessId,
+  HarnessStatus,
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from '../shared/types';
@@ -60,6 +61,11 @@ const api: ParliamentsApi = {
     const handler = (_event: Electron.IpcRendererEvent, progress: HarnessInstallProgress) => listener(progress);
     ipcRenderer.on(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler);
     return () => { ipcRenderer.off(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, handler); };
+  },
+  onHarnessStatus: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, harnesses: HarnessStatus[]) => listener(harnesses);
+    ipcRenderer.on(IPC_CHANNELS.HARNESS_STATUS, handler);
+    return () => { ipcRenderer.off(IPC_CHANNELS.HARNESS_STATUS, handler); };
   },
   listCustomApiModels: (config: CustomApiConfig) =>
     invoke(IPC_CHANNELS.CUSTOM_API_LIST_MODELS, config),

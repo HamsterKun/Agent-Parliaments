@@ -10,7 +10,7 @@ import type { CreateParliamentInput, ParliamentSession, ParliamentStreamEvent, T
 import { HarnessRegistry } from '../src/main/harnesses/registry';
 import type { HarnessAdapter, HarnessSessionConfig, TurnCallbacks, TurnResult } from '../src/main/harnesses/types';
 import { ParliamentOrchestrator } from '../src/main/orchestrator/engine';
-import { parseMemberVote, parseModeratorDecision } from '../src/main/orchestrator/parser';
+import { hasCompleteProtocolBlock, parseMemberVote, parseModeratorDecision } from '../src/main/orchestrator/parser';
 import { ParliamentStore } from '../src/main/storage/store';
 
 function createStreamingTestAdapter(): HarnessAdapter {
@@ -133,7 +133,12 @@ describe('parliament response parser', () => {
     expect(parseModeratorDecision(control('CONTINUE', { nextSpeakers: [null] }))).toBeNull();
     expect(parseModeratorDecision('````markdown\n' + control('FINALIZE') + '\n````')).toBeNull();
     expect(parseMemberVote('{"verdict":"approve","summary":"Reviewed"}')).toMatchObject({ verdict: 'approve', blockingObjections: [] });
-    expect(parseMemberVote('```parliament_vote\n{"verdict":"approve","summary":"missing close"}')).toBeNull();
+    // Still streaming, the block does not count until it is closed; once the reply has ended, a complete one does
+    const unclosed = '```parliament_vote\n{"verdict":"approve","summary":"missing close"}';
+    expect(parseMemberVote(unclosed, true)).toBeNull();
+    expect(hasCompleteProtocolBlock(unclosed)).toBe(false);
+    expect(parseMemberVote(unclosed)).toMatchObject({ verdict: 'approve' });
+    expect(parseMemberVote('```parliament_vote\n{"verdict":"approve","summ')).toBeNull();
     expect(parseMemberVote(vote('yes'))).toBeNull();
   });
 });

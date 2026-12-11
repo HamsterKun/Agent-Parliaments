@@ -1,20 +1,51 @@
 <div align="center">
 
-<img src="resources/icon.png" width="88" alt="Agent Parliaments" />
+<img src="resources/icon.png" width="96" alt="Agent Parliaments" />
 
 # Agent Parliaments
 
-**Seat the AI agents on your computer at one round table. They discuss, review each other, vote, and hand you an answer they all agree on.**
+### Convene your AI agent parliament
 
-Antigravity · Codex · Claude Code · DeepSeek · WorkBuddy · Qoder · Qoder CN · ZCode · any OpenAI-compatible API
+Seat the AI agents on your computer at one round table. They draft on their own, review each other and vote,<br>then hand you an answer they all agree on. Now they can also form a dev team and write the code themselves.
+
+[![Latest release](https://img.shields.io/github/v/release/HamsterKun/Agent-Parliaments?style=flat-square&label=release&color=18181b)](https://github.com/HamsterKun/Agent-Parliaments/releases/latest)
+![Windows](https://img.shields.io/badge/Windows-x64-18181b?style=flat-square)
+[![MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square)](LICENSE)
+
+**[Download for Windows](https://github.com/HamsterKun/Agent-Parliaments/releases/latest)** · [Getting started](#getting-started) · [Supported agents](#build-your-own-parliament)
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
 </div>
 
-![Home](docs/screenshots/home.png)
+<br>
 
-> The app's interface is available in English, Japanese and Simplified Chinese: switch it with the language button at the top right. The screenshots in this guide show the Chinese interface, so button names are given in Chinese followed by their English meaning.
+<p align="center">
+  <img src="docs/hero.en.webp" width="100%" alt="Agent Parliaments: several agents draft independently, review each other, vote unanimously and deliver; in code mode they plan, implement, run checks and review the diff before delivering" />
+</p>
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**Many agents, one answer**<br>
+Codex, Claude Code, Antigravity, DeepSeek and more draft their proposals back to back, then pick each other's apart and vote until it's unanimous. What you get is no longer one model's first instinct.
+
+</td>
+<td width="33%" valign="top">
+
+**A dev team that checks its own work**<br>
+In code mode an architect plans, a developer edits your project directly, the app runs your tests, and reviewers judge the real diff. Anything that fails goes back for another pass; it ships only when everyone signs off.
+
+</td>
+<td width="33%" valign="top">
+
+**All on your own computer**<br>
+It uses the agents you have already installed and signed in to. Records stay on your machine and nothing passes through a middle server. Agents you don't have yet install from inside the app in one click.
+
+</td>
+</tr>
+</table>
 
 ---
 
@@ -24,32 +55,44 @@ Ask the same question and every agent answers differently. Each has its strength
 
 Agent Parliaments lets them hold a meeting instead. Every member first writes a proposal on its own, without seeing the others. The moderator merges them into one draft. Then everyone votes. If anyone objects, the draft goes back for another round of review with those objections, until everyone agrees. What you get at the end has been worked over several times and has everyone's approval.
 
-Everything runs on your own computer, using the agents you have already installed and signed in to.
-
 ## Watch them meet
 
-Here is a real session. The topic is one line: **"Write the most human-sounding one-line greeting."** Antigravity moderates; Codex and DeepSeek take part as members.
+Here is a real session, held in Chinese. The topic is one line: **"Give me the one line a person would most naturally say when greeting someone."** Antigravity moderates; Codex and DeepSeek take part as members.
 
-### Independent proposals first
+### ① Independent proposals first
 
-Once the topic is posted, every member writes its own proposal without seeing what the others wrote, so nobody simply follows the crowd. The seat list on the right shows in real time whether each member is thinking, writing or done.
+Once the topic is posted, every member writes its own proposal without seeing what the others wrote, so nobody simply follows the crowd. This time Codex proposed "你好啊！" ("Hi there!") and DeepSeek "哎，是你啊！" ("Oh, it's you!"). The seat list on the right shows in real time whether each member is thinking, writing or done.
 
-![The discussion](docs/screenshots/chamber.png)
+![The discussion](docs/screenshots/en/chamber.png)
 
-### Vote until everyone agrees
+### ② An objection sends it back
 
-The moderator turns everyone's views into a draft and calls a vote. Every vote comes with a reason. If anyone objects, the discussion goes back to review and the draft is revised with that objection in mind, for as many rounds as you allow. This time both members voted yes, the moderator signed off, and the session ended on its own.
+After a round of peer review, the moderator merged the two into one draft, "哎，你好啊！" ("Oh, hi there!"), with a second line for friends added in brackets. Codex voted **Requests changes** with a blocking objection: the user asked for one line, so the bracketed one has to go. The discussion went back to review with that objection in hand, for as many rounds as you allow.
 
-![Consensus reached](docs/screenshots/consensus.png)
+![A vote requesting changes](docs/screenshots/en/consensus.png)
 
-### Get the final deliverable
+### ③ Unanimous, and delivered
 
-The result lives in the deliverable tab (交付文档). Every round of revision is kept as a version, so you can go back and see how it improved step by step, or copy it with one click.
+The second version dropped the brackets and kept a single line. Both members voted yes, the moderator signed off, and the session ended on its own in round 5. The result lives in the Deliverable tab. Every revision is kept as a version (v1 and v2 here), so you can compare them, copy the result or download it.
 
-> The greeting they chose: **"没啥事，就问问你最近过得怎么样。"** ("Nothing much — just wanted to ask how you've been.")
-> The document explains why. Opening with "nothing much" reassures the other person that you are not about to ask for a favour, and the rest puts the focus on them, so it feels natural and carries no pressure. It also lists when to use it, when to avoid it, and how to check that it really sounds human.
+> Final answer: **"哎，你好啊！"** ("Oh, hi there!")
+> The reasons are in the discussion: "哎" sounds like you just spotted the other person, "你好啊" suits friends and strangers alike, and it is exactly one line, with no notes and no second sentence.
 
-![The deliverable](docs/screenshots/deliverable.png)
+![The deliverable](docs/screenshots/en/deliverable.png)
+
+## Code mode: assemble your agent dev team
+
+Switch the home page to **Code**, pick a project folder, describe the feature to build or the bug to fix, and a dev team gets to work:
+
+1. **Plan**: the architect (the moderator seat) reads your code and writes an implementation plan
+2. **Implement**: developer seats with write access edit the files in your workspace directly
+3. **Run checks**: the app runs your project's test or build command and shows the output in a terminal window, exit code included
+4. **Review the diff**: reviewers judge the real diff, not the developer's summary of it; failed tests or a rejected review send the work back to the developer
+5. **Deliver**: it ships once everyone votes yes
+
+Every change shows up file by file in the **Changes** tab, and you can revert them all in one click. Changes are compared with the workspace as it was when the session started, so your git index, branches and commits are left alone; the folder doesn't even need to be a git repository, and the app never adds a `.git` to it.
+
+![Code mode](docs/screenshots/en/code-home.webp)
 
 ## You decide how the meeting runs
 
@@ -59,22 +102,24 @@ Different questions call for different meetings. Some need several rounds of cri
 - **Blind proposals**: each member proposes independently
 - **Round robin**: members speak one after another, building on the previous speaker
 - **Peer review**: members review each other's proposals and suggest changes
-- **Red team vs. blue team**: the red team hunts for problems, the blue team answers them
+- **Red vs. blue**: the red team hunts for problems, the blue team answers them
 - **Moderator synthesis**: the moderator sums up and updates the draft
 - **Vote**: unanimous, simple majority or at least two thirds; a failed vote sends the draft back
 - **Human decision**: pause at a key point and wait for you to approve or send it back
+- **Implement / Run checks**: let writable seats change code, then run your tests automatically, to build your own dev flow
 - **Custom step**: define the step with your own prompt
 
-![Workflow editor](docs/screenshots/workflow.png)
+![Workflow editor](docs/screenshots/en/workflow.png)
 
 Several ready-made workflows are built in:
 
 | Workflow | Good for |
 |---|---|
-| **Standard consensus** (标准共识议会) | Independent proposals, moderator merge, final draft once the vote is unanimous. Most questions worth polishing |
-| **Red vs. blue · human decision** (红蓝攻防 · 人类拍板) | Attack and defend, then revise; you decide whether it ships. Design reviews and risk checks |
-| **Quick round table** (极速圆桌模式) | Everyone speaks once, the moderator sums up and delivers. A quick read of everyone's opinion |
-| **Deep refinement** (深度直连打磨) | Blind proposals, peer critique and a round-table pass, layer by layer. Complex design questions |
+| **Standard consensus** | Independent proposals, moderator merge, final draft once the vote is unanimous. Most questions worth polishing |
+| **Red vs. blue · Human decision** | Attack and defend, then revise; you decide whether it ships. Design reviews and risk checks |
+| **Quick round table** | Everyone speaks once, the moderator sums up and delivers. A quick read of everyone's opinion |
+| **Deep refinement** | Blind proposals, peer critique and a round-table pass, layer by layer. Complex design questions |
+| **Dev loop** | Plan, implement, run checks and review against the real diff, rewriting until it passes. The default in code mode |
 
 Copy any built-in workflow with one click and edit it. The editor checks your flow and flags branches that lead nowhere.
 
@@ -92,25 +137,23 @@ The agents do the talking, but you keep the wheel:
 
 ## Build your own parliament
 
-Configure every seat on its own: which agent, which model, how hard it thinks, and what role it plays (architect, red-team reviewer, product designer…). Mix agents from different vendors, or let different models from the same vendor debate. If you don't want to set up seats one by one, click 一键配双席 (two seats in one click) and start right away.
-
-Supported agents:
+Configure every seat on its own: which agent, which model, how hard it thinks, and what role it plays (architect, red-team reviewer, product designer…). Mix agents from different vendors, or let different models from the same vendor debate. To skip the setup, click **Two seats in one click**, or **Seed a dev team** in code mode, and start right away.
 
 | Agent | Notes |
 |---|---|
 | **Google Antigravity** | Uses the local `agy` CLI |
 | **OpenAI Codex** | Detects the Codex desktop app or the `codex` CLI |
-| **Claude Code** | Uses the local `claude` CLI |
+| **Claude Code** | Uses the local `claude` CLI, with an optional longer context window |
 | **DeepSeek Harness** | Detects the DSH desktop app or the `dsh` CLI |
 | **WorkBuddy** | Uses the `codebuddy` CLI |
 | **Qoder** | International edition (qoder.com accounts), using the `qoder` CLI; installable from the app |
 | **Qoder CN** | China edition (qoder.cn accounts, formerly Tongyi Lingma), using the `qodercn` CLI; installable from the app |
-| **ZCode** | Uses the `zcode` CLI; installable from the app, with the model set in ZCode's own config |
+| **ZCode** | Uses the `zcode` CLI; installable from the app, signing in with Zhipu BigModel or Z.ai |
 | **Custom API** | Any OpenAI-compatible model service; just enter the URL and key |
 
-The bottom-left corner shows which agents are ready. The Engines panel (引擎) shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
+Codex, Claude Code and WorkBuddy pick up their earlier conversation within a session instead of rereading everything each round. The bottom-left corner shows which agents are ready. The **Engines** panel shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
 
-![Engines panel](docs/screenshots/engines.png)
+![Engines panel](docs/screenshots/en/engines.png)
 
 ---
 
@@ -118,16 +161,16 @@ The bottom-left corner shows which agents are ready. The Engines panel (引擎) 
 
 ### Install
 
-Windows is supported today. Download the installer from [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) and run it, or run from source (see below).
+Windows is supported today. Download `Agent-Parliaments-x.y.z-Setup.exe` from [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) and run it, or run from source (see below).
 
-Installed copies check for new versions at launch and while running. When one is out, a "New version" badge appears at the top right: open it and choose "Download and restart". Once the download finishes, the app restarts and installs it.
+The interface comes in English, Japanese and Simplified Chinese; switch it with the language button at the top right. Installed copies check for new versions at launch and while running. When one is out, a "New version" badge appears at the top right: open it and choose **Download and restart**. Once the download finishes, the app restarts and installs it.
 
 ### First run
 
-1. Click 引擎 (Engines) in the top-right corner and make sure at least two agents show 已就绪 (ready). For any that are missing, click 安装 CLI (install CLI), then 登录 (sign in).
-2. On the home page, name your session and click 进入讨论组 (enter).
-3. On the right, click 一键配双席 (two seats in one click), or add the members you want one by one.
-4. Type your topic in the box at the bottom and press Enter. The meeting begins.
+1. Click **Engines** in the top-right corner and make sure at least two agents show **Ready**. For any that are missing, click **Install CLI**, then sign in.
+2. On the home page, choose **Discussion** or **Code**, give the session a name and enter it.
+3. On the right, click **Two seats in one click** (**Seed a dev team** in code mode), or add the members you want one by one.
+4. Type your topic or task in the box at the bottom and press Enter. The meeting begins.
 
 <details>
 <summary><b>Installing agents manually</b></summary>
@@ -160,7 +203,7 @@ The in-app installer downloads each agent from its official source. DeepSeek, Wo
   ```
 - **ZCode**: there is no official Windows CLI. The in-app install is a single-file build we make from the [official ZCode source](https://github.com/zai-org/ZCode) (Apache-2.0), published in this project's Releases and checked against its SHA-256 when downloaded; `scripts/build-zcode-cli.mjs` shows how it is built. You can also build it yourself as the ZCode repository describes. Then sign in with `zcode login`. The model is chosen in ZCode's own config.
 
-Then click 刷新 (refresh) in the Engines panel. If an agent lives somewhere unusual, point the app to it with environment variables such as `CODEX_BINARY_PATH`, `AGY_BINARY_PATH`, `CODEBUDDY_BINARY_PATH`, `QODER_BINARY_PATH`, `QODERCN_BINARY_PATH` or `ZCODE_BINARY_PATH`.
+Then click **Refresh** in the Engines panel. If an agent lives somewhere unusual, point the app to it with environment variables such as `CODEX_BINARY_PATH`, `AGY_BINARY_PATH`, `CODEBUDDY_BINARY_PATH`, `QODER_BINARY_PATH`, `QODERCN_BINARY_PATH` or `ZCODE_BINARY_PATH`.
 
 </details>
 
@@ -193,8 +236,10 @@ npm.cmd run release:win
 
 ## Privacy
 
-All sessions, deliverables and workflows are stored only on your computer. Each agent uses the account you are already signed in with on this machine; Agent Parliaments itself sends nothing through any intermediate server.
+All sessions, deliverables, code-change records and workflows are stored only on your computer. Each agent uses the account you are already signed in with on this machine; Agent Parliaments itself sends nothing through any intermediate server.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · The bundled fonts are all under the SIL Open Font License 1.1; see [`resources/licenses/fonts`](resources/licenses/fonts).
+
+<sub>The animation at the top is a feature demo: the discussion and code changes in it are illustrative. The screenshots further down come from a real session.</sub>

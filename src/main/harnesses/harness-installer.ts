@@ -167,7 +167,11 @@ export class HarnessInstaller {
     if (this.active?.id === id) this.active.controller.abort(new Error(t('install.cancelled')));
   }
 
-  async openLogin(id: InstallableHarnessId, detectedPath?: string, site?: string): Promise<void> {
+  /**
+   * Opens the CLI's login in its own console window and resolves once that window is up. `onClosed` runs when the
+   * window closes (the user signed in, gave up or closed it), so the engine can be checked again right away.
+   */
+  async openLogin(id: InstallableHarnessId, detectedPath?: string, site?: string, onClosed?: () => void): Promise<void> {
     validateLoginId(id);
     const sites = LOGIN_SITES[id];
     if (site !== undefined && !sites?.includes(site)) throw new Error(t('install.notInstallable'));
@@ -197,6 +201,7 @@ export class HarnessInstaller {
     ], this.settingsDir);
     child.stdin.end();
     this.loginWindows.set(id, child);
+    let opened = false;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         reject(new Error(t('install.loginTimeout')));
@@ -208,6 +213,7 @@ export class HarnessInstaller {
         stdout += chunk;
         if (stdout.includes('started')) {
           clearTimeout(timer);
+          opened = true;
           resolve();
         }
       });
@@ -216,6 +222,7 @@ export class HarnessInstaller {
       child.once('close', () => {
         clearTimeout(timer);
         this.loginWindows.delete(id);
+        if (opened) onClosed?.();
         reject(new Error(stderr.trim() || t('install.loginFailed')));
       });
     });
