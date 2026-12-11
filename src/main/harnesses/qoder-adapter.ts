@@ -153,6 +153,7 @@ export class QoderSession implements HarnessAgentSession {
       '--permission-mode', this.config.sandbox === 'workspace-write' ? 'accept_edits' : 'default',
       '--cwd', this.config.cwd,
     ];
+    if (this.config.contextWindow !== undefined) args.push('--context-window', String(this.config.contextWindow));
     if (this.config.systemInstructions.trim()) args.push('--append-system-prompt', this.config.systemInstructions);
     if (this.sessionId) args.push('--resume', this.sessionId);
     for (const attachment of attachments) if (attachment.path) args.push('--attachment', attachment.path);
@@ -238,7 +239,11 @@ export class QoderAdapter implements HarnessAdapter {
       cli = this.findCli();
       if (!cli) return { ...base, availability: 'missing', installHint: installHint(this.edition), models: [] };
       const timeout = options?.timeoutMs ?? 15_000;
-      const version = (await runHarnessCommand(cli.command, ['--version'], timeout)).trim().split(/\r?\n/)[0];
+      const [versionOutput, help] = await Promise.all([
+        runHarnessCommand(cli.command, ['--version'], timeout),
+        runHarnessCommand(cli.command, ['--help'], timeout).catch(() => ''),
+      ]);
+      const version = versionOutput.trim().split(/\r?\n/)[0];
       let ids: string[] = [];
       try {
         ids = parseQoderModels(await runHarnessCommand(cli.command, ['--list-models'], timeout));
@@ -250,6 +255,7 @@ export class QoderAdapter implements HarnessAdapter {
       }));
       return {
         ...base, availability: 'ready', binaryPath: cli.binaryPath, version, models,
+        contextWindow: /^\s+--context-window\b/m.test(help) ? { minimum: 1 } : undefined,
         description: t('harness.qoder.description', { name: this.edition.name, loginHint: loginHint(this.edition) }),
       };
     } catch (error) {

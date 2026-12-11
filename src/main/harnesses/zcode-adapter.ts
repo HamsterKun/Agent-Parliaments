@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import type { HarnessAuthResult } from '../../shared/harness-install';
@@ -92,16 +92,33 @@ function findZCode(): ZCodeCli | undefined {
   return runtime ? resolveCli(runtime) : undefined;
 }
 
-/** The model ZCode is configured to use, for display: `config.defaultModelSelection` in its provider config */
-function configuredModel(): string | undefined {
-  const file = process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE?.trim() || path.join(homedir(), '.zcode', 'v2', 'provider_config.json');
+function readProviderConfig(env: NodeJS.ProcessEnv) {
+  const home = env.ZCODE_DATA_BASE_DIR?.trim() || homedir();
+  const file = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE?.trim() || path.join(home, '.zcode', 'v2', 'provider_config.json');
   try {
     const json = asRecord(JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')));
-    const selection = asRecord(asRecord(json.config).defaultModelSelection);
-    return firstString(selection.modelId)?.trim() || undefined;
+    const config = asRecord(json.config);
+    const selection = asRecord(config.defaultModelSelection);
+    return { json, config, modelId: firstString(selection.modelId), providerId: firstString(selection.providerId) };
   } catch {
     return undefined;
   }
+}
+
+function contextWindowConfig(env: NodeJS.ProcessEnv, contextWindow: number): string {
+  const provider = readProviderConfig(env);
+  if (!provider?.providerId || !provider.modelId) throw new Error(t('error.member.contextWindowUnsupported'));
+  const { json, config, providerId, modelId } = provider;
+  const rules = asRecord(config.modelConfigRules);
+  const manual = Array.isArray(rules.manualProviderModelRules) ? rules.manualProviderModelRules : [];
+  const smart = Array.isArray(rules.providerModelRules) ? rules.providerModelRules : [];
+  const matches = (entry: unknown) => asRecord(entry).providerId === providerId && asRecord(entry).modelId === modelId;
+  const target = asRecord(manual.find(matches) ?? smart.find(matches) ?? { providerId, modelId });
+  if (!manual.includes(target) && !smart.includes(target)) smart.push(target);
+  const modelConfig = asRecord(target.config);
+  target.config = { ...modelConfig, properties: { ...asRecord(modelConfig.properties), contextWindow } };
+  config.modelConfigRules = { ...rules, providerModelRules: smart, manualProviderModelRules: manual };
+  return JSON.stringify(json);
 }
 
 export interface ZCodeEvent {
@@ -194,6 +211,7 @@ export class ZCodeSession implements HarnessAgentSession {
   private sessionId?: string;
   private stop?: () => Promise<void>;
   private disposed = false;
+  private providerConfig?: string;
   private readonly unknownTypes = new Set<string>();
 
   constructor(
@@ -238,10 +256,20 @@ export class ZCodeSession implements HarnessAgentSession {
     let final: string | undefined;
     let done = false;
     let error: string | undefined;
+    let providerDir: string | undefined;
     const { args, promptFile } = this.argsFor(prompt, attachments);
     try {
+      let command = this.command;
+      if (this.config.contextWindow !== undefined) {
+        const env = command.env ?? process.env;
+        this.providerConfig ??= contextWindowConfig(env, this.config.contextWindow);
+        providerDir = mkdtempSync(path.join(tmpdir(), 'parliaments-zcode-provider-'));
+        const file = path.join(providerDir, 'provider_config.json');
+        writeFileSync(file, this.providerConfig, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        command = { ...command, env: { ...env, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: file } };
+      }
       const outcome = await runOneShotTurn({
-        command: this.command, args, cwd: this.config.cwd, signal,
+        command, args, cwd: this.config.cwd, signal,
         onSpawn: stop => { this.stop = stop; },
         onLine: line => {
           callbacks.onActivity?.();
@@ -282,6 +310,7 @@ export class ZCodeSession implements HarnessAgentSession {
       }
       return result;
     } finally {
+      if (providerDir) rmSync(providerDir, { recursive: true, force: true });
       if (promptFile) rmSync(promptFile, { force: true });
     }
   }
@@ -321,11 +350,12 @@ export class ZCodeAdapter implements HarnessAdapter {
       cli = this.findCli();
       if (!cli) return { ...base, availability: 'missing', installHint: installHint(), models: [] };
       const version = (await runHarnessCommand(cli.command, ['--version'], options?.timeoutMs ?? 15_000)).trim().split(/\r?\n/)[0];
-      const model = configuredModel();
+      const provider = readProviderConfig(cli.command.env ?? process.env);
       return {
         ...base, availability: 'ready', binaryPath: cli.binaryPath, version,
         // The CLI takes no --model: seats use whatever ZCode is configured with
-        models: [{ id: 'default', displayName: model ?? t('harness.zcode.defaultModel'), efforts: ['medium'], defaultEffort: 'medium' }],
+        models: [{ id: 'default', displayName: provider?.modelId ?? t('harness.zcode.defaultModel'), efforts: ['medium'], defaultEffort: 'medium' }],
+        contextWindow: provider?.providerId && provider.modelId ? { minimum: 1 } : undefined,
         description: t('harness.zcode.description', { loginHint: loginHint() }),
       };
     } catch (error) {

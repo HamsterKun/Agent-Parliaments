@@ -1,15 +1,40 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HarnessDistributions, distributionSupported, runInstallProcess } from '../src/main/harnesses/harness-distributions';
+import { HarnessDistributions, distributionSupported, npmCliPath, runInstallProcess } from '../src/main/harnesses/harness-distributions';
 import { HarnessInstaller } from '../src/main/harnesses/harness-installer';
 
 vi.mock('../src/main/harnesses/harness-distributions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/harnesses/harness-distributions')>();
   return { ...actual, distributionSupported: vi.fn(), runInstallProcess: vi.fn() };
 });
+
+async function writeNodeFixture(folder: string): Promise<string> {
+  const nodePath = path.join(folder, 'node.exe');
+  const npm = npmCliPath(nodePath);
+  await mkdir(path.dirname(npm), { recursive: true });
+  await writeFile(nodePath, 'fixture', { mode: 0o755 });
+  await writeFile(npm, 'fixture', { mode: 0o755 });
+  return nodePath;
+}
+
+function mockNodeDownload() {
+  return vi.spyOn(HarnessDistributions.prototype, 'installNode').mockImplementation(async (dir) => {
+    const runtime = path.join(dir, 'node-dist');
+    await writeNodeFixture(runtime);
+    return runtime;
+  });
+}
+
+function mockEngineDownload() {
+  return vi.spyOn(HarnessDistributions.prototype, 'install').mockImplementation(async (id, directory) => {
+    const entry = path.join(directory, `${id}.js`);
+    await writeFile(entry, 'fixture', { mode: 0o755 });
+    return entry;
+  });
+}
 
 describe('managed harness installation', () => {
   let root: string;
@@ -33,29 +58,26 @@ describe('managed harness installation', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it('prepares a private Node once and persists two engines in the chosen directory', async () => {
-    const installNode = vi.spyOn(HarnessDistributions.prototype, 'installNode').mockImplementation(async (dir) => {
-      const runtime = path.join(dir, 'node-dist');
-      await mkdir(runtime);
-      await writeFile(path.join(runtime, 'node.exe'), 'fixture', { mode: 0o755 });
-      return runtime;
-    });
-    vi.spyOn(HarnessDistributions.prototype, 'install').mockImplementation(async (id, directory) => {
-      const entry = path.join(directory, `${id}.js`);
-      await writeFile(entry, 'fixture', { mode: 0o755 });
-      return entry;
-    });
+  it('shares one app runtime across all npm engines, different directories and restarts', async () => {
+    const installNode = mockNodeDownload();
+    mockEngineDownload();
+    const otherDestination = path.join(root, 'other CLI directory');
 
     await installer.install('workbuddy', destination, vi.fn());
-    await installer.install('deepseek', destination, vi.fn());
+    const secondInstaller = new HarnessInstaller(settings);
+    await secondInstaller.install('qoder', otherDestination, vi.fn());
+    await secondInstaller.install('qodercn', otherDestination, vi.fn());
+    await secondInstaller.install('deepseek', otherDestination, vi.fn());
     const reloaded = new HarnessInstaller(settings);
     const workbuddy = reloaded.get('workbuddy');
     const deepseek = reloaded.get('deepseek');
     expect(installNode).toHaveBeenCalledOnce();
-    expect(workbuddy?.nodePath).toBe(deepseek?.nodePath);
+    for (const id of ['qoder', 'qodercn', 'deepseek'] as const) {
+      expect(reloaded.get(id)?.nodePath).toBe(workbuddy?.nodePath);
+    }
     expect(workbuddy?.nodePath).toContain(destination);
-    expect(deepseek?.binaryPath).toContain(destination);
-    expect(reloaded.options().directory).toBe(destination);
+    expect(deepseek?.binaryPath).toContain(otherDestination);
+    expect(reloaded.options().directory).toBe(otherDestination);
     const [command, args] = vi.mocked(runInstallProcess).mock.lastCall ?? [];
     expect(command?.file).toBe(workbuddy?.nodePath);
     expect(command?.args).toEqual([expect.stringContaining('deepseek.js')]);
@@ -63,10 +85,52 @@ describe('managed harness installation', () => {
     const childPath = Object.entries(command?.env ?? {}).find(([key]) => key.toLowerCase() === 'path')?.[1];
     expect(childPath?.split(path.delimiter)[0]).toBe(path.dirname(workbuddy!.nodePath!));
     expect((await readdir(destination)).sort()).toEqual([
-      expect.stringMatching(/^deepseek-/),
-      expect.stringMatching(/^node-24-/),
+      expect.stringMatching(/^agent-parliaments-node-24-/),
       expect.stringMatching(/^workbuddy-/),
     ]);
+    expect((await readdir(otherDestination)).sort()).toEqual([
+      expect.stringMatching(/^deepseek-/),
+      expect.stringMatching(/^qoder-/),
+      expect.stringMatching(/^qodercn-/),
+    ]);
+  });
+
+  it('keeps a completed Node download even when the first npm package fails', async () => {
+    const installNode = mockNodeDownload();
+    mockEngineDownload().mockRejectedValueOnce(new Error('fixture package failed'));
+    await expect(installer.install('workbuddy', destination, vi.fn())).rejects.toThrow('fixture package failed');
+    expect(installer.get('workbuddy')).toBeUndefined();
+
+    const reloaded = new HarnessInstaller(settings);
+    await reloaded.install('qoder', path.join(root, 'qoder directory'), vi.fn());
+    expect(installNode).toHaveBeenCalledOnce();
+    expect(reloaded.get('qoder')?.nodePath).toContain(destination);
+  });
+
+  it('promotes a complete legacy runtime and skips a copy whose npm is missing', async () => {
+    const installNode = mockNodeDownload();
+    mockEngineDownload();
+    const qoderNode = await writeNodeFixture(path.join(root, 'legacy qoder runtime'));
+    const workbuddyNode = await writeNodeFixture(path.join(root, 'legacy workbuddy runtime'));
+    await rm(npmCliPath(workbuddyNode));
+    const workbuddyBinary = path.join(root, 'legacy-workbuddy.js');
+    await writeFile(workbuddyBinary, 'fixture', { mode: 0o755 });
+    await mkdir(settings, { recursive: true });
+    const metadata = path.join(settings, 'harness-installations.json');
+    await writeFile(metadata, JSON.stringify({
+      sharedNodePath: workbuddyNode,
+      installations: {
+        workbuddy: { binaryPath: workbuddyBinary, nodePath: workbuddyNode },
+        qodercn: { binaryPath: path.join(root, 'missing-qodercn.js'), nodePath: qoderNode },
+      },
+    }));
+
+    const migrated = new HarnessInstaller(settings);
+    expect(migrated.get('workbuddy')).toEqual({ binaryPath: workbuddyBinary, nodePath: qoderNode });
+    await migrated.install('qoder', destination, vi.fn());
+    expect(installNode).not.toHaveBeenCalled();
+    expect(migrated.get('qoder')?.nodePath).toBe(qoderNode);
+    expect(JSON.parse(await readFile(metadata, 'utf8')).sharedNodePath).toBe(qoderNode);
   });
 
   it('cleans up a cancelled download and allows a retry', async () => {

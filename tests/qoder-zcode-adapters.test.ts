@@ -6,6 +6,7 @@ import { parseQoderModels, QODER_EDITIONS, QoderAdapter, QoderSession } from '..
 import { scriptBehindShim } from '../src/main/harnesses/oneshot-turn';
 import type { HarnessSessionConfig } from '../src/main/harnesses/types';
 import { parseZCodeLine, zcodeErrorLines, ZCodeSession } from '../src/main/harnesses/zcode-adapter';
+import { t } from '../src/shared/i18n';
 
 /**
  * Fake CLIs: each records its argv and stdin, then prints events in the shape the vendor documents
@@ -34,7 +35,9 @@ const argv = process.argv.slice(2);
 const prompt = argv[argv.indexOf('--prompt') + 1];
 const attach = argv.indexOf('--attach') >= 0 ? argv[argv.indexOf('--attach') + 1] : undefined;
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ argv, attachExists: attach ? fs.existsSync(attach) : null,
-  attached: attach && fs.existsSync(attach) ? fs.readFileSync(attach, 'utf8').length : 0 }) + '\n');
+  attached: attach && fs.existsSync(attach) ? fs.readFileSync(attach, 'utf8').length : 0,
+  providerFile: process.env.FAKE_CAPTURE_PROVIDER ? process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE : undefined,
+  providerConfig: process.env.FAKE_CAPTURE_PROVIDER ? JSON.parse(fs.readFileSync(process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE, 'utf8')) : undefined }) + '\n');
 const out = o => process.stdout.write(JSON.stringify(o) + '\n');
 // Envelopes as zcode-cli's session-mapper writes them: {type, sessionId, turnId, payload}
 const ev = (type, payload) => out({ type, sessionId: 'z-session-7', turnId: 't1', eventId: String(Math.random()), payload });
@@ -103,23 +106,25 @@ describe('Qoder adapter', () => {
   });
 
   it('lets writers edit and passes attachments by path', () => {
-    const session = new QoderSession({ file: node, args: [] }, config({ sandbox: 'workspace-write', modelId: '' }), () => {});
+    const session = new QoderSession({ file: node, args: [] }, config({ sandbox: 'workspace-write', modelId: '', contextWindow: 400_000 }), () => {});
     const args = session.argsFor([{ id: 'a', kind: 'document', name: 'spec.md', path: 'C:\\spec.md', size: 1, mimeType: 'text/markdown' }]);
     expect(args).toEqual(expect.arrayContaining(['--permission-mode', 'accept_edits', '--model', 'auto', '--attachment', 'C:\\spec.md']));
+    expect(args.slice(args.indexOf('--context-window'), args.indexOf('--context-window') + 2)).toEqual(['--context-window', '400000']);
   });
 
   it('reports sign-in problems with a hint, and crashes with the CLI output', async () => {
     const session = new QoderSession({ file: node, args: [path.join(dir, 'qoder.cjs')] }, config(), () => {});
     await expect(session.sendTurn('LOGIN')).rejects.toThrow(/Not logged in[\s\S]*qoder login/);
-    await expect(session.sendTurn('CRASH')).rejects.toThrow(/Qoder国际版 exited \(3\)\nboom/);
+    await expect(session.sendTurn('CRASH')).rejects.toThrow(`${t('harness.qoder.name')} exited (3)\nboom`);
   });
 
   it('runs Qoder CN (qoder.cn accounts) as its own engine with the same CLI flags', async () => {
     const session = new QoderSession({ file: node, args: [path.join(dir, 'qoder.cjs')] }, config(), () => {}, QODER_EDITIONS.qodercn);
     expect(session.harnessId).toBe('qodercn');
-    await expect(session.sendTurn('CRASH')).rejects.toThrow(/Qoder中国版 exited \(3\)/);
+    const name = t('harness.qodercn.name');
+    await expect(session.sendTurn('CRASH')).rejects.toThrow(`${name} exited (3)`);
     const adapter = new QoderAdapter(undefined, QODER_EDITIONS.qodercn);
-    expect([adapter.id, adapter.name]).toEqual(['qodercn', 'Qoder中国版']);
+    expect([adapter.id, adapter.name]).toEqual(['qodercn', name]);
     expect(QODER_EDITIONS.qodercn).toMatchObject({ commands: ['qoderclicn', 'qodercn'], binaryEnv: 'QODERCN_BINARY_PATH', configDir: '.qoder-cn' });
   });
 
@@ -157,6 +162,28 @@ describe('ZCode adapter', () => {
     expect(call.argv[1]).toContain(file);
     expect(call.argv).toEqual(expect.arrayContaining(['--mode', 'plan']));
     expect(existsSync(file)).toBe(false);
+  });
+
+  it('sets the selected model context in a private overlay and removes it after each turn', async () => {
+    const file = path.join(dir, 'provider_config.json');
+    const selection = { providerId: 'provider', modelId: 'model' };
+    const source = { schemaVersion: 1, config: { defaultModelSelection: selection, modelConfigRules: {
+      manualProviderModelRules: [{ ...selection, config: { properties: { contextWindow: 200_000, supportsImage: true } } }],
+    } } };
+    writeFileSync(file, JSON.stringify(source));
+    writeFileSync(log, '');
+    const session = new ZCodeSession({ file: node, args: [path.join(dir, 'zcode.cjs')],
+      env: { ...process.env, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: file, FAKE_CAPTURE_PROVIDER: '1' } },
+    config({ contextWindow: 100_000 }), () => {});
+    await session.sendTurn('First');
+    await session.sendTurn('Second');
+    for (const call of calls()) {
+      expect(call.providerConfig.config.modelConfigRules.manualProviderModelRules[0].config.properties)
+        .toEqual({ contextWindow: 100_000, supportsImage: true });
+      expect(call.providerFile).not.toBe(file);
+      expect(existsSync(call.providerFile)).toBe(false);
+    }
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(source);
   });
 
   it('surfaces a failed result with a sign-in hint', async () => {

@@ -16,6 +16,7 @@ if (args.includes('--version')) {
     '  --model <model>  Currently supported: (default-model, glm-5.3,',
     '                   custom-local:fixture, glm-5.3)',
     '  --fallback-model <model>  Another model (should-not-be-listed)',
+    ...(process.argv[1].includes('codebuddy-lite-wb') ? [] : ['  --context-window <tokens>  Context budget']),
   ].join('\\n'));
 } else {
   const emit = event => console.log(JSON.stringify(event));
@@ -37,6 +38,10 @@ if (args.includes('--version')) {
     if (input === 'auth' || (args.includes('--no-session-persistence') && args.includes('signed-out'))) {
       emit({ type: 'result', subtype: 'error_during_execution', is_error: true,
         errors: ['Authentication required. Please use /login command to sign in to your account'] });
+      return;
+    }
+    if (input === 'context') {
+      emit({ type: 'result', subtype: 'success', result: args[args.indexOf('--context-window') + 1] });
       return;
     }
     emit({ type: 'result', subtype: 'success', result: permissionMode + ': ' + system + ': ' + input });
@@ -74,7 +79,7 @@ describe('WorkBuddy adapter', () => {
       models: [{ id: 'private/model', name: 'Private model', apiKey: 'fixture-secret' }],
     }));
     const status = await registry.getAdapter('workbuddy').probe();
-    expect(status).toMatchObject({ id: 'workbuddy', availability: 'ready', version: '2.190.0' });
+    expect(status).toMatchObject({ id: 'workbuddy', availability: 'ready', version: '2.190.0', contextWindow: { minimum: 32_768 } });
     expect(status.models.map(model => model.id)).toEqual(['default-model', 'glm-5.3', 'custom-local:fixture', 'private/model']);
     expect(status.models.at(-1)).toEqual({
       id: 'private/model', displayName: 'Private model',
@@ -84,8 +89,9 @@ describe('WorkBuddy adapter', () => {
 
   it('passes the workspace policy and multiline instructions and explains cloud authentication errors', async () => {
     const adapter = registry.getAdapter('workbuddy');
-    const session = await adapter.createSession(config);
+    const session = await adapter.createSession({ ...config, contextWindow: 400_000 });
     await expect(session.sendTurn('first')).resolves.toMatchObject({ text: 'acceptEdits: Line one\nLine two: first' });
+    await expect(session.sendTurn('context')).resolves.toMatchObject({ text: '400000' });
     await expect(session.sendTurn('auth')).rejects.toThrow(/Authentication required[\s\S]+CODEBUDDY_API_KEY/);
     const reader = await adapter.createSession({ ...config, sandbox: 'read-only' });
     await expect(reader.sendTurn('read')).resolves.toMatchObject({ text: 'plan: Line one\nLine two: read' });
@@ -99,6 +105,7 @@ describe('WorkBuddy adapter', () => {
     const adapter = registry.getAdapter('workbuddy');
     const status = await adapter.probe();
     expect(status.availability).toBe('ready');
+    expect(status.contextWindow).toBeUndefined();
     expect(status.models.map(model => model.id)).toEqual(['custom-local:fixture']);
     await expect(adapter.createSession(config)).rejects.toThrow('@tencent-ai/codebuddy-code');
   });

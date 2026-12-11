@@ -1,5 +1,5 @@
 import type { EffortLevel, HarnessId, HarnessStatus, ParliamentPhase } from '@shared/types';
-import { t, type MessageKey } from '@shared/i18n';
+import { t } from '@shared/i18n';
 
 export interface HarnessVisual {
   label: string;
@@ -161,19 +161,6 @@ export const EFFORT_SHORT: Record<EffortLevel, string> = {
   high: 'HIGH',
   xhigh: 'XHIGH',
 };
-
-const ROLE_PRESET_KEYS: MessageKey[] = [
-  'role.preset.moderator',
-  'role.preset.architect',
-  'role.preset.redTeam',
-  'role.preset.product',
-  'role.preset.engineering',
-];
-
-/** Suggested roles in the UI language; the first one is the moderator's. */
-export function rolePresets(): string[] {
-  return ROLE_PRESET_KEYS.map(key => t(key));
-}
 
 export function formatShortPath(fullPath: string): string {
   if (!fullPath) return t('common.chooseFolder');

@@ -132,7 +132,7 @@ Agent Parliaments 让它们直接开会：每位成员先各自独立写方案�
 
 <br>
 
-应用内的一键安装会从各家官方渠道下载程序，DeepSeek、WorkBuddy、Qoder国际版和 Qoder中国版需要的 Node.js 也会自动准备好，不会改动你的系统环境。如果你更习惯自己安装：
+应用内的一键安装会从各家官方渠道下载程序。DeepSeek、WorkBuddy、Qoder 国际版和 Qoder 中国版共用应用管理的 Node.js，首次需要时会自动准备。如果你更习惯自己安装：
 
 - **Codex**：安装 Codex 桌面版或 `codex` 命令行并登录，应用会自动识别。
 - **Antigravity**：在 PowerShell 中运行下面的命令，装好后在新终端里执行一次 `agy` 完成登录。

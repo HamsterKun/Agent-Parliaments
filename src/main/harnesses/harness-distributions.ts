@@ -49,6 +49,14 @@ const NPM_PACKAGES = {
 } as const;
 const anyVersion = /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i;
 
+export function isNpmHarness(id: InstallableHarnessId): id is keyof typeof NPM_PACKAGES {
+  return Object.hasOwn(NPM_PACKAGES, id);
+}
+
+export function npmCliPath(nodePath: string): string {
+  return path.join(path.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+}
+
 export function distributionSupported(): boolean {
   return process.platform === 'win32' && ['x64', 'arm64'].includes(process.arch);
 }
@@ -209,11 +217,11 @@ export class HarnessDistributions {
   async install(
     id: InstallableHarnessId, dir: string, nodePath: string | undefined, update: InstallUpdate, signal: AbortSignal,
   ): Promise<string> {
-    if (id === 'deepseek' || id === 'workbuddy' || id === 'qoder' || id === 'qodercn') {
+    if (isNpmHarness(id)) {
       if (!nodePath) throw new Error(t('install.nodeNotReady'));
       const packageName = NPM_PACKAGES[id];
       update({ phase: 'installing', detail: t('install.fetchingNpm', { package: packageName }) });
-      const npm = path.join(path.dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+      const npm = npmCliPath(nodePath);
       const cache = path.join(dir, '.npm-cache');
       await runInstallProcess(harnessCommandFor({ binaryPath: npm, nodePath }), [
         'install', '--prefix', dir, '--cache', cache, '--registry', 'https://registry.npmjs.org',

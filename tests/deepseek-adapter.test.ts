@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -192,8 +192,21 @@ describe('DeepSeek Harness (dsh) adapter', () => {
 
   it('streams --json turns with desktop account patch and resumes natively via --session-id', async () => {
     vi.mocked(existingExecutable).mockReturnValue(process.execPath);
-    vi.mocked(runHarnessCommand).mockResolvedValueOnce('0.2.2-rc.3\n');
+    vi.mocked(runHarnessCommand).mockResolvedValueOnce('0.2.2-rc.3\n').mockResolvedValueOnce([
+      '- id: llm-deepseek-account',
+      '  config:',
+      "    baseURL: !!js env('DSH_API_URL')",
+      '    modelOverrides:',
+      '      deepseek-flash:',
+      '        maxTokens: 10000',
+    ].join('\n'));
     await adapter.probe({ forceRefresh: true });
+    const runtimePatches: string[] = [];
+    const launch = vi.mocked(spawnHarness).getMockImplementation()!;
+    vi.mocked(spawnHarness).mockImplementation((command, args, cwd) => {
+      runtimePatches.push(readFileSync(args[args.indexOf('--patch') + 1], 'utf8'));
+      return launch(command, args, cwd);
+    });
 
     const handle = await adapter.createSession({
       sessionKey: 's1',
@@ -201,6 +214,7 @@ describe('DeepSeek Harness (dsh) adapter', () => {
       memberName: 'DeepSeek',
       modelId: 'deepseek-flash',
       effort: 'medium',
+      contextWindow: 400_000,
       cwd: process.cwd(),
       sandbox: 'read-only',
       systemInstructions: 'Be rigorous.',
@@ -216,6 +230,10 @@ describe('DeepSeek Harness (dsh) adapter', () => {
 
     const turn2 = await handle.sendTurn('second question');
     expect(turn2.text).toBe('RESUMED[session-dsh-001]: second question');
+    expect(runtimePatches[0]).toContain('contextWindow: 400000');
+    expect(runtimePatches[0]).toContain('maxTokens: 10000');
+    expect(runtimePatches[0]).toMatch(/baseURL: !!js.*env/);
+    expect(runtimePatches[1]).toBe(runtimePatches[0]);
 
     const abort = new AbortController();
     await expect(

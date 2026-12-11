@@ -134,7 +134,7 @@ Installed copies check for new versions at launch and while running. When one is
 
 <br>
 
-The in-app installer downloads each agent from its official source and sets up the Node.js that DeepSeek, WorkBuddy, Qoder and Qoder CN need, without touching your system environment. If you prefer to install them yourself:
+The in-app installer downloads each agent from its official source. DeepSeek, WorkBuddy, Qoder and Qoder CN share an app-managed Node.js runtime that is set up on first use. If you prefer to install them yourself:
 
 - **Codex**: install the Codex desktop app or the `codex` CLI and sign in; the app finds it automatically.
 - **Antigravity**: run the command below in PowerShell, then run `agy` once in a new terminal to sign in.

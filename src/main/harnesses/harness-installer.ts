@@ -8,8 +8,12 @@ import { asRecord, existingExecutable, findOnPath, firstString, killHarnessTree,
 import { t } from '../../shared/i18n';
 import {
   AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES, LOGIN_HARNESSES,
-  loginShell, runInstallProcess, type DistributionFetch, type InstallUpdate, type ManagedHarness,
+  isNpmHarness, loginShell, npmCliPath, runInstallProcess, type DistributionFetch, type InstallUpdate, type ManagedHarness,
 } from './harness-distributions';
+
+function usableNode(nodePath?: string): string | undefined {
+  return nodePath && existingExecutable(nodePath) && existingExecutable(npmCliPath(nodePath)) ? nodePath : undefined;
+}
 
 function validateId(id: InstallableHarnessId): void {
   if (!INSTALLABLE_HARNESSES.includes(id)) throw new Error(t('install.notInstallable'));
@@ -27,6 +31,7 @@ export class HarnessInstaller {
   private readonly file: string;
   private directory: string;
   private installations: Partial<Record<InstallableHarnessId, ManagedHarness>> = {};
+  private sharedNodePath?: string;
   private active?: { id: InstallableHarnessId; controller: AbortController; promise: Promise<void> };
   private readonly loginWindows = new Map<InstallableHarnessId, ChildProcess>();
   private readonly distributions: HarnessDistributions;
@@ -48,6 +53,8 @@ export class HarnessInstaller {
           this.installations[id] = { binaryPath, nodePath };
         }
       }
+      const sharedNodePath = firstString(data.sharedNodePath);
+      this.sharedNodePath = sharedNodePath && path.isAbsolute(sharedNodePath) ? sharedNodePath : undefined;
     } catch {
       // A new installation starts with an empty catalog.
     }
@@ -62,8 +69,10 @@ export class HarnessInstaller {
 
   get(id: InstallableHarnessId): ManagedHarness | undefined {
     const entry = this.installations[id];
-    if (entry && existingExecutable(entry.binaryPath) && (!entry.nodePath || existingExecutable(entry.nodePath))) return entry;
-    return undefined;
+    if (!entry || !existingExecutable(entry.binaryPath)) return undefined;
+    if (!isNpmHarness(id)) return !entry.nodePath || existingExecutable(entry.nodePath) ? entry : undefined;
+    const nodePath = usableNode(this.sharedNodePath) ?? this.findLegacyNode() ?? existingExecutable(entry.nodePath);
+    return nodePath ? { binaryPath: entry.binaryPath, nodePath } : undefined;
   }
 
   install(
@@ -85,17 +94,8 @@ export class HarnessInstaller {
     update({ phase: 'preparing', detail: t('install.preparing') });
     await mkdir(directory, { recursive: true });
     const engineDir = await mkdtemp(path.join(directory, `${id}-`));
-    let runtimeDir: string | undefined;
     try {
-      let nodePath: string | undefined;
-      if (id === 'workbuddy' || id === 'deepseek' || id === 'qoder' || id === 'qodercn') {
-        nodePath = Object.values(this.installations).map(entry => entry?.nodePath).find(file => Boolean(existingExecutable(file)));
-        if (!nodePath) {
-          runtimeDir = await mkdtemp(path.join(directory, 'node-24-'));
-          const extracted = await this.distributions.installNode(runtimeDir, update, signal);
-          nodePath = path.join(extracted, 'node.exe');
-        }
-      }
+      const nodePath = isNpmHarness(id) ? await this.ensureSharedNode(directory, update, signal) : undefined;
       const binaryPath = await this.distributions.install(id, engineDir, nodePath, update, signal);
       update({ phase: 'checking', detail: t('install.verifying') });
       await runInstallProcess(
@@ -104,20 +104,62 @@ export class HarnessInstaller {
       );
       signal.throwIfAborted();
       const installations = { ...this.installations, [id]: { binaryPath, nodePath } };
-      await mkdir(this.settingsDir, { recursive: true });
-      const settingsStage = `${this.file}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(settingsStage, JSON.stringify({ directory, installations }, null, 2), { flag: 'wx' });
-        await rename(settingsStage, this.file);
-      } finally {
-        await rm(settingsStage, { force: true }).catch(() => {});
-      }
+      await this.save(directory, installations, this.sharedNodePath);
       this.installations = installations;
       this.directory = directory;
     } catch (error) {
-      const cleanup = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 } as const;
-      await Promise.allSettled([rm(engineDir, cleanup), runtimeDir && rm(runtimeDir, cleanup)]);
+      await rm(engineDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
       throw error;
+    }
+  }
+
+  private findLegacyNode(): string | undefined {
+    for (const id of INSTALLABLE_HARNESSES) {
+      if (!isNpmHarness(id)) continue;
+      const nodePath = usableNode(this.installations[id]?.nodePath);
+      if (nodePath) return nodePath;
+    }
+    return undefined;
+  }
+
+  private async ensureSharedNode(directory: string, update: InstallUpdate, signal: AbortSignal): Promise<string> {
+    const shared = usableNode(this.sharedNodePath);
+    if (shared) return shared;
+
+    const legacy = this.findLegacyNode();
+    if (legacy) {
+      await this.save(this.directory, this.installations, legacy);
+      this.sharedNodePath = legacy;
+      return legacy;
+    }
+
+    const runtimeDir = await mkdtemp(path.join(directory, 'agent-parliaments-node-24-'));
+    try {
+      const extracted = await this.distributions.installNode(runtimeDir, update, signal);
+      const nodePath = usableNode(path.join(extracted, 'node.exe'));
+      if (!nodePath) throw new Error(t('install.nodeNotReady'));
+      signal.throwIfAborted();
+      await this.save(this.directory, this.installations, nodePath);
+      this.sharedNodePath = nodePath;
+      return nodePath;
+    } catch (error) {
+      await rm(runtimeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+      throw error;
+    }
+  }
+
+  private async save(
+    directory: string,
+    installations: typeof this.installations,
+    sharedNodePath: string | undefined,
+  ): Promise<void> {
+    await mkdir(this.settingsDir, { recursive: true });
+    const stage = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(stage, JSON.stringify({ directory, sharedNodePath, installations }, null, 2), { flag: 'wx' });
+      await rename(stage, this.file);
+    } finally {
+      await rm(stage, { force: true }).catch(() => {});
     }
   }
 

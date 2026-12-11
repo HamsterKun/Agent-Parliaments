@@ -177,6 +177,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
         binaryPath: cli.binaryPath,
         version,
         models,
+        contextWindow: /^\s+--context-window\b/m.test(help) ? { minimum: 32_768 } : undefined,
         description: cli.embedded ? t('harness.workbuddy.embeddedDescription') : t('harness.workbuddy.standaloneDescription', { loginHint: loginHint() }),
       };
     } catch (error) {
@@ -212,6 +213,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
       config,
       () => this.sessions.delete(session),
       message => /Authentication required|\/login|\b(?:401|unauthorized)\b/i.test(message) ? `${message}\n${loginHint()}` : message,
+      config.contextWindow === undefined ? [] : ['--context-window', String(config.contextWindow)],
     );
     this.sessions.add(session);
     return session;
