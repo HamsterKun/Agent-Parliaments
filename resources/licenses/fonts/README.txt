@@ -11,7 +11,6 @@ Code and counters
   JetBrains Mono     Latin            JetBrainsMono-OFL.txt     (Fontsource, unmodified)
 
 Brand and display text
-  Syne               Latin            Syne-OFL.txt              (Fontsource, unmodified)
   Kaushan Script     Latin            KaushanScript-OFL.txt     (Fontsource, unmodified)
   Ma Shan Zheng      Chinese          MaShanZheng-OFL.txt       (subset to the brand titles' characters)
   Yuji Boku          Japanese         YujiBoku-OFL.txt          (subset to the brand titles' characters)
