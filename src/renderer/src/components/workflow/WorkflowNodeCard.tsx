@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { FREE_DISCUSSION_DEFAULT_MAX_PASSES, workflowNodeMetadata, type WorkflowNode } from '@shared/workflow';
+import { CHECK_DEFAULT_TIMEOUT_MINUTES, FREE_DISCUSSION_DEFAULT_MAX_PASSES, workflowNodeMetadata, type WorkflowNode } from '@shared/workflow';
 import { t } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowIconBadge } from './workflow-ui';
 import { useT } from '../../store/useParliamentStore';
@@ -12,8 +12,13 @@ function configBadges({ type, config }: WorkflowNode): string[] {
   switch (type) {
     case 'start': return [t('workflow.badge.startFromTopic')];
     case 'finalize': return [t('workflow.badge.lockAndDeliver'), config.runModeratorSignoff === false ? t('workflow.badge.deliverDirectly') : t('workflow.badge.moderatorSignoff')];
-    case 'consensus_vote': return [approvalLabels()[config.approvalRule ?? 'unanimous'], t('workflow.badge.voteDecision')];
-    case 'advance_vote': return [approvalLabels()[config.approvalRule ?? 'majority'], t('workflow.badge.advanceDecision')];
+    case 'consensus_vote': return [approvalLabels()[config.approvalRule ?? 'unanimous'], t('workflow.badge.voteDecision'),
+      ...(config.participants ? [participantLabels()[config.participants]] : [])];
+    case 'advance_vote': return [approvalLabels()[config.approvalRule ?? 'majority'], t('workflow.badge.advanceDecision'),
+      ...(config.participants ? [participantLabels()[config.participants]] : [])];
+    case 'implement': return [t('workflow.badge.writersInTurn'), participantLabels()[config.participants ?? 'writers']];
+    case 'run_checks': return [config.command?.trim() || t('workflow.badge.autoDetectCommand'),
+      t('workflow.badge.checkTimeout', { count: config.timeoutMinutes ?? CHECK_DEFAULT_TIMEOUT_MINUTES })];
     case 'free_discussion': return [t('workflow.badge.speakWhenReady'), participantLabels()[config.participants ?? 'non_moderators'],
       t('workflow.badge.maxPasses', { count: config.maxPasses ?? FREE_DISCUSSION_DEFAULT_MAX_PASSES }), t('workflow.badge.outputsMemo')];
     case 'human_gate': return [t('workflow.badge.humanIntervention'), t('workflow.badge.pauseForDecision')];

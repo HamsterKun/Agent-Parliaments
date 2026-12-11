@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  GitCompareArrows,
   KeyRound,
   Link2,
   Plus,
@@ -25,6 +26,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  ContextWindowOptions,
   CustomApiConfig,
   CustomApiTestResult,
   EffortLevel,
@@ -34,13 +36,16 @@ import type {
   ModelInfo,
   ParliamentSession,
   SandboxMode,
+  UpdateParliamentInput,
 } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
-import { EFFORT_SHORT, HARNESS_VISUAL, rolePresets } from '../theme';
+import { EFFORT_SHORT, HARNESS_VISUAL } from '../theme';
 import { t } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { MarkdownView } from './MarkdownView';
+import { CodeChangesView } from './CodeChangesView';
+import { CODE_SEATS, nextCodeSeat } from '@shared/code-seats';
 import { SelectMenu } from './SelectMenu';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 import { memberUsage, usageTooltip } from './RunStats';
@@ -49,6 +54,14 @@ import { CHAT_MIN_WIDTH, INSPECTOR_MIN_WIDTH, PanelResizeHandle, useInspectorWid
 
 interface ArtifactPanelProps {
   session: ParliamentSession;
+}
+
+const CONTEXT_WINDOW_LEVELS = [undefined, 400_000, 600_000, 1_000_000];
+
+function levelButtonClass(active: boolean): string {
+  return `grid h-6 place-items-center rounded-md pb-0.5 font-sans text-xs leading-none font-medium tabular-nums transition-all cursor-pointer disabled:text-zinc-400! disabled:cursor-not-allowed ${
+    active ? 'segmented-active text-zinc-700!' : 'text-zinc-600 enabled:hover:text-zinc-700 enabled:hover:bg-white/60'
+  }`;
 }
 
 function defaultModelFor(harness: HarnessStatus | undefined): {
@@ -104,15 +117,10 @@ const MemberTextInput: React.FC<MemberTextInputProps> = ({
       type="text"
       value={draft}
       placeholder={placeholder}
-      onChange={(e) => {
-        const next = e.target.value;
-        setDraft(next);
-        if (next.trim()) {
-          onCommit(next);
-        }
-      }}
-      onBlur={() => {
-        const trimmed = draft.trim();
+      onChange={e => setDraft(e.target.value)}
+      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+      onBlur={event => {
+        const trimmed = event.currentTarget.value.trim();
         if (!trimmed) {
           setDraft(fallbackValue);
           if (fallbackValue !== value) {
@@ -127,6 +135,63 @@ const MemberTextInput: React.FC<MemberTextInputProps> = ({
     />
   );
 };
+
+function RolePromptInput({ value, fallbackValue, onCommit }: MemberTextInputProps) {
+  const [draft, setDraft] = useState(value || fallbackValue);
+  useEffect(() => setDraft(value || fallbackValue), [value, fallbackValue]);
+
+  return (
+    <textarea
+      aria-label={t('artifact.member.role')}
+      value={draft}
+      rows={2}
+      onChange={event => setDraft(event.target.value)}
+      onBlur={event => {
+        const next = event.currentTarget.value.trim() || fallbackValue;
+        setDraft(next);
+        if (next !== value) onCommit(next);
+      }}
+      className="block w-full resize-y rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
+    />
+  );
+}
+
+function ContextWindowField({ options, value, onCommit }: {
+  options: ContextWindowOptions;
+  value?: number;
+  onCommit: (value: number | undefined) => void;
+}) {
+  const label = t('artifact.member.contextWindow');
+
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px]">
+        <span className="font-medium text-zinc-500">{label}</span>
+        {value !== undefined && !CONTEXT_WINDOW_LEVELS.includes(value) && (
+          <span className="text-zinc-400 tabular-nums">{value.toLocaleString()} tokens</span>
+        )}
+      </div>
+      <div role="group" aria-label={label} className="segmented grid grid-cols-4 gap-1 p-0.5 rounded-lg">
+        {CONTEXT_WINDOW_LEVELS.map(tokens => {
+          const supported = tokens === undefined || ('choices' in options ? options.choices.includes(tokens) : tokens >= options.minimum);
+          const active = value === tokens;
+          return (
+            <button
+              key={tokens ?? 'auto'}
+              type="button"
+              disabled={!supported}
+              aria-pressed={active}
+              onClick={() => onCommit(tokens)}
+              className={levelButtonClass(active)}
+            >
+              {tokens === undefined ? t('artifact.member.contextWindowAuto') : formatTokenCount(tokens).toUpperCase()}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 interface CustomApiEditorProps {
   member: MemberConfig;
@@ -390,8 +455,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   const panelRef = useRef<HTMLElement>(null);
   const { width: panelWidth, commit: commitPanelWidth } = useInspectorWidth();
   const { harnesses, updateSession } = useParliamentStore();
+  const memberUpdates = useRef<Promise<unknown>>(Promise.resolve());
 
-  const [tab, setTab] = useState<'members' | 'deliverable'>('members');
+  const [tab, setTab] = useState<'members' | 'deliverable' | 'changes'>('members');
+  const isCode = session.kind === 'code';
+  // Three tabs do not fit a narrow panel: the ones not shown keep only their icon (and count)
+  const compactLabel = (active: boolean) => (isCode && !active ? '@max-[26rem]/tabs:hidden' : '');
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
   // Removing a seat drops its model / role / API settings, so it asks first
   const [pendingRemoval, setPendingRemoval] = useState<MemberConfig | null>(null);
@@ -450,11 +519,14 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
   const getHarness = (id: HarnessId) => harnesses.find((h) => h.id === id);
 
-  const persistMembers = async (nextMembers: MemberConfig[], nextModeratorId?: string) => {
-    await updateSession(session.id, {
-      members: nextMembers,
-      moderatorId: nextModeratorId ?? session.moderatorId,
-    });
+  const updateMembers = (patch: (current: ParliamentSession) => UpdateParliamentInput) => {
+    // Editing a field can commit on blur just before another control changes the same roster.
+    const update = memberUpdates.current.then(() => {
+      const current = useParliamentStore.getState().sessions.find(item => item.id === session.id) ?? session;
+      return updateSession(session.id, patch(current));
+    }).catch(() => undefined); // updateSession already presents the error in the app banner.
+    memberUpdates.current = update;
+    return update;
   };
 
   const handleAddMember = async () => {
@@ -463,23 +535,22 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     const picked = pool[session.members.length % Math.max(1, pool.length)];
     if (!picked) return;
     const def = defaultModelFor(picked);
-    const isFirst = session.members.length === 0;
-    const newMember: Omit<MemberConfig, 'id'> = {
-      displayName: picked.shortName,
-      harnessId: picked.id,
-      modelId: def.modelId,
-      effort: def.effort,
-      role: isFirst
-        ? rolePresets()[0]
-        : rolePresets()[(session.members.length % (rolePresets().length - 1)) + 1],
-      isModerator: isFirst,
-      sandbox: 'read-only',
-      apiConfig: def.apiConfig,
-    };
-    const updated = await updateSession(session.id, {
-      members: [...session.members, newMember],
+    const updated = await updateMembers(current => {
+      const isModerator = current.members.length === 0;
+      // A code team fills its parts in order: architect, developer, then reviewers
+      const seat = isCode ? CODE_SEATS[nextCodeSeat(current.members)] : undefined;
+      return { members: [...current.members, {
+        displayName: picked.shortName,
+        harnessId: picked.id,
+        modelId: def.modelId,
+        effort: def.effort,
+        role: seat ? t(seat.role) : t(isModerator ? 'member.defaultModeratorRole' : 'member.defaultRole'),
+        isModerator,
+        sandbox: seat?.sandbox ?? 'read-only',
+        apiConfig: def.apiConfig,
+      }] };
     });
-    const added = updated.members[updated.members.length - 1];
+    const added = updated?.members.at(-1);
     if (added) setExpandedMemberId(added.id);
   };
 
@@ -492,14 +563,28 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     if (!first || !second) return;
     const m1 = defaultModelFor(first);
     const m2 = defaultModelFor(second);
-    await updateSession(session.id, {
+    if (isCode) {
+      // Architect, developer and reviewer, on different engines where there are enough of them
+      const pool = readyClis.length ? readyClis : [first];
+      const team = (['architect', 'developer', 'reviewer'] as const).map((part, index) => {
+        const harness = pool[index % pool.length];
+        const model = defaultModelFor(harness);
+        return {
+          displayName: harness.shortName, harnessId: harness.id, modelId: model.modelId, effort: model.effort,
+          role: t(CODE_SEATS[part].role), isModerator: index === 0, sandbox: CODE_SEATS[part].sandbox, apiConfig: model.apiConfig,
+        };
+      });
+      await updateMembers(() => ({ members: team }));
+      return;
+    }
+    await updateMembers(() => ({
       members: [
         {
           displayName: first.shortName,
           harnessId: first.id,
           modelId: m1.modelId,
           effort: m1.effort,
-          role: t('role.preset.moderator'),
+          role: t('member.defaultModeratorRole'),
           isModerator: true,
           sandbox: 'read-only',
           apiConfig: m1.apiConfig,
@@ -509,31 +594,35 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           harnessId: second.id,
           modelId: m2.modelId,
           effort: m2.effort,
-          role: t('role.preset.redTeam'),
+          role: t('member.defaultRole'),
           isModerator: false,
           sandbox: 'read-only',
           apiConfig: m2.apiConfig,
         },
       ],
-    });
+    }));
   };
 
   const handleUpdateMember = async (memberId: string, patch: Partial<MemberConfig>) => {
     if (!canEditMembers) return;
-    const next = session.members.map((m) => (m.id === memberId ? { ...m, ...patch } : m));
-    await persistMembers(next);
+    await updateMembers(current => ({
+      members: current.members.map(m => m.id === memberId ? { ...m, ...patch } : m),
+      moderatorId: current.moderatorId,
+    }));
   };
 
   const handleSetModerator = async (memberId: string) => {
     if (!canEditMembers || memberId === session.moderatorId) return;
-    await updateSession(session.id, { moderatorId: memberId });
+    await updateMembers(() => ({ moderatorId: memberId }));
   };
 
   const handleRemoveMember = async (memberId: string) => {
     if (!canEditMembers) return;
-    const next = session.members.filter((m) => m.id !== memberId);
     if (expandedMemberId === memberId) setExpandedMemberId(null);
-    await persistMembers(next);
+    await updateMembers(current => ({
+      members: current.members.filter(m => m.id !== memberId),
+      moderatorId: current.moderatorId,
+    }));
   };
 
   const [downloaded, setDownloaded] = useState(false);
@@ -565,38 +654,55 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     >
       <PanelResizeHandle panel={panelRef} width={panelWidth} onCommit={commitPanelWidth} />
       {/* Segmented Switcher */}
-      <div className="px-4 h-12 border-b border-zinc-100/90 flex items-center justify-between gap-2 shrink-0 bg-white">
-        <div className="segmented flex items-center p-0.5 rounded-xl">
+      <div className="@container/tabs px-4 h-12 border-b border-zinc-100/90 flex items-center justify-between gap-2 shrink-0 bg-white">
+        <div className="segmented flex items-center p-0.5 rounded-xl min-w-0">
           <button
             type="button"
             onClick={() => setTab('members')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
+            title={t('artifact.seats')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
               tab === 'members'
                 ? 'segmented-active'
                 : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>{t('artifact.seats')}</span>
+            <span className={compactLabel(tab === 'members')}>{t('artifact.seats')}</span>
             <span className="kbd-meta text-[10.5px] text-zinc-500">{session.members.length}</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('deliverable')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium transition-all cursor-pointer ${
+            title={t('artifact.deliverable')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
               tab === 'deliverable'
                 ? 'segmented-active'
                 : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>{t('artifact.deliverable')}</span>
+            <span className={compactLabel(tab === 'deliverable')}>{t('artifact.deliverable')}</span>
             {activeDeliverable && (
               <span className="kbd-meta text-[10px] text-emerald-600 font-semibold">
                 v{activeDeliverable.version}
               </span>
             )}
           </button>
+          {isCode && (
+            <button
+              type="button"
+              onClick={() => setTab('changes')}
+              title={t('code.tab')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
+                tab === 'changes'
+                  ? 'segmented-active'
+                  : 'text-zinc-800 hover:text-zinc-950 hover:bg-white/60'
+              }`}
+            >
+              <GitCompareArrows className="w-3.5 h-3.5" />
+              <span className={compactLabel(tab === 'changes')}>{t('code.tab')}</span>
+            </button>
+          )}
         </div>
 
         {tab === 'members' ? (
@@ -605,13 +711,13 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             onClick={() => void handleAddMember()}
             disabled={!canEditMembers}
             title={canEditMembers ? t('artifact.addMember') : t('artifact.addLocked')}
-            className="btn-primary inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg cursor-pointer disabled:cursor-not-allowed"
+            className="btn-primary inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg cursor-pointer disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
             {t('artifact.add')}
           </button>
         ) : (
-          activeDeliverable && (
+          tab === 'deliverable' && activeDeliverable && (
             <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -695,7 +801,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                   className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  {t('artifact.invite.seedPair')}
+                  {t(isCode ? 'artifact.invite.seedCodeTeam' : 'artifact.invite.seedPair')}
                 </button>
                 <button
                   type="button"
@@ -714,6 +820,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 const harness = getHarness(member.harnessId);
                 const modelObj =
                   harness?.models.find((x) => x.id === member.modelId) ?? harness?.models[0];
+                const contextWindow = harness?.availability === 'ready'
+                  ? harness.models.find(model => model.id === member.modelId)?.contextWindow ?? harness.contextWindow
+                  : undefined;
                 const efforts: EffortLevel[] = modelObj?.efforts?.length
                   ? modelObj.efforts
                   : ['low', 'medium', 'high'];
@@ -789,12 +898,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         </div>
 
                         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                          <span className="min-w-0 truncate">
-                            {member.role}
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="min-w-0 truncate">{member.role}</span>
                             {seatUsage.has(member.id) && (
                               <span
                                 title={`${t('stats.usage.member')}\n${usageTooltip(seatUsage.get(member.id)!, t)}`}
-                                className="ml-1.5 text-zinc-400 tabular-nums"
+                                className="shrink-0 text-zinc-400 tabular-nums"
                               >
                                 · {t('stats.usage.total', {
                                   count: formatTokenCount(seatUsage.get(member.id)!.input + seatUsage.get(member.id)!.output),
@@ -915,6 +1024,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                       : member.displayName,
                                   modelId: def.modelId,
                                   effort: def.effort,
+                                  contextWindow: undefined,
                                   apiConfig:
                                     nextId === 'custom-api'
                                       ? member.apiConfig ?? def.apiConfig
@@ -944,6 +1054,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   );
                                   void handleUpdateMember(member.id, {
                                     modelId: nextModelId,
+                                    contextWindow: undefined,
                                     effort:
                                       nextModel?.defaultEffort ??
                                       nextModel?.efforts[nextModel.efforts.length - 1] ??
@@ -985,11 +1096,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                     onClick={() =>
                                       void handleUpdateMember(member.id, { effort: ef })
                                     }
-                                    className={`py-1 rounded-md text-[10.5px] kbd-meta transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
-                                      active
-                                        ? 'segmented-active font-semibold'
-                                        : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
-                                    }`}
+                                    className={levelButtonClass(active)}
                                   >
                                     {EFFORT_SHORT[ef]}
                                   </button>
@@ -999,29 +1106,24 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           </div>
                         )}
 
+                        {contextWindow && (
+                          <ContextWindowField
+                            options={contextWindow}
+                            value={member.contextWindow}
+                            onCommit={value => void handleUpdateMember(member.id, { contextWindow: value })}
+                          />
+                        )}
+
                         <div>
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                             {t('artifact.member.role')}
                           </label>
-                          <MemberTextInput
+                          <RolePromptInput
                             key={`${member.id}-role`}
                             value={member.role}
-                            fallbackValue={t('member.defaultRole')}
-                            placeholder={t('artifact.member.rolePlaceholder')}
+                            fallbackValue={t(member.isModerator ? 'member.defaultModeratorRole' : 'member.defaultRole')}
                             onCommit={(role) => void handleUpdateMember(member.id, { role })}
                           />
-                          <div className="flex flex-wrap gap-1 mt-1.5">
-                            {rolePresets().map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                onClick={() => void handleUpdateMember(member.id, { role: preset })}
-                                className="chip text-[10px] px-2 py-0.5 rounded-md cursor-pointer"
-                              >
-                                {preset}
-                              </button>
-                            ))}
-                          </div>
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-1">
@@ -1086,6 +1188,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             </div>
           )}
         </div>
+      ) : tab === 'changes' && isCode ? (
+        <CodeChangesView session={session} running={isRunning} />
       ) : (
         /* Tab 2: Deliverable Document */
         <div className="flex-1 flex flex-col min-h-0 bg-white">

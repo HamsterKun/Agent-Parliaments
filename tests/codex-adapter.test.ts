@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildCodexSandboxPolicy, CodexAdapter, parseCodexModels } from '../src/main/harnesses/codex-adapter';
+import { buildCodexSandboxPolicy, CodexAdapter, codexSandboxArgs, parseCodexModels } from '../src/main/harnesses/codex-adapter';
 
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -34,6 +34,10 @@ rl.on('line', line => {
       else reply({ data: [{ model: 'codex-b' }], nextCursor: null });
       break;
     case 'thread/start': reply({ thread: { id: 'thread-1' } }); break;
+    case 'thread/resume':
+      if (params.threadId === 'thread-1') reply({ thread: { id: 'thread-1' } });
+      else send({ id, error: { code: -32600, message: 'thread not found' } });
+      break;
     case 'turn/start': {
       ++turn;
       const context = { threadId: 'thread-1', turnId: String(turn) };
@@ -93,12 +97,23 @@ describe('Codex app-server adapter', () => {
     return readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   }
 
-  function session() {
+  function session(contextWindow?: number, resumeId?: string) {
     return adapter.createSession({
       sessionKey: 's', memberId: 'm', memberName: 'Codex', modelId: 'codex-a', effort: 'medium', cwd: dir,
-      sandbox: 'workspace-write', systemInstructions: 'Chair the meeting.',
+      sandbox: 'workspace-write', systemInstructions: 'Chair the meeting.', contextWindow, resumeId,
     });
   }
+
+  it('continues an earlier thread, and starts a new one when Codex no longer has it', async () => {
+    const resumed = await session(undefined, 'thread-1');
+    expect(resumed.resumeId).toBe('thread-1');
+    expect(requests().map(request => request.method)).not.toContain('thread/start');
+    expect(requests()).toContainEqual(expect.objectContaining({ method: 'thread/resume',
+      params: expect.objectContaining({ threadId: 'thread-1', sandbox: 'workspace-write', developerInstructions: 'Chair the meeting.' }) }));
+    const fresh = await session(undefined, 'thread-gone');
+    expect(fresh.resumeId).toBe('thread-1');
+    expect(requests().map(request => request.method)).toContain('thread/start');
+  });
 
   it.each([
     [{ account: null, requiresOpenaiAuth: true }, 'login-required'],
@@ -180,7 +195,7 @@ describe('Codex app-server adapter', () => {
   });
 
   it('streams the correct turn, reports tools, declines requests, and reuses the thread', async () => {
-    const handle = await session();
+    const handle = await session(240_000);
     const onDelta = vi.fn();
     const onThinking = vi.fn();
     const onToolActivity = vi.fn();
@@ -194,7 +209,7 @@ describe('Codex app-server adapter', () => {
     expect(requests()).toEqual(expect.arrayContaining([
       expect.objectContaining({ method: 'thread/start', params: {
         cwd: dir, model: 'codex-a', sandbox: 'workspace-write', approvalPolicy: 'never',
-        config: { model_reasoning_effort: 'medium' }, developerInstructions: 'Chair the meeting.',
+        config: { model_reasoning_effort: 'medium', model_context_window: 240_000 }, developerInstructions: 'Chair the meeting.',
       } }),
       expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({
         threadId: 'thread-1', input: [{ type: 'text', text: 'stream', text_elements: [] }], model: 'codex-a', effort: 'medium',
@@ -217,5 +232,27 @@ describe('Codex app-server adapter', () => {
     }));
     await expect(handle.sendTurn('fallback')).resolves.toMatchObject({ text: 'No deltas' });
     await handle.dispose();
+  });
+});
+
+describe('codexSandboxArgs', () => {
+  const logonDenied = { ran: false, output: 'windows sandbox failed: CreateProcessWithLogonW failed: 1385' };
+
+  it('keeps the default sandbox where it runs commands, and off Windows', async () => {
+    const probe = vi.fn(async () => ({ ran: true, output: '' }));
+    expect(await codexSandboxArgs('codex.exe', 'win32', probe)).toEqual([]);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(await codexSandboxArgs('codex', 'darwin', probe)).toEqual([]);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the unelevated sandbox when Windows denies the sandbox user logon', async () => {
+    const probe = vi.fn(async (_binary: string, extra: string[]) => extra.length ? { ran: true, output: '' } : logonDenied);
+    expect(await codexSandboxArgs('codex.exe', 'win32', probe)).toEqual(['-c', 'windows.sandbox="unelevated"']);
+  });
+
+  it('changes nothing for other failures, or when the fallback fails too', async () => {
+    expect(await codexSandboxArgs('codex.exe', 'win32', async () => ({ ran: false, output: 'spawn ENOENT' }))).toEqual([]);
+    expect(await codexSandboxArgs('codex.exe', 'win32', async () => logonDenied)).toEqual([]);
   });
 });

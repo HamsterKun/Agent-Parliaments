@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from 'react';
-import { Trash2 } from 'lucide-react';
-import { FREE_DISCUSSION_DEFAULT_MAX_PASSES, FREE_DISCUSSION_MAX_PASSES_LIMIT, workflowNodeMetadata, type WorkflowEdge, type WorkflowNode, type WorkflowNodeConfig, type WorkflowPreset, type WorkflowValidationResult } from '@shared/workflow';
+import { CodeXml, Trash2 } from 'lucide-react';
+import { CHECK_DEFAULT_TIMEOUT_MINUTES, CHECK_MAX_TIMEOUT_MINUTES, FREE_DISCUSSION_DEFAULT_MAX_PASSES, FREE_DISCUSSION_MAX_PASSES_LIMIT, workflowKind, workflowNodeMetadata, type WorkflowEdge, type WorkflowNode, type WorkflowNodeConfig, type WorkflowPreset, type WorkflowValidationResult } from '@shared/workflow';
 import type { MessageKey } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowDangerButton, workflowField } from './workflow-ui';
 import { useT } from '../../store/useParliamentStore';
@@ -135,6 +135,13 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
             <p className="rounded-xl border border-zinc-200/65 bg-[#FAFAFB] px-3 py-2 text-[11px] font-medium tabular-nums text-zinc-600">
               {t('workflow.inspector.summary', { nodes: preset.nodes.length, edges: preset.edges.length, status: validation.valid ? t('workflow.status.valid') : t('workflow.status.needsFix') })}
             </p>
+            {workflowKind(preset) === 'code' ? (
+              <p className="flex items-start gap-1.5 rounded-xl border border-violet-200/70 bg-violet-50/60 px-3 py-2 text-[11px] leading-relaxed text-violet-800">
+                <CodeXml size={13} className="mt-px shrink-0" />{t('workflow.kind.codeHint')}
+              </p>
+            ) : (
+              <p className="px-1 text-[11px] leading-relaxed text-zinc-500">{t('workflow.kind.discussionHint')}</p>
+            )}
           </>
         )}
         {!readOnly && (node || edge) && <button type="button" className={`${workflowDangerButton} px-2!`} onClick={deleteSelected}>
@@ -148,20 +155,22 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
 function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: boolean; edit: (node: WorkflowNode) => void }) {
   const t = useT();
   const { type, config } = node;
-  const participants = type === 'blind_draft' || type === 'round_robin' || type === 'free_discussion' || type === 'peer_critique' || type === 'custom_stage';
+  const participants = type === 'blind_draft' || type === 'round_robin' || type === 'free_discussion' || type === 'peer_critique' || type === 'custom_stage'
+    || type === 'implement';
+  const gate = type === 'consensus_vote' || type === 'advance_vote';
   const update = (patch: WorkflowNodeConfig) => edit({ ...node, config: { ...config, ...patch } });
   return (
     <>
       <Field label={t('workflow.inspector.nodeLabel')}>
         <input className={workflowField} value={node.label} onChange={event => edit({ ...node, label: event.target.value })} />
       </Field>
-      {participants && <Choice label={t('workflow.inspector.participants')} value={config.participants ?? 'non_moderators'} options={participantLabels()}
+      {(participants || gate) && <Choice label={t('workflow.inspector.participants')} value={config.participants ?? (type === 'implement' ? 'writers' : 'non_moderators')} options={participantLabels()}
         change={value => update({ participants: value })} />}
-      {participants && config.participants === 'role_match' && <Field label={t('workflow.inspector.roleKeyword')}>
+      {(participants || gate) && config.participants === 'role_match' && <Field label={t('workflow.inspector.roleKeyword')}>
         <input className={workflowField} placeholder={t('workflow.inspector.commaSeparated')} value={config.roleKeyword ?? ''}
           onChange={event => update({ roleKeyword: event.target.value })} />
       </Field>}
-      {participants && type !== 'round_robin' && type !== 'free_discussion' && <Choice label={t('workflow.inspector.executionMode')} value={config.executionMode ?? 'parallel'}
+      {participants && type !== 'round_robin' && type !== 'free_discussion' && type !== 'implement' && <Choice label={t('workflow.inspector.executionMode')} value={config.executionMode ?? 'parallel'}
         options={{ parallel: t('workflow.execution.parallel'), sequential: t('workflow.execution.sequential') }} change={value => update({ executionMode: value })} />}
       {type === 'peer_critique' && <>
         <Choice label={t('workflow.inspector.critiqueTarget')} value={config.critiqueTarget ?? 'deliverable_and_last'}
@@ -190,6 +199,19 @@ function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: bo
             ? Math.min(FREE_DISCUSSION_MAX_PASSES_LIMIT, Math.max(1, Math.round(event.target.valueAsNumber))) : undefined })} />
         <span className="block text-[10.5px] font-normal leading-relaxed text-zinc-400">{t('workflow.inspector.maxPassesHint')}</span>
       </Field>}
+      {type === 'run_checks' && <>
+        <Field label={t('workflow.inspector.checkCommand')}>
+          <input className={`${workflowField} font-mono`} placeholder={t('workflow.inspector.checkCommandPlaceholder')} value={config.command ?? ''}
+            onChange={event => update({ command: event.target.value })} />
+          <span className="block text-[10.5px] font-normal leading-relaxed text-zinc-400">{t('workflow.inspector.checkCommandHint')}</span>
+        </Field>
+        <Field label={t('workflow.inspector.checkTimeout')}>
+          <input type="number" min={1} max={CHECK_MAX_TIMEOUT_MINUTES} className={workflowField}
+            value={config.timeoutMinutes ?? CHECK_DEFAULT_TIMEOUT_MINUTES}
+            onChange={event => update({ timeoutMinutes: Number.isFinite(event.target.valueAsNumber)
+              ? Math.min(CHECK_MAX_TIMEOUT_MINUTES, Math.max(1, Math.round(event.target.valueAsNumber))) : undefined })} />
+        </Field>
+      </>}
       {type === 'human_gate' && <Field label={t('workflow.inspector.humanPrompt')}>
         <textarea rows={4} className={workflowField} value={config.humanPrompt ?? ''}
           onChange={event => update({ humanPrompt: event.target.value })} />

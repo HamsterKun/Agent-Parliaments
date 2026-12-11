@@ -86,6 +86,8 @@ const api: ParliamentsApi = {
     invoke(IPC_CHANNELS.SESSION_INTERJECT, sessionId, message, attachments),
   forceFinalizeSession: (sessionId: string) =>
     invoke(IPC_CHANNELS.SESSION_FORCE_FINALIZE, sessionId),
+  codeChanges: sessionId => invoke(IPC_CHANNELS.CODE_CHANGES, sessionId),
+  revertCodeChanges: sessionId => invoke(IPC_CHANNELS.CODE_REVERT, sessionId),
   deleteSession: (sessionId: string) =>
     invoke(IPC_CHANNELS.SESSION_DELETE, sessionId),
   selectDirectory: defaultPath => invoke(IPC_CHANNELS.DIALOG_SELECT_DIR, defaultPath),

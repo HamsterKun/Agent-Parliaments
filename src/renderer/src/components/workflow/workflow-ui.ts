@@ -1,4 +1,4 @@
-import { ChevronsRight, Flag, GitPullRequest, Layers3, ListOrdered, MessageSquare, MessagesSquare, Play, Shield, UserCheck, Vote, WandSparkles } from 'lucide-react';
+import { ChevronsRight, CodeXml, Flag, FlaskConical, GitPullRequest, Layers3, ListOrdered, MessageSquare, MessagesSquare, Play, Shield, UserCheck, Vote, WandSparkles } from 'lucide-react';
 import type { ApprovalRule, ParticipantScope } from '@shared/workflow';
 import { t } from '@shared/i18n';
 
@@ -26,12 +26,14 @@ export const workflowIconBadge = 'flex h-7 w-7 shrink-0 items-center justify-cen
 export const nodeIcons = {
   start: Play, finalize: Flag, blind_draft: MessageSquare, round_robin: ListOrdered, free_discussion: MessagesSquare, peer_critique: GitPullRequest,
   adversarial_debate: Shield, custom_stage: WandSparkles, moderator_synthesize: Layers3, consensus_vote: Vote, advance_vote: ChevronsRight, human_gate: UserCheck,
+  implement: CodeXml, run_checks: FlaskConical,
 };
 
 export function participantLabels(): Record<ParticipantScope, string> {
   return {
     non_moderators: t('workflow.participants.non_moderators'), all: t('workflow.participants.all'),
     moderator: t('workflow.participants.moderator'), role_match: t('workflow.participants.role_match'),
+    writers: t('workflow.participants.writers'), reviewers: t('workflow.participants.reviewers'),
   };
 }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, LoaderCircle, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessagesSquare, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import type { SessionKind } from '@shared/types';
 import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
@@ -10,11 +11,13 @@ import { Sidebar } from './components/Sidebar';
 import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { HarnessDrawer } from './components/HarnessDrawer';
-import { HarnessLogo } from './components/HarnessLogo';
+import { DockReward } from './components/DockReward';
 import { DockStack } from './components/DockStack';
 import { AppLogo } from './components/AppLogo';
 import { WorkflowEditor } from './components/workflow/WorkflowEditor';
 import { WorkflowConfirmDialog } from './components/workflow/WorkflowConfirmDialog';
+
+const HOME_KIND_KEY = 'ap.home.kind';
 
 export const App: React.FC = () => {
   const {
@@ -40,6 +43,14 @@ export const App: React.FC = () => {
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [newTitle, setNewTitle] = useState('');
+  // What the home page creates next; remembered, since people tend to stay in one mode
+  const [newKind, setNewKind] = useState<SessionKind>(() =>
+    (localStorage.getItem(HOME_KIND_KEY) === 'code' ? 'code' : 'discussion'));
+  const chooseKind = (kind: SessionKind) => {
+    setNewKind(kind);
+    localStorage.setItem(HOME_KIND_KEY, kind);
+    titleInputRef.current?.focus();
+  };
   const [creating, setCreating] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
@@ -71,6 +82,7 @@ export const App: React.FC = () => {
     setCreating(true);
     try {
       await createSession({
+        kind: newKind,
         title,
         members: [],
         moderatorIndex: 0,
@@ -167,47 +179,49 @@ export const App: React.FC = () => {
             <main className="relative flex-1 flex flex-col items-center justify-center p-10 text-center hero-backdrop overflow-hidden">
               <div className="relative z-10 w-full flex flex-col items-center anim-rise-in">
                 <DockStack className="mb-6">
-                  <HarnessLogo
-                    harnessId="antigravity"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="codex"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="claude"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="deepseek"
-                    size="xl"
-                  />
-                  <HarnessLogo
-                    harnessId="workbuddy"
-                    size="xl"
-                  />
+                  <DockReward harnessId="antigravity" />
+                  <DockReward harnessId="codex" />
+                  <DockReward harnessId="claude" />
+                  <DockReward harnessId="deepseek" />
+                  <DockReward harnessId="zcode" />
                 </DockStack>
 
                 <h2 className="text-[27px] font-semibold tracking-[-0.028em] text-zinc-950">
-                  {t('home.heading')}
+                  {t(newKind === 'code' ? 'home.code.heading' : 'home.heading')}
                 </h2>
                 <p className="text-[13.5px] text-zinc-500 max-w-[448px] mt-2.5 leading-[1.7]">
-                  {t('home.subtitle')}
+                  {t(newKind === 'code' ? 'home.code.subtitle' : 'home.subtitle')}
                 </p>
 
                 {/* Inline Start-Page Quick-Create Bar */}
                 <form
                   onSubmit={handleQuickCreate}
-                  className="w-full max-w-[500px] mt-8 space-y-3"
+                  className="w-full max-w-[500px] mt-8 flex flex-col items-center gap-3"
                 >
-                  <div className="composer-dock rounded-2xl p-1.5 pl-4 flex items-center gap-2">
+                  <div role="radiogroup" aria-label={t('home.mode.label')} className="segmented flex items-center p-0.5 rounded-xl">
+                    {([['discussion', MessagesSquare, 'home.mode.discussion'], ['code', CodeXml, 'home.mode.code']] as const).map(([kind, Icon, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        role="radio"
+                        aria-checked={newKind === kind}
+                        onClick={() => chooseKind(kind)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[9px] text-[12px] font-medium transition-all cursor-pointer ${
+                          newKind === kind ? 'segmented-active' : 'text-zinc-600 hover:text-zinc-950 hover:bg-white/60'
+                        }`}
+                      >
+                        <Icon className={`w-3.5 h-3.5 ${newKind === kind && kind === 'code' ? 'text-violet-600' : ''}`} />
+                        {t(label)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="composer-dock w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
                     <input
                       ref={titleInputRef}
                       type="text"
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder={t('home.titlePlaceholder')}
+                      placeholder={t(newKind === 'code' ? 'home.code.titlePlaceholder' : 'home.titlePlaceholder')}
                       className="flex-1 bg-transparent py-2 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
                     />
                     <button
@@ -215,7 +229,7 @@ export const App: React.FC = () => {
                       disabled={creating}
                       className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium shrink-0 cursor-pointer"
                     >
-                      <span>{creating ? t('home.creating') : t('home.enter')}</span>
+                      <span>{creating ? t('home.creating') : t(newKind === 'code' ? 'home.code.enter' : 'home.enter')}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>

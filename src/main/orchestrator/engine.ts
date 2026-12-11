@@ -3,10 +3,14 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  ChatAttachment, CreateParliamentInput, DispatchPromptInput, FloorMarker, MemberConfig, MemberVote, ParliamentMessage, ParliamentPhase,
-  ParliamentSession, ParliamentStreamEvent, UpdateParliamentInput,
+  ChatAttachment, CodeChangesResult, CodeCheckResult, CreateParliamentInput, DispatchPromptInput, FloorMarker, MemberConfig, MemberVote, ParliamentMessage,
+  ParliamentPhase, ParliamentSession, ParliamentStreamEvent, SessionKind, UpdateParliamentInput,
 } from '../../shared/types';
-import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset } from '../../shared/workflow';
+import {
+  builtInWorkflowPresets, CHECK_DEFAULT_TIMEOUT_MINUTES, DEFAULT_WORKFLOW_ID, defaultWorkflowId, workflowKind,
+  type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset,
+} from '../../shared/workflow';
+import { detectCheckCommand, runCheckCommand, WorkspaceGit } from '../code/workspace-git';
 import { t } from '../../shared/i18n';
 import { logger } from '../logger';
 import type { HarnessRegistry } from '../harnesses/registry';
@@ -18,8 +22,8 @@ import { groupToolEvents } from '../../shared/tool-activity';
 import { addUsage } from '../../shared/usage';
 import { ensureDeliverableFromMessages, WorkflowRunner } from './workflow-runner';
 import {
-  blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, moderatorPrompt,
-  systemInstructions, votePrompt, PROTOCOL_FENCE, protocolRepairPrompt, type ProtocolKind,
+  blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, formatCodeContext,
+  moderatorPrompt, setCodeContext, systemInstructions, votePrompt, PROTOCOL_FENCE, protocolRepairPrompt, type ProtocolKind,
 } from './prompts';
 import { findMentionedMember } from '../../shared/mentions';
 import { stripProtocolBlocks } from '../../shared/protocol-text';
@@ -57,8 +61,35 @@ const vacatedTurns = new WeakSet<ParliamentMessage>();
 
 /** Everything an agent session is created from; when it changes the session has to be replaced */
 function agentSignature(member: MemberConfig): string {
-  return JSON.stringify([member.harnessId, member.modelId, member.effort, member.sandbox,
+  return JSON.stringify([member.harnessId, member.modelId, member.effort, member.contextWindow, member.sandbox,
     member.apiConfig?.baseUrl ?? '', member.apiConfig?.apiKey ?? '', systemInstructions(member)]);
+}
+
+/** What a seat's CLI conversation depends on: a conversation started under other settings is not continued */
+function threadKey(session: ParliamentSession, member: MemberConfig): string {
+  return JSON.stringify([agentSignature(member), session.kind ?? 'discussion', session.workspaceDir]);
+}
+
+function defaultRole(isModerator: boolean): string {
+  return t(isModerator ? 'member.defaultModeratorRole' : 'member.defaultRole');
+}
+
+function withModerator(member: MemberConfig, isModerator: boolean): MemberConfig {
+  const role = member.role.trim();
+  return {
+    ...member,
+    isModerator,
+    role: !role || (isModerator !== member.isModerator && role === defaultRole(member.isModerator))
+      ? defaultRole(isModerator)
+      : role,
+  };
+}
+
+function validateContextWindow(window: number | undefined): number | undefined {
+  if (window !== undefined && (!Number.isSafeInteger(window) || window < 1)) {
+    throw new Error(t('error.member.contextWindowInvalid'));
+  }
+  return window;
 }
 
 /**
@@ -73,6 +104,31 @@ export const TURN_STALL_MS = 5 * 60_000;
  * even without its protocol block (the block is then asked for), rather than waiting out TURN_STALL_MS.
  */
 export const TURN_UNFINISHED_MS = 90_000;
+/**
+ * Code sessions wait longer on silence: a build, an install or a test run can go minutes without a line of output.
+ * These multiply the limits above.
+ */
+const CODE_STALL_FACTOR = 3;
+const CODE_UNFINISHED_FACTOR = 2;
+
+/** A short reason for the UI and prompts when git cannot track a workspace */
+function gitProblem(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  if (/ENOENT|not recognized|not found/i.test(text) && /git/i.test(text)) return t('code.unavailable.noGit');
+  return text.split('\n')[0].slice(0, 240);
+}
+
+/** A check run as the members read it (the chat shows it from the structured result) */
+function describeCheck(check: CodeCheckResult): string {
+  if (check.error === 'no_command') return 'Checks: skipped, no test or build command was found for this project. Add one in the workflow\'s checks step.';
+  const seconds = Math.round(check.durationMs / 100) / 10;
+  const verdict = check.passed ? `passed (${seconds} s)`
+    : check.timedOut ? `timed out after ${seconds} s`
+    : check.error ? `could not run (${check.error})`
+    : `failed with exit code ${check.exitCode} (${seconds} s)`;
+  const output = check.output.length > 4_000 ? `…${check.output.slice(-4_000)}` : check.output;
+  return [`Checks \`${check.command}\`: ${verdict}`, output ? `\`\`\`text\n${output}\n\`\`\`` : ''].filter(Boolean).join('\n\n');
+}
 
 function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -85,6 +141,8 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export class ParliamentOrchestrator {
   private readonly runs = new Map<string, Run>();
+  /** Code sessions' change tracking, one per session and workspace */
+  private readonly gits = new Map<string, { dir: string; git: WorkspaceGit }>();
   /** How long a quiet turn is given before it is accepted (complete block) or abandoned (no output at all). */
   readonly timing = { settleMs: TURN_SETTLE_MS, stallMs: TURN_STALL_MS, unfinishedMs: TURN_UNFINISHED_MS };
 
@@ -114,9 +172,22 @@ export class ParliamentOrchestrator {
     }
   }
 
-  private resolvePreset(id?: string): WorkflowPreset {
+  /** The preset with this id; a missing one (deleted since) falls back to the default for the session's kind */
+  private resolvePreset(id?: string, kind?: SessionKind): WorkflowPreset {
+    const fallback = defaultWorkflowId(kind);
     const builtIns = builtInWorkflowPresets();
-    return this.workflowStore?.resolvePreset(id) ?? (builtIns.find(preset => preset.id === id) ?? builtIns[0]);
+    return this.workflowStore?.resolvePreset(id, fallback)
+      ?? (builtIns.find(preset => preset.id === id) ?? builtIns.find(preset => preset.id === fallback) ?? builtIns[0]);
+  }
+
+  /** A preset the session can run: code workflows (they edit and check files) belong to code sessions, the rest to discussions */
+  private presetFor(session: Pick<ParliamentSession, 'kind'>, id?: string): WorkflowPreset {
+    const kind = session.kind ?? 'discussion';
+    const preset = this.resolvePreset(id, kind);
+    if (workflowKind(preset) !== kind) {
+      throw new Error(t(kind === 'code' ? 'error.workflow.discussionInCode' : 'error.workflow.codeInDiscussion', { name: preset.name }));
+    }
+    return preset;
   }
 
   private isStandard(preset: WorkflowPreset): boolean {
@@ -158,6 +229,8 @@ export class ParliamentOrchestrator {
       ...member,
       id: randomUUID(),
       isModerator: index === modIndex,
+      role: member.role.trim() || defaultRole(index === modIndex),
+      contextWindow: validateContextWindow(member.contextWindow),
     }));
     const now = Date.now();
     const id = randomUUID();
@@ -165,8 +238,10 @@ export class ParliamentOrchestrator {
     // write stays together, is counted under Storage, and is removed with the discussion.
     const chosenDir = input.workspaceDir?.trim();
     const managedDir = chosenDir ? undefined : this.store.managedWorkspace(id) ?? undefined;
+    const kind = input.kind === 'code' ? 'code' : 'discussion';
     const session: ParliamentSession = {
       id,
+      kind,
       title,
       topic,
       members,
@@ -175,7 +250,7 @@ export class ParliamentOrchestrator {
       workspaceDir: path.resolve(chosenDir || managedDir || this.defaultWorkspaceDir),
       ...(managedDir ? { workspaceManaged: true } : {}),
       phase: 'idle',
-      workflowId: input.workflowId ? this.resolvePreset(input.workflowId).id : DEFAULT_WORKFLOW_ID,
+      workflowId: this.presetFor({ kind }, input.workflowId ?? defaultWorkflowId(kind)).id,
       currentRound: 0,
       maxRounds,
       messages: [],
@@ -220,8 +295,7 @@ export class ParliamentOrchestrator {
       session.acceptanceCriteria = patch.acceptanceCriteria.trim();
     }
     if (patch.workspaceDir !== undefined && patch.workspaceDir.trim()) {
-      session.workspaceDir = path.resolve(patch.workspaceDir.trim());
-      session.workspaceManaged = session.workspaceDir === this.store.managedWorkspacePath(session.id) || undefined;
+      this.moveWorkspace(session, path.resolve(patch.workspaceDir.trim()));
     }
     if (patch.maxRounds !== undefined) {
       if (!Number.isSafeInteger(patch.maxRounds) || patch.maxRounds < 1) {
@@ -239,7 +313,8 @@ export class ParliamentOrchestrator {
         harnessId: m.harnessId,
         modelId: m.modelId,
         effort: m.effort,
-        role: m.role.trim() || t('member.defaultRole'),
+        contextWindow: validateContextWindow(m.contextWindow),
+        role: m.role,
         isModerator: Boolean(m.isModerator),
         sandbox: m.sandbox,
         apiConfig: m.apiConfig
@@ -263,10 +338,7 @@ export class ParliamentOrchestrator {
         resolvedModId = nextMembers[0].id;
       }
 
-      session.members = nextMembers.map((m) => ({
-        ...m,
-        isModerator: m.id === resolvedModId,
-      }));
+      session.members = nextMembers.map(m => withModerator(m, m.id === resolvedModId));
       session.moderatorId = resolvedModId;
     } else if (patch.moderatorId !== undefined) {
       if (isRunning) {
@@ -274,15 +346,12 @@ export class ParliamentOrchestrator {
       }
       if (session.members.some((m) => m.id === patch.moderatorId)) {
         session.moderatorId = patch.moderatorId;
-        session.members = session.members.map((m) => ({
-          ...m,
-          isModerator: m.id === patch.moderatorId,
-        }));
+        session.members = session.members.map(m => withModerator(m, m.id === patch.moderatorId));
       }
     }
 
     if (patch.workflowId !== undefined) {
-      session.workflowId = this.resolvePreset(patch.workflowId).id;
+      session.workflowId = this.presetFor(session, patch.workflowId).id;
       session.conversationMode = 'council';
     }
     if (patch.conversationMode !== undefined) session.conversationMode = patch.conversationMode;
@@ -295,9 +364,9 @@ export class ParliamentOrchestrator {
     const content = input.message.trim();
     const attachments = input.attachments?.length ? input.attachments : undefined;
     if (!content && !attachments?.length) throw new Error(t('error.session.emptyPrompt'));
-    const newWorkflow = input.workflowId === undefined ? undefined : this.resolvePreset(input.workflowId).id;
+    const newWorkflow = input.workflowId === undefined ? undefined : this.presetFor(session, input.workflowId).id;
     if (newWorkflow && session.phase !== 'idle' && session.phase !== 'paused' && !terminalPhases.has(session.phase)
-      && newWorkflow !== (session.workflowId ?? DEFAULT_WORKFLOW_ID)) {
+      && newWorkflow !== (session.workflowId ?? defaultWorkflowId(session.kind))) {
       throw new Error(t('error.session.pauseBeforePreset'));
     }
 
@@ -308,15 +377,14 @@ export class ParliamentOrchestrator {
     if (startsCouncil && session.members.length < 2) {
       throw new Error(t(session.phase === 'idle' ? 'error.session.membersBeforeDispatch' : 'error.session.membersBeforeRefine'));
     }
+    // A preset edited since it was chosen may no longer suit this session: say so before anything starts
+    if (startsCouncil || restartsCouncil) this.presetFor(session, newWorkflow ?? session.workflowId);
     if (startsCouncil || restartsCouncil) session = await this.checkLaunch(session, workspaceDir);
 
     if (input.acceptanceCriteria !== undefined) {
       session.acceptanceCriteria = input.acceptanceCriteria.trim();
     }
-    if (workspaceDir) {
-      session.workspaceDir = workspaceDir;
-      session.workspaceManaged = session.workspaceDir === this.store.managedWorkspacePath(session.id) || undefined;
-    }
+    if (workspaceDir) this.moveWorkspace(session, workspaceDir);
     if (input.maxRounds !== undefined && Number.isSafeInteger(input.maxRounds) && input.maxRounds >= 1) {
       session.maxRounds = input.maxRounds;
     }
@@ -331,7 +399,7 @@ export class ParliamentOrchestrator {
       if (newWorkflow) session.workflowId = newWorkflow;
       if (!session.members.some((m) => m.id === session.moderatorId)) {
         session.moderatorId = session.members[0].id;
-        session.members = session.members.map((m, i) => ({ ...m, isModerator: i === 0 }));
+        session.members = session.members.map((m, i) => withModerator(m, i === 0));
       }
       session.topic = effectiveTopic;
       this.addMessage(session, 'user', content, attachments);
@@ -361,7 +429,7 @@ export class ParliamentOrchestrator {
       session.currentNodeId = undefined;
       session.currentNodeLabel = undefined;
       session.votes = {};
-      const preset = this.resolvePreset(session.workflowId);
+      const preset = this.resolvePreset(session.workflowId, session.kind);
       if (this.isStandard(preset) && (!session.workflowSnapshot || this.isStandard(session.workflowSnapshot))) {
         if (session.currentRound >= session.maxRounds) session.maxRounds = session.currentRound + 3;
         else if (session.currentRound > 0) session.currentRound += 1;
@@ -478,9 +546,99 @@ export class ParliamentOrchestrator {
   }
 
   async deleteSession(sessionId: string): Promise<boolean> {
-    if (!this.getSession(sessionId)) return false;
+    const session = this.getSession(sessionId);
+    if (!session) return false;
     await this.stopSession(sessionId, 'deleted');
+    if (session.kind === 'code') await this.gitFor(session).forget(session.id).catch(() => undefined);
+    this.gits.delete(sessionId);
     return this.store.deleteSession(sessionId);
+  }
+
+  private moveWorkspace(session: ParliamentSession, dir: string): void {
+    // Changes are measured within one folder: another folder starts from a fresh baseline
+    if (session.kind === 'code' && dir !== session.workspaceDir && session.code) session.code = {};
+    session.workspaceDir = dir;
+    session.workspaceManaged = session.workspaceDir === this.store.managedWorkspacePath(session.id) || undefined;
+  }
+
+  private gitFor(session: ParliamentSession): WorkspaceGit {
+    const known = this.gits.get(session.id);
+    if (known?.dir === session.workspaceDir) return known.git;
+    const git = new WorkspaceGit(session.workspaceDir, this.store.codeHistoryPath(session.id));
+    this.gits.set(session.id, { dir: session.workspaceDir, git });
+    return git;
+  }
+
+  /** The snapshot a code session's changes are measured from, taken once, when its first run begins */
+  private async ensureBaseline(session: ParliamentSession): Promise<void> {
+    const code = session.code ??= {};
+    if (code.baseline) return;
+    try {
+      code.baseline = await this.gitFor(session).baseline(session.id);
+      code.unavailable = undefined;
+    } catch (error) {
+      code.unavailable = gitProblem(error);
+      logger.warn('code', `Cannot track changes in ${session.workspaceDir}`, error);
+    }
+    this.sync(session);
+  }
+
+  /** Refreshes the diff and check results the next prompts carry */
+  private async refreshCodeContext(session: ParliamentSession): Promise<void> {
+    if (session.kind !== 'code') return;
+    await this.ensureBaseline(session);
+    const code = session.code ?? {};
+    if (!code.baseline) {
+      setCodeContext(session, formatCodeContext(undefined, code.lastCheck, code.unavailable));
+      return;
+    }
+    try {
+      const changes = await this.gitFor(session).changes(code.baseline);
+      setCodeContext(session, formatCodeContext(changes, code.lastCheck));
+    } catch (error) {
+      setCodeContext(session, formatCodeContext(undefined, code.lastCheck, gitProblem(error)));
+    }
+  }
+
+  private async runChecks(run: Run, node: WorkflowNode): Promise<{ passed: boolean; message: ParliamentMessage }> {
+    const { session } = run;
+    const command = node.config.command?.trim() || detectCheckCommand(session.workspaceDir);
+    let check: CodeCheckResult;
+    if (!command) {
+      check = { command: '', exitCode: null, passed: true, output: '', durationMs: 0, error: 'no_command', finishedAt: Date.now() };
+    } else {
+      const minutes = node.config.timeoutMinutes ?? CHECK_DEFAULT_TIMEOUT_MINUTES;
+      this.setPhase(session, session.phase, command);
+      check = await runCheckCommand(session.workspaceDir, command, minutes * 60_000, run.abort.signal);
+      run.abort.signal.throwIfAborted();
+    }
+    (session.code ??= {}).lastCheck = check;
+    const message = this.addMessage(session, 'system', describeCheck(check), undefined, undefined, check);
+    await this.refreshCodeContext(session);
+    return { passed: check.passed, message };
+  }
+
+  /** What changed in a code session's workspace since its baseline */
+  async codeChanges(sessionId: string): Promise<CodeChangesResult> {
+    const session = this.requireSession(sessionId);
+    if (session.kind !== 'code') return { state: 'unavailable', reason: 'not_code' };
+    if (session.code?.unavailable && !session.code.baseline) return { state: 'unavailable', reason: session.code.unavailable };
+    if (!session.code?.baseline) return { state: 'no_baseline' };
+    try {
+      return { state: 'ready', changes: await this.gitFor(session).changes(session.code.baseline) };
+    } catch (error) {
+      return { state: 'unavailable', reason: gitProblem(error) };
+    }
+  }
+
+  /** Puts the workspace back as it was before the session's first run; refused while members are at work */
+  async revertCodeChanges(sessionId: string): Promise<number> {
+    const session = this.requireSession(sessionId);
+    if (session.kind !== 'code' || !session.code?.baseline) throw new Error(t('error.code.noBaseline'));
+    if (this.runs.has(sessionId) && session.phase !== 'paused') throw new Error(t('error.code.revertWhileRunning'));
+    const count = await this.gitFor(session).revert(session.code.baseline);
+    logger.info('code', `Reverted ${count} file(s) in ${session.workspaceDir} for "${session.title}"`);
+    return count;
   }
 
   async disposeAll(): Promise<void> {
@@ -499,7 +657,7 @@ export class ParliamentOrchestrator {
     }
   }
 
-  private launch(session: ParliamentSession, preset = this.resolvePreset(session.workflowId)): void {
+  private launch(session: ParliamentSession, preset = this.resolvePreset(session.workflowId, session.kind)): void {
     this.closeInterruptedMessages(session);
     const freshStandard = this.isStandard(preset) && Boolean(session.workflowSnapshot && !this.isStandard(session.workflowSnapshot));
     if (!this.isStandard(preset) || freshStandard) session.currentRound = 0;
@@ -596,8 +754,13 @@ export class ParliamentOrchestrator {
     const { session } = run;
     const moderator = session.members.find(member => member.id === session.moderatorId);
     if (!moderator) throw new Error('Session moderator is missing');
+    if (session.kind === 'code') await this.ensureBaseline(session);
     const runner = new WorkflowRunner(session, preset, moderator, {
       checkpoint: () => this.checkpoint(run),
+      ...(session.kind === 'code' ? {
+        prepare: () => this.refreshCodeContext(session),
+        runChecks: (node: WorkflowNode) => this.runChecks(run, node),
+      } : {}),
       enter: (node, phase) => {
         session.currentNodeId = node.id;
         session.currentNodeLabel = node.label;
@@ -818,10 +981,17 @@ export class ParliamentOrchestrator {
     }
     if (!pending) {
       const { session } = run;
+      // The seat carries on in its conversation from earlier runs of this session, where its CLI can
+      const thread = session.agentThreads?.[member.id];
+      const resumeId = thread?.key === threadKey(session, member) ? thread.id : undefined;
       pending = this.registry.getAdapter(member.harnessId).createSession({
+        ...(resumeId ? { resumeId } : {}),
         sessionKey: session.id, memberId: member.id, memberName: member.displayName, modelId: member.modelId,
         effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, apiConfig: member.apiConfig,
-        systemInstructions: systemInstructions(member),
+        contextWindow: member.contextWindow,
+        systemInstructions: systemInstructions(member, session.kind),
+        // A developer seat has to build and test, not just edit
+        ...(session.kind === 'code' && member.sandbox === 'workspace-write' ? { allowCommands: true } : {}),
       });
       run.agents.set(member.id, pending);
       run.agentConfigs.set(member.id, signature);
@@ -927,20 +1097,23 @@ export class ParliamentOrchestrator {
       settleTurn = outcome => (outcome instanceof Error ? reject(outcome) : resolve(outcome));
     });
     const toolRunning = () => groupToolEvents(message.toolEvents.slice(baseTools.length)).some(run => run.state === 'running');
+    const code = session.kind === 'code';
+    const stallMs = this.timing.stallMs * (code ? CODE_STALL_FACTOR : 1);
+    const unfinishedMs = this.timing.unfinishedMs * (code ? CODE_UNFINISHED_FACTOR : 1);
     const checkQuiet = () => {
       const quiet = Date.now() - lastActivity;
       if (hasCompleteProtocolBlock(message.content)) settleTurn('settled');
-      else if (quiet >= this.timing.stallMs) {
+      else if (quiet >= stallMs) {
         settleTurn(new Error(t('error.turn.stalled', {
-          name: member.displayName, minutes: Math.max(1, Math.round(this.timing.stallMs / 60_000)),
+          name: member.displayName, minutes: Math.max(1, Math.round(stallMs / 60_000)),
         })));
-      } else if (quiet >= this.timing.unfinishedMs && message.content.slice(base.length).trim() && !toolRunning()) {
+      } else if (quiet >= unfinishedMs && message.content.slice(base.length).trim() && !toolRunning()) {
         settleTurn('settled');
       } else armQuiet();
     };
     const armQuiet = () => {
       clearTimeout(quietTimer);
-      quietTimer = setTimeout(checkQuiet, Math.min(this.timing.settleMs, this.timing.stallMs));
+      quietTimer = setTimeout(checkQuiet, Math.min(this.timing.settleMs, stallMs));
     };
     const touch = () => {
       lastActivity = Date.now();
@@ -990,6 +1163,7 @@ export class ParliamentOrchestrator {
         if (result.thinking) message.thinking = baseThinking + result.thinking;
         if (result.toolEvents.length) message.toolEvents = [...baseTools, ...result.toolEvents];
         if (result.usage) message.usage = append ? addUsage(message.usage, result.usage) : result.usage;
+        this.rememberThread(run, member, await agent);
         if (result.aborted) throw new Error('Turn interrupted');
       }
     } catch (error) {
@@ -1000,17 +1174,36 @@ export class ParliamentOrchestrator {
     }
   }
 
+  private rememberThread(run: Run, member: MemberConfig, agent: HarnessAgentSession): void {
+    const { session } = run;
+    if (!agent.resumeId || run.agents.get(member.id) === undefined) return;
+    const key = threadKey(session, member);
+    const known = session.agentThreads?.[member.id];
+    if (known?.id === agent.resumeId && known.key === key) return;
+    session.agentThreads = { ...session.agentThreads, [member.id]: { key, id: agent.resumeId } };
+  }
+
+  private forgetThreads(session: ParliamentSession, memberIds: string[]): void {
+    if (!session.agentThreads || !memberIds.some(id => id in session.agentThreads!)) return;
+    const threads = { ...session.agentThreads };
+    for (const id of memberIds) delete threads[id];
+    session.agentThreads = threads;
+  }
+
   /** Closes one member's harness session after a failed or unfinished turn, if it is still the member's current one. */
   private async dropAgent(run: Run, member: MemberConfig, agent: Promise<HarnessAgentSession>): Promise<void> {
     if (run.agents.get(member.id) === agent) {
       run.agents.delete(member.id);
       run.sentAttachments.delete(member.id);
+      // A conversation that failed or hung is not one to come back to
+      this.forgetThreads(run.session, [member.id]);
     }
     await Promise.allSettled([agent.then(handle => handle.dispose())]);
   }
 
   /** Ends the given members' harness sessions; their next turn starts a fresh one from a self-contained prompt. */
   private async resetAgents(run: Run, members: MemberConfig[]): Promise<void> {
+    this.forgetThreads(run.session, members.map(member => member.id));
     const agents = members.flatMap(member => {
       const agent = run.agents.get(member.id);
       run.agents.delete(member.id);
@@ -1085,6 +1278,7 @@ export class ParliamentOrchestrator {
     content: string,
     attachments?: ChatAttachment[],
     floor?: FloorMarker,
+    check?: CodeCheckResult,
   ): ParliamentMessage {
     const now = Date.now();
     const message: ParliamentMessage = {
@@ -1093,6 +1287,7 @@ export class ParliamentOrchestrator {
       senderType, senderName: senderType === 'user' ? 'User' : floor?.kind === 'memo' ? t('chat.floor.memo') : 'Parliament', content, thinking: '',
       toolEvents: [], attachments: attachments?.length ? attachments : undefined, streaming: false, createdAt: now, completedAt: now,
       ...(floor ? { floor } : {}),
+      ...(check ? { check } : {}),
     };
     session.messages.push(message);
     this.save(session);

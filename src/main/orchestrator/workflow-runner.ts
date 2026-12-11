@@ -9,11 +9,15 @@ import { parseFloorTurn, parseModeratorDecision } from './parser';
 import { t } from '../../shared/i18n';
 import {
   advanceVotePrompt, blindDraftStagePrompt, customStagePrompt, freeDiscussionPrompt, type OpenFloorState, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
-  finalizeStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt, type ProtocolKind,
+  finalizeStagePrompt, implementStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt, type ProtocolKind,
 } from './prompts';
 
 interface WorkflowExecution {
   checkpoint(): Promise<void>;
+  /** Before each step: refresh what its prompts know of the workspace (code sessions) */
+  prepare?(): Promise<void>;
+  /** Code sessions: run the project's checks and post the result */
+  runChecks?(node: WorkflowNode): Promise<{ passed: boolean; message: ParliamentMessage }>;
   enter(node: WorkflowNode, phase?: ParliamentPhase): void;
   brief(): void;
   /** `protocol`: the block this turn must end with; a reply without it is asked for the block once */
@@ -52,6 +56,7 @@ const phases = {
   start: 'briefing', blind_draft: 'blind_draft', round_robin: 'critique_refine', free_discussion: 'critique_refine', peer_critique: 'critique_refine',
   adversarial_debate: 'critique_refine', custom_stage: 'critique_refine', moderator_synthesize: 'critique_refine',
   consensus_vote: 'consensus_gate', advance_vote: 'consensus_gate', human_gate: undefined, finalize: 'finalizing',
+  implement: 'critique_refine', run_checks: 'critique_refine',
 } as const satisfies Record<WorkflowNode['type'], ParliamentPhase | undefined>;
 
 export class WorkflowRunner {
@@ -84,6 +89,9 @@ export class WorkflowRunner {
   async run(): Promise<{ summary: string; stopReason: string }> {
     const { session, preset, execution } = this;
     const visited = new Set<string>();
+    // Steps run in the current round: coming back to one of them starts the next round, once per pass however
+    // many steps that pass repeats
+    let roundSteps = new Set<string>();
     const traversals = new Map<string, number>();
     const outgoing = new Map<string, WorkflowEdge[]>();
     for (const edge of preset.edges) {
@@ -99,7 +107,9 @@ export class WorkflowRunner {
     for (let step = 0; node && step < stepLimit; step++) {
       await execution.checkpoint();
       visited.add(node.id);
+      roundSteps.add(node.id);
       execution.enter(node, phases[node.type]);
+      if (node.type !== 'start') await execution.prepare?.();
       if (node.type === 'finalize') {
         return { summary: await this.finalize(node), stopReason: this.gateApproved ? 'consensus' : 'workflow_completed' };
       }
@@ -116,12 +126,14 @@ export class WorkflowRunner {
       }
 
       // Count loop edges separately from their first forward pass.
-      const loop = visited.has(edge.target);
-      if (loop) {
+      if (visited.has(edge.target)) {
         const count = traversals.get(edge.id) ?? 0;
         if (count >= (edge.maxTraversals ?? session.maxRounds)) break;
         traversals.set(edge.id, count + 1);
+      }
+      if (roundSteps.has(edge.target)) {
         session.currentRound++;
+        roundSteps = new Set();
       }
       node = nodes.get(edge.target);
     }
@@ -138,8 +150,22 @@ export class WorkflowRunner {
         const matched = matchMembers(this.session.members, node.config.roleKeyword ?? '');
         return matched.length ? matched : this.voters;
       }
+      // Seats choose their part by their file access; with none of the kind, every voter takes it
+      case 'writers': {
+        const writers = this.voters.filter(member => member.sandbox === 'workspace-write');
+        return writers.length ? writers : this.voters;
+      }
+      case 'reviewers': {
+        const reviewers = this.voters.filter(member => member.sandbox !== 'workspace-write');
+        return reviewers.length ? reviewers : this.voters;
+      }
       default: return this.voters;
     }
+  }
+
+  /** Who votes at a gate: the voters, unless the gate names a narrower group */
+  private electorate(node: WorkflowNode): MemberConfig[] {
+    return node.config.participants ? this.participants(node) : this.voters;
   }
 
   private async speak(members: MemberConfig[], phase: ParliamentPhase, prompt: string, sequential: boolean, protocol?: ProtocolKind): Promise<ParliamentMessage[]> {
@@ -169,6 +195,16 @@ export class WorkflowRunner {
       }
       case 'adversarial_debate':
         return this.debate(node, custom);
+      case 'implement': {
+        // One after another: developers share one working tree, so each builds on what the previous one left
+        const messages: ParliamentMessage[] = [];
+        for (const member of this.participants(node)) {
+          const prompt = implementStagePrompt(session, last, messages, member.sandbox === 'workspace-write', custom);
+          messages.push(...this.spoken([await execution.turn(member, 'critique_refine', prompt)]));
+          await execution.prepare?.();
+        }
+        return messages;
+      }
       case 'custom_stage':
         return this.speak(this.participants(node), 'critique_refine', customStagePrompt(session, last, node), sequential,
           config.updateDeliverable ? 'control' : undefined);
@@ -206,7 +242,7 @@ export class WorkflowRunner {
         const markdown = this.ensureCandidate();
         const rule = node.config.approvalRule ?? 'unanimous';
         const start = session.messages.length;
-        const votes = await execution.vote(this.voters, voteStagePrompt(session, markdown, rule));
+        const votes = await execution.vote(this.electorate(node), voteStagePrompt(session, markdown, rule));
         this.lastStageMessages = session.messages.slice(start).filter(message => message.vote);
         this.gateApproved = passes(votes, rule);
         return this.gateApproved ? 'approved' : 'rejected';
@@ -214,7 +250,7 @@ export class WorkflowRunner {
       case 'advance_vote': {
         const rule = node.config.approvalRule ?? 'majority';
         const start = session.messages.length;
-        const votes = await execution.vote(this.voters, advanceVotePrompt(session, this.lastStageMessages, rule), 'advance');
+        const votes = await execution.vote(this.electorate(node), advanceVotePrompt(session, this.lastStageMessages, rule), 'advance');
         // Votes ride along with what was voted on, so the next stage sees both the material and the gaps named.
         this.lastStageMessages = [...this.lastStageMessages, ...session.messages.slice(start).filter(message => message.vote)];
         return passes(votes, rule) ? 'approved' : 'rejected';
@@ -222,6 +258,13 @@ export class WorkflowRunner {
       case 'free_discussion':
         await this.openFloor(node);
         return 'default';
+      case 'run_checks': {
+        if (!execution.runChecks) return 'approved';
+        const { passed, message } = await execution.runChecks(node);
+        // The result travels with the developers' reports: reviewers see both, a failure goes back with both
+        this.lastStageMessages = [...this.lastStageMessages.filter(item => !item.vote), message];
+        return passed ? 'approved' : 'rejected';
+      }
       case 'human_gate':
         this.ensureCandidate();
         this.gateApproved = await execution.humanGate(node) === 'approve';

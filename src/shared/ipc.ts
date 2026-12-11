@@ -2,6 +2,7 @@ import type {
   AttachmentStageInput,
   AttachmentStageResult,
   ChatAttachment,
+  CodeChangesResult,
   CreateParliamentInput,
   CustomApiConfig,
   CustomApiModelList,
@@ -43,6 +44,8 @@ export const IPC_CHANNELS = {
   SESSION_FORCE_FINALIZE: 'parliaments:session:force-finalize',
   SESSION_RESOLVE_HUMAN_GATE: 'parliaments:session:resolve-human-gate',
   SESSION_DELETE: 'parliaments:session:delete',
+  CODE_CHANGES: 'parliaments:code:changes',
+  CODE_REVERT: 'parliaments:code:revert',
   WORKFLOW_LIST: 'parliaments:workflow:list',
   WORKFLOW_SAVE: 'parliaments:workflow:save',
   WORKFLOW_DELETE: 'parliaments:workflow:delete',
@@ -121,6 +124,10 @@ export interface ParliamentsApi {
   ): Promise<SessionLaunchReply>;
   forceFinalizeSession(sessionId: string): Promise<ParliamentSession>;
   deleteSession(sessionId: string): Promise<{ deleted: boolean }>;
+  /** Code sessions: what changed in the workspace since the first run began */
+  codeChanges(sessionId: string): Promise<CodeChangesResult>;
+  /** Code sessions: put the workspace back as it was; returns how many files were restored or removed */
+  revertCodeChanges(sessionId: string): Promise<{ files: number }>;
   selectDirectory(defaultPath?: string): Promise<string | null>;
   /** Asks where to save and writes the Markdown there; resolves to the saved path, or null when cancelled */
   saveMarkdown(fileName: string, markdown: string, directory?: string): Promise<string | null>;

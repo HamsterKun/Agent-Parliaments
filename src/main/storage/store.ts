@@ -48,6 +48,11 @@ export class ParliamentStore {
     }
   }
 
+  /** A code session's private change history, for a workspace outside any git repository */
+  codeHistoryPath(sessionId: string): string {
+    return path.join(this.baseDir, 'code-history', `${sessionId.replace(/[^a-zA-Z0-9_-]/g, '_')}.git`);
+  }
+
   get paths() {
     return { base: this.baseDir, sessions: this.sessionsDir, events: this.eventsDir, workspaces: this.workspacesDir };
   }
@@ -134,6 +139,7 @@ export class ParliamentStore {
     }
     // The discussion's own workspace goes with it; a folder the user chose is never touched.
     fs.rmSync(this.managedWorkspacePath(sessionId), { recursive: true, force: true });
+    fs.rmSync(this.codeHistoryPath(sessionId), { recursive: true, force: true });
     return existed;
   }
 }

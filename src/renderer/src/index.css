@@ -337,6 +337,9 @@ body.is-resizing-x {
 .chat-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 360px;
+  /* content-visibility clips painting to the row: room on both sides for the speaking avatar's halo glow */
+  padding-inline: 12px;
+  margin-inline: -12px;
 }
 
 /* Briefly set while jumping to a message, so the jump lands on real positions rather than estimates */
@@ -539,7 +542,148 @@ body.is-resizing-x {
   display: flex;
   flex-shrink: 0;
   border-radius: 19px;
+  box-shadow: var(--dock-item-shadow, none);
   transform-origin: 50% 100%;
+}
+
+.dock-item-face:has(> .dock-reward) {
+  box-shadow: none;
+}
+
+.dock-reward {
+  --reward-rise: 32px;
+  --reward-duration: 920ms;
+  position: relative;
+  display: flex;
+  border-radius: inherit;
+}
+
+.dock-reward-logo {
+  display: flex;
+  border-radius: inherit;
+  box-shadow: var(--dock-item-shadow, none);
+  transform-origin: 50% 100%;
+}
+
+.dock-reward-trigger {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.dock-reward-trigger:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 3px;
+}
+
+.dock-reward-active .dock-reward-logo {
+  animation: ap-dock-reward-jump var(--reward-duration) both;
+}
+
+.dock-reward-effects {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.dock-reward-brick,
+.dock-reward-coin,
+.dock-reward-sparks {
+  position: absolute;
+  left: 50%;
+  translate: -50%;
+}
+
+.dock-reward-brick {
+  bottom: calc(100% + var(--reward-rise));
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid #d79838;
+  border-radius: 7px;
+  background: linear-gradient(155deg, #fff1be, #ffd071 60%, #f6ad42);
+  box-shadow: inset 0 1px 0 #fff6dc, inset 0 -2px 0 #e9a13d, 0 3px 7px #9b631c28;
+  color: #925712;
+  animation: ap-dock-reward-brick var(--reward-duration) both;
+}
+
+.dock-reward-coin {
+  bottom: calc(100% + var(--reward-rise) + 6px);
+  width: 15px;
+  height: 19px;
+  border: 1px solid #db942b;
+  border-radius: 50%;
+  background: linear-gradient(150deg, #fff5bd, #ffd359 60%, #f8af35);
+  box-shadow: inset 0 0 0 1px #fff0a2, 0 1px 3px #a5692630;
+  animation: ap-dock-reward-coin var(--reward-duration) linear both;
+}
+
+.dock-reward-coin::before {
+  position: absolute;
+  inset: 4px 5px;
+  border-radius: 4px;
+  background: #e4a035;
+  content: '';
+}
+
+.dock-reward-sparks {
+  bottom: calc(100% + var(--reward-rise) + 20px);
+  left: calc(50% + 14px);
+  color: #e5a027;
+  stroke-width: 1.5;
+  animation: ap-dock-reward-sparks var(--reward-duration) ease-out both;
+}
+
+@keyframes ap-dock-reward-jump {
+  0%, 65%, 100% { transform: none; }
+  8% { transform: scale(1.05, 0.91); animation-timing-function: ease-out; }
+  25% { transform: translateY(calc(-1 * var(--reward-rise))); animation-timing-function: ease-in; }
+  51% { transform: none; }
+  55% { transform: scale(1.03, 0.95); }
+}
+
+@keyframes ap-dock-reward-brick {
+  0% { opacity: 0; transform: scale(0.72); }
+  13%, 25%, 47%, 71% { opacity: 1; transform: none; }
+  33% { opacity: 1; transform: translateY(-8px) rotate(-6deg); }
+  100% { opacity: 0; transform: translateY(-4px) scale(0.85); }
+}
+
+@keyframes ap-dock-reward-coin {
+  0%, 25% { opacity: 0; transform: perspective(120px) rotateY(0); }
+  27% { opacity: 1; animation-timing-function: ease-out; }
+  58% { opacity: 1; transform: perspective(120px) translateY(-44px) rotateY(360deg); animation-timing-function: ease-in; }
+  86%, 100% { opacity: 0; transform: perspective(120px) translateY(-26px) rotateY(620deg) scale(0.72); }
+}
+
+@keyframes ap-dock-reward-sparks {
+  0%, 29% { opacity: 0; transform: scale(0.5); }
+  39% { opacity: 0.9; }
+  66%, 100% { opacity: 0; transform: translate(8px, -13px) scale(1.12); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-reward-active .dock-reward-logo,
+  .dock-reward-sparks {
+    animation: none;
+  }
+
+  .dock-reward-brick,
+  .dock-reward-coin {
+    animation: ap-dock-reward-fade 420ms ease-out both;
+    animation-duration: 420ms !important;
+  }
+
+  .dock-reward-coin {
+    bottom: calc(100% + var(--reward-rise) + 30px);
+  }
+
+  @keyframes ap-dock-reward-fade {
+    0%, 55% { opacity: 1; }
+    100% { opacity: 0; }
+  }
 }
 
 .kbd-meta {

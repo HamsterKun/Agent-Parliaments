@@ -127,11 +127,46 @@ describe('Claude Code adapter', () => {
       availability: 'ready',
       version: '2.1.337 (Claude Code)',
       models: expect.arrayContaining([
-        expect.objectContaining({ id: 'opus' }),
+        expect.objectContaining({ id: 'opus', contextWindow: { choices: [1_000_000] } }),
         expect.objectContaining({ id: 'sonnet' }),
         expect.objectContaining({ id: 'haiku' }),
       ]),
     });
+  });
+
+  it('continues its conversation with --resume, and starts a new one when the CLI no longer has it', async () => {
+    const launches: string[][] = [];
+    vi.mocked(spawnHarness).mockImplementation((_command, args, cwd) => {
+      launches.push(args);
+      const gone = args.includes('--resume') && args[args.indexOf('--resume') + 1] === 'gone';
+      return spawn(process.execPath, ['-e', gone ? "process.stderr.write('No conversation found\\n', () => process.exit(1))" : claudeFixtureScript], {
+        cwd, stdio: 'pipe', detached: process.platform !== 'win32', windowsHide: true,
+      });
+    });
+    const open = (resumeId?: string) => adapter.createSession({
+      sessionKey: 's1', memberId: 'm1', memberName: 'Claude', modelId: 'opus', effort: 'high', cwd: process.cwd(),
+      sandbox: 'read-only', systemInstructions: 'Be critical.', resumeId,
+    });
+
+    const first = await open();
+    expect(first.resumeId).toBeUndefined();
+    await expect(first.sendTurn('hello')).resolves.toMatchObject({ text: '1: hello' });
+    expect(first.resumeId).toBe('claude-sess-1');
+    // A restarted CLI (after an interrupt) carries on in the same conversation
+    await first.interrupt();
+    await first.dispose();
+
+    const resumed = await open('claude-sess-1');
+    await expect(resumed.sendTurn('again')).resolves.toMatchObject({ text: '1: again' });
+    expect(launches.at(-1)).toEqual(expect.arrayContaining(['--resume', 'claude-sess-1']));
+
+    launches.length = 0;
+    const lost = await open('gone');
+    await expect(lost.sendTurn('anew')).resolves.toMatchObject({ text: '1: anew' });
+    expect(launches).toHaveLength(2);
+    expect(launches[0]).toEqual(expect.arrayContaining(['--resume', 'gone']));
+    expect(launches[1]).not.toContain('--resume');
+    expect(lost.resumeId).toBe('claude-sess-1');
   });
 
   it('streams multi-turn NDJSON without duplicating assistant/result text and supports image blocks', async () => {
@@ -141,6 +176,7 @@ describe('Claude Code adapter', () => {
       memberName: 'Claude',
       modelId: 'opus',
       effort: 'high',
+      contextWindow: 1_000_000,
       cwd: process.cwd(),
       sandbox: 'read-only',
       systemInstructions: 'Be critical.',
@@ -183,7 +219,7 @@ describe('Claude Code adapter', () => {
         '--output-format', 'stream-json',
         '--verbose',
         '--include-partial-messages',
-        '--model', 'opus',
+        '--model', 'opus[1m]',
         '--effort', 'high',
         '--permission-mode', 'plan',
         '--append-system-prompt', 'Be critical.',

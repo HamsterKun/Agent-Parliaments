@@ -170,6 +170,9 @@ export function registerIpcHandlers(
     return orchestrator.forceFinalizeSession(sessionId);
   });
 
+  handle(IPC_CHANNELS.CODE_CHANGES, (_event, sessionId: string) => orchestrator.codeChanges(sessionId));
+  handle(IPC_CHANNELS.CODE_REVERT, async (_event, sessionId: string) => ({ files: await orchestrator.revertCodeChanges(sessionId) }));
+
   handle(IPC_CHANNELS.SESSION_DELETE, async (_event, sessionId: string) => {
     const deleted = await orchestrator.deleteSession(sessionId);
     return { deleted };
