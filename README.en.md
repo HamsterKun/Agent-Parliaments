@@ -238,7 +238,9 @@ npm.cmd run release:win
 
 ## Privacy
 
-All sessions, deliverables, code-change records and workflows are stored only on your computer. Each agent uses the account you are already signed in with on this machine; Agent Parliaments itself sends nothing through any intermediate server.
+All sessions, deliverables, code-change records and workflows are stored only on your computer. Each agent uses the account you are already signed in with on this machine; agent requests never pass through our statistics service.
+
+Anonymous startup statistics are enabled by default. Turn them off in Storage. At launch, the app sends a daily random code. On normal exit it separately sends elapsed seconds, including tray time. The service does not store IP addresses, accounts, device details or session content.
 
 ## License
 

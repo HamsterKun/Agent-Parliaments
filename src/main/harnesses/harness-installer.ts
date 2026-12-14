@@ -34,6 +34,10 @@ export class HarnessInstaller {
   private readonly file: string;
   private directory: string;
   private installations: Catalog = {};
+  get busy(): boolean {
+    return Boolean(this.active || this.maintenance || this.loginWindows.size);
+  }
+
   private maintenance?: Promise<void>;
   private sharedNodePath?: string;
   private active?: { id: InstallableHarnessId; controller: AbortController; promise: Promise<void> };

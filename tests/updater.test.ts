@@ -15,10 +15,10 @@ class FakeUpdater extends EventEmitter implements Updater {
 const release = { version: '1.2.0', files: [], path: 'x.exe', sha512: '', releaseDate: '2026-12-10T08:00:00.000Z', releaseNotes: '<h2>New</h2><ul><li>Auto update</li><li>Fixes &amp; polish</li></ul>' };
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(packaged = true) {
+function setup(packaged = true, hasPendingTasks?: () => boolean) {
   const updater = new FakeUpdater();
   const states: UpdateState[] = [];
-  const service = new UpdateService(updater, { packaged, currentVersion: '1.1.0', onState: state => states.push(state) });
+  const service = new UpdateService(updater, { packaged, hasPendingTasks, currentVersion: '1.1.0', onState: state => states.push(state) });
   return { updater, service, states };
 }
 
@@ -69,6 +69,26 @@ describe('UpdateService', () => {
     expect(service.getState()).toMatchObject({ status: 'downloaded', progress: undefined });
     await nextTick();
     expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it('checks live work before both automatic and manual restarts and keeps the download', async () => {
+    let busy = false;
+    const { updater, service } = setup(true, () => busy);
+    updater.emit('update-available', release);
+    await service.install();
+    updater.emit('update-downloaded', release);
+    busy = true;
+    await nextTick();
+    expect(service.getState()).toMatchObject({ status: 'downloaded', installRequested: false });
+    await service.install();
+    await nextTick();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    busy = false;
+    await service.install();
+    await service.install();
+    await nextTick();
+    expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(updater.downloadUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a failed download available to retry, even though the failure is reported twice', async () => {

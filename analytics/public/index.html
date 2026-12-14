@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>启动统计 · Agent Parliaments</title>
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
+<script src="/dashboard.js" defer></script>
+</head>
+<body>
+<header><nav><img src="/icon.svg" width="36" alt="">Agent Parliaments <span>使用统计</span>
+<button id="refresh" aria-label="刷新统计"><svg viewBox="0 0 24 24" width="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg>刷新</button><form id="logout" action="/logout" method="post" hidden><button>退出</button></form></nav></header>
+<main>
+<div class="heading"><div><h1>启动概览</h1><div id="status" role="status">正在读取统计数据…</div></div>
+<div id="period" aria-label="统计范围"><button data-days="7">近 7 天</button><button data-days="30" aria-pressed="true">近 30 天</button><button data-days="90">近 90 天</button></div></div>
+<section id="numbers" aria-live="polite"></section>
+<section class="panels">
+<article><div class="top"><h2>每日趋势</h2><div id="metric"><button data-key="dau" aria-pressed="true">DAU</button><button data-key="launches">启动次数</button></div></div>
+<div id="trend" class="plot"></div><p id="readout"></p></article>
+<article><div class="top"><h2>启动时段</h2><span>按小时汇总</span></div>
+<div id="hours" class="plot"></div><p id="hourInfo"></p></article>
+</section>
+<article class="week"><div class="top"><h2>每周启动分布</h2><span>少 <i></i><i></i><i></i><i></i><i></i> 多</span></div>
+<div id="heat"></div><p id="cellInfo">每格为所选日期范围内对应星期和时段的启动总次数。</p></article>
+<article class="duration"><div class="top"><h2>单次运行时长</h2><span>按退出日汇总 · 含托盘驻留时间</span></div>
+<div id="durations"></div>
+<p>仅计入成功上报的正常退出。强制关闭或断网可能导致缺失。</p></article>
+<footer>按北京时间（UTC+8）统计 · DAU 按每日启动过的安装实例去重 · 启动时段按服务器收到上报的时间统计</footer>
+</main></body></html>

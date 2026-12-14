@@ -521,13 +521,24 @@ describe('workflow storage and execution', () => {
     // The first delivery switches the chamber to direct chat on its own
     expect(finished.conversationMode).toBe('direct');
 
-    await engine.dispatchPrompt(id, { message: '为什么这么设计？' });
+    const references = [
+      { source: 'Deliverable v2', start: 2, length: 4, text: '引用片段' },
+      { source: 'Diff: src/a.ts', start: 0, length: 4, text: '-a\n+b' },
+    ];
+    await engine.dispatchPrompt(id, { message: '为什么这么设计？', references });
+    expect(engine.busy).toBe(true);
     await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：主持');
     await engine.dispatchPrompt(id, { message: '@红队 你同意吗' });
     const session = await state(id, session => session.phase === 'completed' && session.messages.at(-1)?.content === '直接回答：红队');
 
     const direct = test.calls.slice(councilCalls);
     expect(direct.map(call => [call.member, call.task])).toEqual([['主持', 'direct_reply'], ['红队', 'direct_reply']]);
+    expect(engine.busy).toBe(false);
+    expect(direct[0].prompt).toContain('Reference 1 from Deliverable v2');
+    expect(direct[0].prompt).toContain('> 引用片段');
+    expect(direct[0].prompt).toContain('Reference 2 from Diff: src/a.ts');
+    expect(direct[0].prompt).toContain('> -a\n> +b');
+    expect(session.messages.at(-4)).toMatchObject({ content: '为什么这么设计？', references });
     expect(direct[1].prompt).toContain('为什么这么设计？');
     expect(direct[1].prompt).toContain('直接回答：主持');
     expect(session.messages.slice(-4).map(message => message.phase)).toEqual(['direct_reply', 'direct_reply', 'direct_reply', 'direct_reply']);

@@ -77,7 +77,11 @@ function contract(kind: ProtocolKind): string {
 function brief(session: ParliamentSession, task: Task, protocol?: ProtocolKind): string {
   const interjections = session.messages
     .filter(message => message.senderType === 'user' && message.content.trim())
-    .map(message => message.content);
+    .map(message => [
+      ...(message.references ?? []).map(({ source, text }, index) =>
+        `[Reference ${index + 1} from ${source} — quoted context]\n> ${text.replaceAll('\n', '\n> ')}`),
+      message.content,
+    ].join('\n'));
   const attachments = formatAttachmentsSection(collectSessionAttachments(session));
   return [
     `Parliament task: ${task}\nRound: ${session.currentRound}`,

@@ -1,0 +1,30 @@
+[Unit]
+Description=Agent Parliaments startup statistics
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=ap-analytics
+WorkingDirectory=/opt/ap-analytics
+ExecStart=/opt/ap-analytics/node --max-old-space-size=48 server.mjs
+Environment=DATA_DIR=/var/lib/ap-analytics COLLECTOR_PORT=443 DASHBOARD_PORT=8788
+LoadCredential=dashboard.sha256:/etc/ap-analytics/dashboard.sha256
+LoadCredential=server.key:/etc/letsencrypt/live/8.134.72.216/privkey.pem
+LoadCredential=server.crt:/etc/letsencrypt/live/8.134.72.216/fullchain.pem
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M
+CPUQuota=40%
+TasksMax=24
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

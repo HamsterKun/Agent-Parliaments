@@ -1,12 +1,14 @@
 {
   "name": "agent-parliaments",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Local multi-agent harness council desktop app (Antigravity, Codex, Claude Code, DeepSeek Harness, WorkBuddy, Custom API)",
   "main": "./out/main/index.js",
   "author": "Agent Parliaments",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
+    "analytics": "node analytics/server.mjs",
+    "test:analytics": "node --test analytics/server.test.mjs",
     "build": "electron-vite build",
     "package:win": "electron-vite build && electron-builder --win",
     "release:win": "electron-vite build && electron-builder --win --publish always",

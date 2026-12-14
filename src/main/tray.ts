@@ -1,7 +1,8 @@
-import { app, dialog, Menu, Tray, type BrowserWindow, type MenuItemConstructorOptions, type NativeImage } from 'electron';
+import { app, dialog, Menu, screen, Tray, type BrowserWindow, type MenuItemConstructorOptions, type NativeImage } from 'electron';
 import { t, type MessageKey } from '../shared/i18n';
 import { isSessionRunning } from '../shared/session-state';
 import type { ParliamentSession } from '../shared/types';
+import { openTrayPopup } from './tray-popup';
 
 const MAX_LISTED = 10;
 
@@ -25,6 +26,7 @@ const shorten = (text: string, max = 36) => (text.length > max ? `${text.slice(0
  */
 export class AppTray {
   private tray?: Tray;
+  private popup?: BrowserWindow;
   /** Running sessions by id, kept current from session_updated events for the tooltip */
   private readonly running = new Map<string, string>();
 
@@ -36,7 +38,27 @@ export class AppTray {
     this.updateTooltip();
     this.tray.on('click', () => this.options.showWindow());
     this.tray.on('double-click', () => this.options.showWindow());
-    this.tray.on('right-click', () => this.tray?.popUpContextMenu(this.buildMenu()));
+    this.tray.on('right-click', () => {
+      const fallback = () => this.tray?.popUpContextMenu(this.buildMenu());
+      if (process.platform !== 'win32') return fallback();
+      this.dismissPopup();
+      const running = this.currentSessions();
+      try {
+        this.popup = openTrayPopup(screen.getCursorScreenPoint(), {
+          show: t('tray.show'), quit: t('tray.quit'),
+          status: running.length ? t('tray.runningHeader', { count: running.length }) : t('tray.noneRunning'),
+          rows: running.slice(0, MAX_LISTED).map(session => ({
+            title: session.title || t('tray.untitled'),
+            phase: t(`phase.${session.phase}` as MessageKey),
+            open: () => this.options.openSession(session.id),
+          })),
+          showWindow: this.options.showWindow,
+          requestQuit: () => void this.requestQuit(),
+        }, fallback);
+      } catch {
+        fallback();
+      }
+    });
   }
 
   get available(): boolean {
@@ -74,17 +96,28 @@ export class AppTray {
     app.quit();
   }
 
+  private dismissPopup(): void {
+    if (this.popup && !this.popup.isDestroyed()) this.popup.destroy();
+    this.popup = undefined;
+  }
+
   destroy(): void {
+    this.dismissPopup();
     if (this.tray && !this.tray.isDestroyed()) this.tray.destroy();
     this.tray = undefined;
   }
 
-  private buildMenu(): Menu {
+  private currentSessions(): ParliamentSession[] {
     const running = this.options.listSessions().filter(isSessionRunning);
     this.running.clear();
     for (const session of running) this.running.set(session.id, session.title);
     this.updateTooltip();
 
+    return running;
+  }
+
+  private buildMenu(): Menu {
+    const running = this.currentSessions();
     const items: MenuItemConstructorOptions[] = [
       { label: t('tray.show'), click: () => this.options.showWindow() },
       { type: 'separator' },

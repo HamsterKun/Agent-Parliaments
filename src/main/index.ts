@@ -12,6 +12,7 @@ import { autoUpdater } from 'electron-updater';
 import { broadcastHarnessStatus, broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
 import { WhatsNew } from './whats-new';
 import { UpdateService } from './updater';
+import { startupAnalytics } from './startup-analytics';
 import { AppTray } from './tray';
 import { captureProcessOutput, initLogger, logger } from './logger';
 import { IPC_CHANNELS } from '../shared/ipc';
@@ -24,6 +25,7 @@ let orchestrator: ParliamentOrchestrator | null = null;
 let installer: HarnessInstaller | null = null;
 let updates: UpdateService | null = null;
 let tray: AppTray | null = null;
+let reportExit: (() => Promise<void>) | undefined;
 /** Set once quitting starts: closing the window then really closes it instead of hiding to the tray */
 let quitting = false;
 
@@ -59,11 +61,10 @@ function createMainWindow(): void {
     icon: appIcon,
     backgroundColor: '#F4F5F7',
     titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#F4F5F7',
-      symbolColor: '#3F444E',
-      height: 38,
-    },
+    // Windows caption buttons must be part of the page so modal backdrops cover them.
+    ...(process.platform === 'win32' ? { frame: false } : {
+      titleBarOverlay: { color: '#F4F5F7', symbolColor: '#3F444E', height: 38 },
+    }),
     autoHideMenuBar: true,
     title: 'Agent Parliaments',
     webPreferences: {
@@ -193,9 +194,11 @@ app.whenReady().then(() => {
     packaged: app.isPackaged,
     currentVersion: app.getVersion(),
     onState: broadcastUpdateState,
+    hasPendingTasks: () => Boolean(quitting || orchestrator?.busy || harnessInstaller.busy),
   });
 
   const userData = app.getPath('userData');
+  const analytics = startupAnalytics(userData);
   const storage = new StorageService({
     store,
     attachments: path.join(dataDir, 'attachments'),
@@ -222,9 +225,11 @@ app.whenReady().then(() => {
       return { externalPacks, locale: setLocale(locale) };
     },
     packsDir,
-  }, updates, storage, whatsNew);
+  }, updates, storage, analytics, whatsNew);
   createMainWindow();
   updates.start();
+  reportExit = analytics.exit;
+  void analytics.report();
 
   const engine = orchestrator;
   tray = new AppTray({
@@ -258,7 +263,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   updates?.dispose();
   tray?.destroy();
-  Promise.allSettled([orchestrator?.disposeAll(), registry?.disposeAll(), installer?.dispose()]).finally(() => {
+  Promise.allSettled([orchestrator?.disposeAll(), registry?.disposeAll(), installer?.dispose(), reportExit?.()]).finally(() => {
     // quit() rather than exit(): exit() skips the 'quit' event, which electron-updater listens to in
     // order to install a downloaded update when the app closes. before-quit returns early this time.
     app.quit();

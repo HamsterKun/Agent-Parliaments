@@ -1,24 +1,21 @@
 {
-  "version": "1.5.2",
+  "version": "1.5.3",
   "zh-CN": [
-    "新增 Kimi Code 和 Qwen Code 两款引擎，支持一键安装、登录、流式回复和会话续接。",
-    "应用下载的 CLI 统一放在引擎目录，npm 版引擎复用同一套 Node.js。在「存储」里可迁移目录并同步更新相关 PATH，在「引擎」里可单独卸载 CLI。",
-    "启动和刷新时，引擎检测完成一个就显示一个。Antigravity 的模型列表查询获得更长等待时间，超时也会给出明确提示。",
-    "首次启动时匹配系统语言，没有匹配项时使用英语。应用会记住手动选择的语言。",
-    "升级后首次打开应用时显示本次更新。说明随安装包提供，离线也能查看。"
+    "选中交付文档或代码变更中的文字，点击「引用追问」即可带着原文提问。一次可以引用多处，聊天框只显示引用编号。",
+    "悬停引用标签时，原文会显示虚线。点击标签可打开右侧面板，跳转到对应的文档版本或代码变更位置。",
+    "修复更新下载完成后打断任务的问题。有任务在进行时，应用会暂缓重启。任务结束后可手动重启安装，也可在退出应用时安装。",
+    "收窄 Windows 托盘菜单，更清楚地显示进行中的讨论和所处阶段。修复更新公告打开时关闭按钮自动聚焦、窗口按钮浮在遮罩上方的问题。"
   ],
   "en": [
-    "Kimi Code and Qwen Code are now available as engines, with one-click installation, sign-in, streaming replies, and session resumption.",
-    "App-managed CLIs install into a single engines folder. npm-based engines share one Node.js runtime. Move the folder and update its PATH entries from Storage, or uninstall individual CLIs from Engines.",
-    "Engine statuses appear as their checks finish, both at startup and on refresh. Antigravity has more time to fetch its model list and shows a clear message if the request times out.",
-    "On first launch, the app matches your system language and falls back to English. It remembers any language you choose manually.",
-    "See what changed the first time you open the app after an update. Release notes are bundled with the installer for offline viewing."
+    "Select text in a deliverable or code diff and choose “Ask about selection” to ask a follow-up. You can quote several passages in one message. The chat shows numbered labels.",
+    "Hover over a quote to underline the original passage. Click it to open the side panel at the corresponding document version or code change.",
+    "Finishing an update download no longer interrupts work in progress. Restart manually after tasks finish, or install the update when you quit the app.",
+    "The narrower Windows tray menu shows each active discussion and its stage. The update dialog now opens without focusing the close button, and the backdrop covers the window controls."
   ],
   "ja": [
-    "Kimi Code と Qwen Code に対応しました。ワンクリックでインストールでき、ログイン、応答のストリーミング表示、セッションの再開に対応しています。",
-    "アプリからインストールする CLI の保存先をエンジンフォルダーに統一し、npm 版のエンジンは Node.js を共有します。ストレージ画面でフォルダーを移動すると関連する PATH も更新され、エンジン画面から CLI を個別にアンインストールできます。",
-    "起動時や更新時は、確認が終わったエンジンから順に表示します。Antigravity のモデル一覧取得の待ち時間を延長し、タイムアウト時のメッセージを分かりやすくしました。",
-    "初回起動時にシステムの言語に合わせて表示言語を選びます。対応する言語がない場合は英語を使用し、手動で選んだ言語は次回も引き継ぎます。",
-    "アップデート後の初回起動時に更新内容を表示します。更新内容はインストーラーに含まれており、オフラインでも確認できます。"
+    "成果物やコードの差分でテキストを選択し、「引用して質問」を押すと、その箇所について質問できます。複数の箇所を引用でき、チャットには引用番号だけが表示されます。",
+    "引用ラベルにカーソルを合わせると、原文に破線の下線が付きます。クリックすると右側のパネルが開き、該当するバージョンの成果物やコードの変更箇所に移動します。",
+    "更新のダウンロード完了時に進行中のタスクが中断される問題を修正しました。タスク終了後に手動で再起動するか、アプリの終了時に更新をインストールできます。",
+    "Windows のトレイメニューの幅を狭め、進行中の議論とその段階を見やすくしました。更新のお知らせを開いた際に閉じるボタンにフォーカスが当たり、ウィンドウの操作ボタンが手前に表示される問題を修正しました。"
   ]
 }

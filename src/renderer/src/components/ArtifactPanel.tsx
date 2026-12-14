@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -43,6 +43,7 @@ import { EFFORT_SHORT, HARNESS_VISUAL } from '../theme';
 import { t } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
+import { Quotable, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
 import { CodeChangesView } from './CodeChangesView';
 import { CODE_SEATS, nextCodeSeat } from '@shared/code-seats';
@@ -467,6 +468,23 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   const cancelRemoval = useCallback(() => setPendingRemoval(null), []);
   const [customModelsByMember, setCustomModelsByMember] = useState<Record<string, ModelInfo[]>>({});
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const { jump, finishJump } = useReferences();
+  useLayoutEffect(() => {
+    if (!jump) return;
+    const version = /^Deliverable v(\d+)$/.exec(jump.ref.source);
+    if (version) {
+      const target = Number(version[1]);
+      if (session.deliverable?.version !== target && !session.deliverableHistory.some(d => d.version === target)) {
+        finishJump();
+        return;
+      }
+      setSelectedVersion(target);
+      setTab('deliverable');
+    } else if (jump.ref.source.startsWith('Diff: ')) {
+      setTab('changes');
+    }
+  }, [jump, finishJump, session.deliverable, session.deliverableHistory]);
+
   const [copied, setCopied] = useState(false);
 
   const isRunning = [
@@ -1232,7 +1250,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                     Round {activeDeliverable.round}
                   </span>
                 </div>
-                <MarkdownView content={activeDeliverable.markdown} />
+                <Quotable source={`Deliverable v${activeDeliverable.version}`} content={activeDeliverable.markdown}>
+                  <MarkdownView content={activeDeliverable.markdown} />
+                </Quotable>
               </div>
             ) : (
               <div className="h-full flex flex-col items-center justify-center text-center px-6 text-zinc-400">

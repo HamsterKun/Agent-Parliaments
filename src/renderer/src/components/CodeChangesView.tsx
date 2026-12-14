@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileCode2, FlaskConical, GitCompareArrows, LoaderCircle, RefreshCw, RotateCcw } from 'lucide-react';
 import type { CodeChangedFile, CodeChangesResult, CodeCheckResult, ParliamentSession } from '@shared/types';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
+import { Quotable, useReferences } from './References';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 
 const STATUS_STYLE: Record<CodeChangedFile['status'], { mark: string; className: string }> = {
@@ -61,6 +62,13 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
   const [result, setResult] = useState<CodeChangesResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const { jump, finishJump } = useReferences();
+  useLayoutEffect(() => {
+    if (!jump?.ref.source.startsWith('Diff: ')) return;
+    const path = jump.ref.source.slice('Diff: '.length);
+    setExpanded(current => current.has(path) ? current : new Set(current).add(path));
+  }, [jump]);
+
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const request = useRef(0);
@@ -88,6 +96,12 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
 
   const changes = result?.state === 'ready' ? result.changes : undefined;
   const sections = useMemo(() => splitPatch(changes?.patch ?? ''), [changes?.patch]);
+  useLayoutEffect(() => {
+    if (!jump?.ref.source.startsWith('Diff: ') || loading || !result) return;
+    const path = jump.ref.source.slice('Diff: '.length);
+    if (!changes?.files.some(file => file.path === path) || !sectionFor(sections, path)) finishJump();
+  }, [jump, loading, result, changes, sections, finishJump]);
+
   const toggle = (file: string) => setExpanded(current => {
     const next = new Set(current);
     if (next.has(file)) next.delete(file); else next.add(file);
@@ -181,7 +195,11 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
                   </button>
                   {open && (
                     <div className="border-t border-zinc-100 max-h-[420px] overflow-y-auto">
-                      {section ? <DiffLines text={section} /> : <p className="px-3 py-2 text-[11px] text-zinc-400">{t('code.changes.truncated')}</p>}
+                      {section ? (
+                        <Quotable source={`Diff: ${file.path}`} content={section}>
+                          <DiffLines text={section} />
+                        </Quotable>
+                      ) : <p className="px-3 py-2 text-[11px] text-zinc-400">{t('code.changes.truncated')}</p>}
                     </div>
                   )}
                 </div>

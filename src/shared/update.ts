@@ -35,7 +35,7 @@ export interface UpdateState {
   error?: string;
   /** When the last check finished, ms since epoch */
   checkedAt?: number;
-  /** The user asked to install: the app restarts as soon as the download finishes */
+  /** The user asked to install: restart only if no task is in progress */
   installRequested?: boolean;
 }
 

@@ -3,7 +3,7 @@ import { setMaxListeners } from 'node:events';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
-  ChatAttachment, CodeChangesResult, CodeCheckResult, CreateParliamentInput, DispatchPromptInput, FloorMarker, MemberConfig, MemberVote, ParliamentMessage,
+  TextReference, ChatAttachment, CodeChangesResult, CodeCheckResult, CreateParliamentInput, DispatchPromptInput, MemberConfig, MemberVote, ParliamentMessage,
   ParliamentPhase, ParliamentSession, ParliamentStreamEvent, SessionKind, UpdateParliamentInput,
 } from '../../shared/types';
 import {
@@ -140,6 +140,12 @@ function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 export class ParliamentOrchestrator {
+  private pendingOperations = 0;
+
+  get busy(): boolean {
+    return this.runs.size > 0 || this.pendingOperations > 0;
+  }
+
   private readonly runs = new Map<string, Run>();
   /** Code sessions' change tracking, one per session and workspace */
   private readonly gits = new Map<string, { dir: string; git: WorkspaceGit }>();
@@ -402,7 +408,7 @@ export class ParliamentOrchestrator {
         session.members = session.members.map((m, i) => withModerator(m, i === 0));
       }
       session.topic = effectiveTopic;
-      this.addMessage(session, 'user', content, attachments);
+      this.addUserMessage(session, content, attachments, input.references);
       this.launch(session);
       return structuredClone(session);
     }
@@ -413,7 +419,7 @@ export class ParliamentOrchestrator {
         ?? session.members.find(candidate => candidate.id === session.moderatorId) ?? session.members[0];
       if (!member) throw new Error(t('error.session.membersBeforeRefine'));
       this.validateMembersForRun({ ...session, members: [member] });
-      this.launchDirect(session, member, content, attachments);
+      this.launchDirect(session, member, content, attachments, input.references);
       return structuredClone(session);
     }
 
@@ -434,7 +440,7 @@ export class ParliamentOrchestrator {
         if (session.currentRound >= session.maxRounds) session.maxRounds = session.currentRound + 3;
         else if (session.currentRound > 0) session.currentRound += 1;
       }
-      this.addMessage(session, 'user', content, attachments);
+      this.addUserMessage(session, content, attachments, input.references);
       this.sync(session);
       this.launch(session, preset);
       return structuredClone(session);
@@ -445,7 +451,7 @@ export class ParliamentOrchestrator {
       session.workflowId = newWorkflow;
       this.sync(session);
     }
-    const result = this.applyInterjection(session, content, attachments);
+    const result = this.applyInterjection(session, content, attachments, input.references);
     this.sync(session);
     return result;
   }
@@ -510,22 +516,22 @@ export class ParliamentOrchestrator {
     return this.applyInterjection(session, content, list);
   }
 
-  private applyInterjection(session: ParliamentSession, content: string, list?: ChatAttachment[]): ParliamentSession {
+  private applyInterjection(session: ParliamentSession, content: string, list?: ChatAttachment[], references?: TextReference[]): ParliamentSession {
     const run = this.runs.get(session.id);
     if (terminalPhases.has(session.phase) || run?.abort.signal.aborted) return structuredClone(session);
-    if (session.pendingHumanGate) return this.decideHumanGate(session.id, 'reject', content, list);
+    if (session.pendingHumanGate) return this.decideHumanGate(session.id, 'reject', content, list, references);
     if (run) run.userRevision++;
-    this.addMessage(session, 'user', content, list);
+    this.addUserMessage(session, content, list, references);
     if (run?.pause?.waitingForUser) this.resume(run);
     else if (!run && session.phase === 'paused') this.launch(session);
     return structuredClone(session);
   }
 
-  async resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string): Promise<ParliamentSession> {
-    return this.decideHumanGate(sessionId, decision, feedback?.trim());
+  async resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string, references?: TextReference[]): Promise<ParliamentSession> {
+    return this.decideHumanGate(sessionId, decision, feedback?.trim(), undefined, references);
   }
 
-  private decideHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string, attachments?: ChatAttachment[]): ParliamentSession {
+  private decideHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string, attachments?: ChatAttachment[], references?: TextReference[]): ParliamentSession {
     if (decision !== 'approve' && decision !== 'reject') throw new Error(t('error.humanGate.invalidDecision'));
     const run = this.runs.get(sessionId);
     if (!run?.session.pendingHumanGate || !run.pause || !run.humanDecision || run.abort.signal.aborted) {
@@ -536,7 +542,7 @@ export class ParliamentOrchestrator {
     run.humanDecision = undefined;
     session.pendingHumanGate = null;
     if (feedback || decision === 'reject' || attachments?.length) {
-      this.addMessage(session, 'user', feedback || (attachments?.length ? '' : t('session.defaultRejectFeedback')), attachments);
+      this.addUserMessage(session, feedback || (attachments?.length ? '' : t('session.defaultRejectFeedback')), attachments, references);
       run.userRevision++;
     }
     resolve(decision);
@@ -613,7 +619,7 @@ export class ParliamentOrchestrator {
       run.abort.signal.throwIfAborted();
     }
     (session.code ??= {}).lastCheck = check;
-    const message = this.addMessage(session, 'system', describeCheck(check), undefined, undefined, check);
+    const message = this.addMessage(session, 'system', describeCheck(check), { check });
     await this.refreshCodeContext(session);
     return { passed: check.passed, message };
   }
@@ -636,7 +642,13 @@ export class ParliamentOrchestrator {
     const session = this.requireSession(sessionId);
     if (session.kind !== 'code' || !session.code?.baseline) throw new Error(t('error.code.noBaseline'));
     if (this.runs.has(sessionId) && session.phase !== 'paused') throw new Error(t('error.code.revertWhileRunning'));
-    const count = await this.gitFor(session).revert(session.code.baseline);
+    this.pendingOperations++;
+    let count: number;
+    try {
+      count = await this.gitFor(session).revert(session.code.baseline);
+    } finally {
+      this.pendingOperations--;
+    }
     logger.info('code', `Reverted ${count} file(s) in ${session.workspaceDir} for "${session.title}"`);
     return count;
   }
@@ -691,7 +703,7 @@ export class ParliamentOrchestrator {
     this.sync(session);
   }
 
-  private launchDirect(session: ParliamentSession, member: MemberConfig, content: string, attachments?: ChatAttachment[]): void {
+  private launchDirect(session: ParliamentSession, member: MemberConfig, content: string, attachments?: ChatAttachment[], references?: TextReference[]): void {
     const restore = session.phase;
     const run: Run = {
       session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
@@ -703,7 +715,7 @@ export class ParliamentOrchestrator {
     session.currentNodeLabel = undefined;
     this.setPhase(session, 'direct_reply');
     // Recorded in the direct phase, so the chat can tell follow-up questions apart from the run they followed
-    this.addMessage(session, 'user', content, attachments);
+    this.addUserMessage(session, content, attachments, references);
     this.sync(session);
     const recent = session.messages
       .filter(message => message.senderType !== 'system' && !message.error)
@@ -776,7 +788,7 @@ export class ParliamentOrchestrator {
         this.save(session);
         this.publish(session, { type: 'message_completed', sessionId: session.id, message });
       },
-      floorMemo: (content, floor) => this.addMessage(session, 'system', content, undefined, floor),
+      floorMemo: (content, floor) => this.addMessage(session, 'system', content, { floor }),
       resetContext: members => this.resetAgents(run, members),
       humanGate: node => this.waitForHumanGate(run, node),
       updateDeliverable: (markdown, memberId) => this.updateDeliverable(session, markdown, memberId),
@@ -958,7 +970,12 @@ export class ParliamentOrchestrator {
 
   private async checkLaunch(session: ParliamentSession, cwd = session.workspaceDir, allowConcurrentStart = false): Promise<ParliamentSession> {
     this.validateMembersForRun(session);
-    await this.registry.requireAuthenticated(session.members, cwd);
+    this.pendingOperations++;
+    try {
+      await this.registry.requireAuthenticated(session.members, cwd);
+    } finally {
+      this.pendingOperations--;
+    }
     const current = this.requireSession(session.id);
     if (allowConcurrentStart && this.runs.has(session.id)) return current;
     if (current.phase !== session.phase || current.updatedAt !== session.updatedAt ||
@@ -1272,13 +1289,15 @@ export class ParliamentOrchestrator {
     return structuredClone(session);
   }
 
+  private addUserMessage(session: ParliamentSession, content: string, attachments?: ChatAttachment[], references?: TextReference[]): void {
+    this.addMessage(session, 'user', content, { attachments, references });
+  }
+
   private addMessage(
     session: ParliamentSession,
     senderType: 'system' | 'user',
     content: string,
-    attachments?: ChatAttachment[],
-    floor?: FloorMarker,
-    check?: CodeCheckResult,
+    { attachments, floor, check, references }: Pick<ParliamentMessage, 'attachments' | 'floor' | 'check' | 'references'> = {},
   ): ParliamentMessage {
     const now = Date.now();
     const message: ParliamentMessage = {
@@ -1286,6 +1305,7 @@ export class ParliamentOrchestrator {
       nodeId: session.currentNodeId, nodeLabel: session.currentNodeLabel,
       senderType, senderName: senderType === 'user' ? 'User' : floor?.kind === 'memo' ? t('chat.floor.memo') : 'Parliament', content, thinking: '',
       toolEvents: [], attachments: attachments?.length ? attachments : undefined, streaming: false, createdAt: now, completedAt: now,
+      ...(references?.length ? { references } : {}),
       ...(floor ? { floor } : {}),
       ...(check ? { check } : {}),
     };

@@ -129,7 +129,16 @@ export interface AttachmentStageResult {
   unsupported: string[];
 }
 
+/** DOM text offsets locate the highlight. text preserves the selected line breaks for the agent. */
+export interface TextReference {
+  source: string;
+  start: number;
+  length: number;
+  text: string;
+}
+
 export interface ParliamentMessage {
+  references?: TextReference[];
   nodeId?: string;
   nodeLabel?: string;
   id: string;
@@ -298,6 +307,7 @@ export interface UpdateParliamentInput {
 }
 
 export interface DispatchPromptInput {
+  references?: TextReference[];
   workflowId?: string;
   message: string;
   attachments?: ChatAttachment[];

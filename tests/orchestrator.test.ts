@@ -224,12 +224,15 @@ describe('ParliamentOrchestrator', () => {
     const previous = engine.getSession(session.id);
     events.length = 0;
 
-    await expect(engine.dispatchPrompt(session.id, prompt)).rejects.toMatchObject({ issues: [
+    const attempt = engine.dispatchPrompt(session.id, prompt);
+    expect(engine.busy).toBe(true);
+    await expect(attempt).rejects.toMatchObject({ issues: [
       { harnessId: 'codex', harnessName: 'Scripted', status: 'login-required', memberNames: ['Chair', 'Reviewer A', 'Reviewer B'] },
     ] });
     expect(checkAuth).toHaveBeenCalledTimes(1);
     expect(fixture.calls).toHaveLength(0);
     expect(events).toHaveLength(0);
+    expect(engine.busy).toBe(false);
     expect(store.getSession(session.id)).toEqual(previous);
 
     checkAuth.mockResolvedValue('ready');

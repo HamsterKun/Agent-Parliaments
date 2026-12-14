@@ -26,6 +26,9 @@ function invoke(channel: string, ...args: unknown[]): Promise<any> {
 }
 
 const api: ParliamentsApi = {
+  startupStatistics: enabled => invoke(IPC_CHANNELS.ANALYTICS, enabled),
+  customCaption: process.platform === 'win32',
+  windowAction: action => invoke(IPC_CHANNELS.WINDOW_ACTION, action),
   i18nInit: saved => invoke(IPC_CHANNELS.I18N_INIT, saved),
   setLocale: locale => invoke(IPC_CHANNELS.I18N_SET_LOCALE, locale),
   openLocalePacksDir: () => invoke(IPC_CHANNELS.I18N_OPEN_PACKS_DIR),
@@ -33,8 +36,8 @@ const api: ParliamentsApi = {
   saveWorkflow: input => invoke(IPC_CHANNELS.WORKFLOW_SAVE, input),
   deleteWorkflow: id => invoke(IPC_CHANNELS.WORKFLOW_DELETE, id),
   duplicateWorkflow: (id, name) => invoke(IPC_CHANNELS.WORKFLOW_DUPLICATE, id, name),
-  resolveHumanGate: (id, decision, feedback) =>
-    invoke(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, id, decision, feedback),
+  resolveHumanGate: (id, decision, feedback, references) =>
+    invoke(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, id, decision, feedback, references),
   listHarnesses: () => invoke(IPC_CHANNELS.HARNESS_LIST),
   refreshHarnesses: (harnessId?: HarnessId) =>
     invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),

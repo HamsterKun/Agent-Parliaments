@@ -163,7 +163,7 @@ export function UpdateMenu() {
                 )}
                 <p className="text-[11px] leading-relaxed text-zinc-400">
                   {status === 'downloading' ? t('update.restartWhenDone')
-                    : status === 'downloaded' ? t('update.restartReady')
+                    : status === 'downloaded' ? t(update.installRequested === false ? 'update.deferred' : 'update.restartReady')
                       : t('update.restartNote')}
                 </p>
               </div>
@@ -182,8 +182,8 @@ export function UpdateMenu() {
               </button>
             )}
             {status === 'downloaded' && (
-              <button type="button" onClick={install}
-                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer">
+              <button type="button" onClick={install} disabled={running > 0}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                 <RotateCw size={13} />{t('update.restartNow')}
               </button>
             )}

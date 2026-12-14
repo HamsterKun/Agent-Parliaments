@@ -28,6 +28,7 @@ vi.mock('electron', () => ({
   },
 }));
 
+import { trayHtml } from '../src/main/tray-popup';
 import { AppTray } from '../src/main/tray';
 import { setLocale } from '../src/shared/i18n';
 import type { ParliamentSession } from '../src/shared/types';
@@ -55,6 +56,17 @@ describe('tray', () => {
     return { tray, native: electron.trays[0] };
   };
 
+  it('escapes discussion titles in the popup and only links to fixed actions', () => {
+    const html = trayHtml({
+      show: 'Show', quit: 'Quit', status: 'Running', showWindow, requestQuit: vi.fn(),
+      rows: [{ title: 'R&D <a href="bad">', phase: 'Testing', open: vi.fn() }],
+    });
+    expect(html).toContain('R&amp;D &lt;a href="bad"&gt;');
+    expect(html.match(/<a href="[^"]+"/g)).toEqual([
+      '<a href="https://tray.invalid/show"', '<a href="https://tray.invalid/0"', '<a href="https://tray.invalid/quit"',
+    ]);
+  });
+
   it('lists running discussions in the menu and opens one when picked', () => {
     const { native } = create();
     expect(native.tooltip).toBe('Agent Parliaments · 2 discussions running');
@@ -63,7 +75,7 @@ describe('tray', () => {
     expect(labels).toEqual([
       'Show window', 'separator', 'Discussions running (2)',
       'R&&D plan  ·  Proposals', 'Quick chat  ·  Answering directly',
-      'separator', 'Quit Agent Parliaments',
+      'separator', 'Quit',
     ]);
     native.menu?.items[3].click?.({} as never, undefined, {} as never);
     expect(openSession).toHaveBeenCalledWith('a');
