@@ -7,6 +7,7 @@ import type {
   CustomApiConfig,
   CustomApiModelList,
   CustomApiTestResult,
+  TextReference,
   DispatchPromptInput,
   HarnessId,
   HarnessStatus,
@@ -73,6 +74,8 @@ export const IPC_CHANNELS = {
   UPDATE_INSTALL: 'parliaments:update:install',
   UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
   UPDATE_STATE: 'parliaments:update:state',
+  ANALYTICS: 'parliaments:analytics',
+  WINDOW_ACTION: 'parliaments:window:action',
   APP_OPEN_SESSION: 'parliaments:app:open-session',
   LOG_RENDERER_ERROR: 'parliaments:log:renderer-error',
 } as const;
@@ -86,6 +89,9 @@ export interface I18nInit {
 export type SessionLaunchReply = ParliamentSession | { authIssues: HarnessAuthIssue[] };
 
 export interface ParliamentsApi {
+  startupStatistics(enabled?: boolean): Promise<boolean | null>;
+  customCaption: boolean;
+  windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   i18nInit(saved: string | null): Promise<I18nInit>;
   setLocale(locale: string): Promise<void>;
   openLocalePacksDir(): Promise<void>;
@@ -105,7 +111,7 @@ export interface ParliamentsApi {
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;
   duplicateWorkflow(workflowId: string, newName?: string): Promise<WorkflowPreset>;
-  resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string): Promise<ParliamentSession>;
+  resolveHumanGate(sessionId: string, decision: HumanGateDecision, feedback?: string, references?: TextReference[]): Promise<ParliamentSession>;
   listHarnesses(): Promise<HarnessStatus[]>;
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
   harnessInstallOptions(): Promise<HarnessInstallOptions>;

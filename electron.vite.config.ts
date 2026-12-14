@@ -21,6 +21,7 @@ function woff2Only(): Plugin {
 
 export default defineConfig({
   main: {
+    define: { __ANALYTICS_URL__: JSON.stringify(process.env.AP_ANALYTICS_URL ?? 'default') },
     plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {

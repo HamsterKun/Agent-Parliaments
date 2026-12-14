@@ -12,6 +12,7 @@ import type {
   ChatAttachment,
   CreateParliamentInput,
   CustomApiConfig,
+  TextReference,
   DispatchPromptInput,
   HarnessId,
   HarnessStatus,
@@ -27,6 +28,7 @@ import { attachmentDialogFilters, type AttachmentManager } from '../storage/atta
 import type { WorkflowStore } from '../storage/workflow-store';
 import type { StorageService } from '../storage/storage-report';
 import { RELEASES_URL, type UpdateService } from '../updater';
+import type { startupAnalytics } from '../startup-analytics';
 import type { WhatsNew } from '../whats-new';
 import type { UpdateState } from '../../shared/update';
 
@@ -63,13 +65,22 @@ export function registerIpcHandlers(
   i18n: { init: (saved: string | null) => I18nInit; packsDir: string },
   updates: UpdateService,
   storage: StorageService,
+  analytics: ReturnType<typeof startupAnalytics>,
   whatsNew?: WhatsNew,
 ): void {
+  handle(IPC_CHANNELS.ANALYTICS, (_event, enabled?: boolean) => analytics.preference(enabled));
   handle(IPC_CHANNELS.STORAGE_REPORT, () => storage.report());
   handle(IPC_CHANNELS.STORAGE_CLEAR, (_event, id: unknown) => storage.clear(id));
   handle(IPC_CHANNELS.STORAGE_OPEN, (_event, target: unknown) => storage.open(target));
   ipcMain.on(IPC_CHANNELS.LOG_RENDERER_ERROR, (_event, message: unknown, details: unknown) => {
     logger.error('renderer', String(message).slice(0, 2000), typeof details === 'string' ? details.slice(0, 8000) : undefined);
+  });
+  handle(IPC_CHANNELS.WINDOW_ACTION, (event, action: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return;
+    if (action === 'minimize') win.minimize();
+    if (action === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize();
+    if (action === 'close') win.close();
   });
   handle(IPC_CHANNELS.UPDATE_WHATS_NEW, () => whatsNew?.get() ?? null);
   handle(IPC_CHANNELS.UPDATE_SHOWN, () => whatsNew?.markShown());
@@ -89,9 +100,9 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.WORKFLOW_SAVE, (_event, input: SaveWorkflowInput) => workflowStore.savePreset(input));
   handle(IPC_CHANNELS.WORKFLOW_DELETE, (_event, id: string) => ({ deleted: workflowStore.deletePreset(id) }));
   handle(IPC_CHANNELS.WORKFLOW_DUPLICATE, (_event, id: string, name?: string) => workflowStore.duplicatePreset(id, name));
-  handle(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, (_event, id: string, decision: HumanGateDecision, feedback?: string) => {
+  handle(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, (_event, id: string, decision: HumanGateDecision, feedback?: string, references?: TextReference[]) => {
     installer.assertAvailable();
-    return orchestrator.resolveHumanGate(id, decision, feedback);
+    return orchestrator.resolveHumanGate(id, decision, feedback, references);
   });
 
   handle(IPC_CHANNELS.HARNESS_LIST, async () => {

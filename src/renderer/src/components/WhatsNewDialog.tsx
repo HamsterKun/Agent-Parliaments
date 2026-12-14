@@ -21,6 +21,8 @@ export function WhatsNewDialog() {
 
   useEffect(() => {
     if (!version || !dialog.current) return;
+    // React's autoFocus runs before the dialog is visible. Let showModal focus the heading.
+    dialog.current.querySelector('#whats-new-title')?.setAttribute('autofocus', '');
     dialog.current.showModal();
     void window.parliaments.markWhatsNewShown().catch(() => undefined);
   }, [version]);
@@ -37,7 +39,7 @@ export function WhatsNewDialog() {
         <div className="flex-1">
           <span className="brand-wordmark text-zinc-500">Agent Parliaments</span>
           <div className="flex items-center gap-2">
-            <h2 id="whats-new-title" className="text-base font-semibold">{t('whatsNew.title')}</h2>
+            <h2 id="whats-new-title" tabIndex={-1} className="outline-none text-base font-semibold">{t('whatsNew.title')}</h2>
             <span className="kbd-meta rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600">v{version}</span>
           </div>
         </div>
@@ -59,7 +61,7 @@ export function WhatsNewDialog() {
           className="inline-flex cursor-pointer items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900">
           <ExternalLink size={13} />{t('whatsNew.releases')}
         </button>
-        <button type="button" autoFocus onClick={close}
+        <button type="button" onClick={close}
           className="btn-primary cursor-pointer rounded-xl px-4 py-2 text-xs font-medium">
           {t('whatsNew.done')}
         </button>

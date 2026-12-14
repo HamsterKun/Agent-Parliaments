@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessagesSquare, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessagesSquare, Minus, Square, PanelRight, SlidersHorizontal, X } from 'lucide-react';
 import type { SessionKind } from '@shared/types';
 import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
@@ -9,6 +9,7 @@ import { WhatsNewDialog } from './components/WhatsNewDialog';
 import { UpdateMenu } from './components/UpdateMenu';
 import { StorageMenu } from './components/StorageMenu';
 import { Sidebar } from './components/Sidebar';
+import { ReferenceProvider } from './components/References';
 import { ChatStream } from './components/ChatStream';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { HarnessDrawer } from './components/HarnessDrawer';
@@ -130,8 +131,8 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen flex flex-col bg-[#F4F5F7] text-[#18181B] overflow-hidden">
       <WhatsNewDialog />
-      {/* Unified Frameless Top Bar (Windows titleBarOverlay occupies right ~138px) */}
-      <div className="h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
+      {/* Unified frameless title bar */}
+      <div className="relative h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <div className="flex items-center gap-2">
           <AppLogo className="w-[22px] h-[22px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.08)]" />
           <span className="brand-wordmark text-zinc-900">
@@ -177,6 +178,17 @@ export const App: React.FC = () => {
             </button>
           )}
         </div>
+        {window.parliaments.customCaption && (
+          <div className="app-no-drag absolute inset-y-0 right-0 flex text-zinc-700">
+            {(['minimize', 'maximize', 'close'] as const).map(action => (
+              <button key={action} type="button" aria-label={t(`window.${action}`)}
+                onClick={() => void window.parliaments.windowAction(action)}
+                className={`grid w-[46px] place-items-center ${action === 'close' ? 'hover:bg-red-600 hover:text-white' : 'hover:bg-black/5'}`}>
+                {action === 'minimize' ? <Minus size={14} /> : action === 'maximize' ? <Square size={12} /> : <X size={15} />}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {errorBanner && (
@@ -204,10 +216,10 @@ export const App: React.FC = () => {
           {activeView === 'workflow-editor' ? (
             <WorkflowEditor />
           ) : activeSession ? (
-            <>
-              <ChatStream key={activeSession.id} session={activeSession} />
+            <ReferenceProvider key={activeSession.id} session={activeSession} openPanel={() => setInspectorOpen(true)}>
+              <ChatStream session={activeSession} />
               {inspectorOpen && <ArtifactPanel session={activeSession} />}
-            </>
+            </ReferenceProvider>
           ) : (
             /* Home / New Chamber Start Page — always reachable via the sidebar's "new chamber" item */
             <main

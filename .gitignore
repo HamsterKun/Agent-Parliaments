@@ -7,3 +7,5 @@ release/
 *.tsbuildinfo
 .DS_Store
 .agent-parliaments/
+analytics/data/
+analytics/.env

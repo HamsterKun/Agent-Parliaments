@@ -21,6 +21,7 @@ export interface UpdateServiceOptions {
   packaged: boolean;
   currentVersion: string;
   onState: (state: UpdateState) => void;
+  hasPendingTasks?: () => boolean;
   /** First background check after launch, ms */
   firstCheckDelay?: number;
   /** Background re-check interval, ms */
@@ -33,9 +34,10 @@ export const RELEASES_URL = 'https://github.com/HamsterKun/Agent-Parliaments/rel
 /**
  * Checks GitHub Releases (latest.yml) in the background and, when the user asks, downloads the new
  * installer and restarts into it. Checking is automatic; downloading never starts on its own, and
- * once the user has asked to update, the app restarts as soon as the download completes.
+ * automatic restart is skipped if there is unfinished work.
  */
 export class UpdateService {
+  private restartQueued = false;
   private state: UpdateState;
   private readonly timers: NodeJS.Timeout[] = [];
 
@@ -128,10 +130,20 @@ export class UpdateService {
 
   private restart(): void {
     // Silent install, then relaunch the updated app. Quitting runs the usual cleanup in before-quit.
-    setImmediate(() => this.updater.quitAndInstall(true, true));
+    if (this.restartQueued) return;
+    this.restartQueued = true;
+    setImmediate(() => {
+      if (this.state.status !== 'downloaded' || this.options.hasPendingTasks?.()) {
+        this.restartQueued = false;
+        this.patch({ installRequested: false });
+        return;
+      }
+      this.updater.quitAndInstall(true, true);
+    });
   }
 
   private fail(error: unknown): void {
+    this.restartQueued = false;
     // electron-updater both emits 'error' and rejects the call, so this runs twice per failure.
     // A failed download leaves the release available to retry; a failed check is just an error.
     const downloadFailed = this.state.status === 'downloading' || (this.state.status === 'available' && this.state.error !== undefined);

@@ -46,6 +46,7 @@ import { HarnessLogo } from './HarnessLogo';
 import { CheckBadge } from './CodeChangesView';
 import { FileTypeIcon } from './FileTypeIcon';
 import { DockStack } from './DockStack';
+import { ReferenceTags, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
 import { TerminalOutput } from './TerminalOutput';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
@@ -288,6 +289,7 @@ const MessageRowView: React.FC<{
               ))}
             </div>
           )}
+          {msg.references?.length ? <ReferenceTags items={msg.references} /> : null}
           {msg.content.trim() && <MarkdownView content={msg.content} />}
         </div>
       </div>
@@ -443,6 +445,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const { draft, setDraft } = useReferences();
+  useLayoutEffect(() => {
+    if (draft.length) textareaRef.current?.focus();
+  }, [draft]);
   const dragCounterRef = useRef(0);
   const shouldAutoFollowRef = useRef(true);
   const prevStreamStateRef = useRef({
@@ -686,17 +692,19 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   };
 
   const handleSend = async () => {
-    const trimmed = input.trim();
+    const trimmed = input.trim() || (draft.length ? t('quote.question') : '');
     if ((!trimmed && pendingAttachments.length === 0) || sending || stagingFiles) return;
     shouldAutoFollowRef.current = true;
     setSending(true);
     try {
       await dispatchPrompt(session.id, {
         message: trimmed,
+        references: draft.length ? draft : undefined,
         attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
         acceptanceCriteria: showCriteria ? criteriaDraft : undefined,
       });
       setInput('');
+      setDraft(current => current.filter(item => !draft.includes(item)));
       setPendingAttachments([]);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
@@ -712,9 +720,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     if (!humanGate || sending) return;
     setSending(true);
     try {
-      const feedback = input.trim() || (decision === 'reject' ? t('session.defaultRejectFeedback') : undefined);
-      await resolveHumanGate(session.id, decision, feedback);
+      const feedback = input.trim() || (draft.length ? t('quote.question') : decision === 'reject' ? t('session.defaultRejectFeedback') : undefined);
+      await resolveHumanGate(session.id, decision, feedback, draft.length ? draft : undefined);
       setInput('');
+      setDraft(current => current.filter(item => !draft.includes(item)));
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
     } catch {
       // The store displays the error. Keep the feedback available for retry.
@@ -1174,6 +1183,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           )}
 
+          {draft.length > 0 && (
+            <div className="max-h-24 overflow-y-auto px-4 pt-3 pb-0.5">
+              <ReferenceTags items={draft} remove={index => setDraft(list => list.filter((_, i) => i !== index))} />
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             rows={session.messages.length === 0 ? 3 : 2}
@@ -1288,7 +1302,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 type="button"
                 onClick={() => void handleSend()}
                 disabled={
-                  (!input.trim() && pendingAttachments.length === 0) ||
+                  (!input.trim() && !draft.length && pendingAttachments.length === 0) ||
                   isDirectReply ||
                   sending ||
                   stagingFiles ||

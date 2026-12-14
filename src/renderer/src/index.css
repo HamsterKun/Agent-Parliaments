@@ -374,6 +374,15 @@ input[type="number"]::-webkit-inner-spin-button {
 
 /* ---------- Surfaces & controls ---------- */
 
+::highlight(quote-hover) {
+  text-decoration: underline dashed #b45309 1.5px;
+}
+
+::highlight(quoted) {
+  background-color: rgb(253 224 71 / 55%);
+  color: inherit;
+}
+
 .app-drag {
   -webkit-app-region: drag;
 }

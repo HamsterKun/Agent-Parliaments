@@ -4,6 +4,7 @@ import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, ty
 import type {
   ChatAttachment,
   CreateParliamentInput,
+  TextReference,
   DispatchPromptInput,
   HarnessId,
   HarnessStatus,
@@ -63,7 +64,7 @@ interface ParliamentUIState {
   saveWorkflow: (preset: SaveWorkflowInput) => Promise<WorkflowPreset>;
   duplicateWorkflow: (id: string, newName?: string) => Promise<WorkflowPreset>;
   deleteWorkflow: (id: string) => Promise<void>;
-  resolveHumanGate: (sessionId: string, decision: HumanGateDecision, feedback?: string) => Promise<void>;
+  resolveHumanGate: (sessionId: string, decision: HumanGateDecision, feedback?: string, references?: TextReference[]) => Promise<void>;
   createSession: (input: CreateParliamentInput) => Promise<ParliamentSession>;
   updateSession: (sessionId: string, patch: UpdateParliamentInput) => Promise<ParliamentSession>;
   dispatchPrompt: (sessionId: string, input: DispatchPromptInput) => Promise<ParliamentSession>;
@@ -308,11 +309,11 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     set(state => ({ workflows: state.workflows.filter(workflow => workflow.id !== id) }));
   },
 
-  resolveHumanGate: async (sessionId, decision, feedback) => {
+  resolveHumanGate: async (sessionId, decision, feedback, references) => {
     const previous = get().sessions.find(session => session.id === sessionId);
     set({ errorBanner: null });
     try {
-      const session = await window.parliaments.resolveHumanGate(sessionId, decision, feedback);
+      const session = await window.parliaments.resolveHumanGate(sessionId, decision, feedback, references);
       set(state => applySessionReply(state, previous, session));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });

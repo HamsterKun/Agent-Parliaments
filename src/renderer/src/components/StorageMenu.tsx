@@ -33,6 +33,7 @@ export function StorageMenu() {
   const t = useT();
   const setError = useParliamentStore(state => state.setError);
   const [open, setOpen] = useState(false);
+  const [statistics, setStatistics] = useState<boolean | null>(null);
   const [report, setReport] = useState<StorageReport | null>(null);
   const [busy, setBusy] = useState<StorageItemId | null>(null);
   const [confirming, setConfirming] = useState<StorageItemId | null>(null);
@@ -46,6 +47,7 @@ export function StorageMenu() {
   useEffect(() => {
     if (!open) return;
     refresh();
+    void window.parliaments.startupStatistics().then(setStatistics, () => setStatistics(null));
     const outside = (event: PointerEvent) => {
       if (!menu.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -198,6 +200,17 @@ export function StorageMenu() {
                   );
                 })}
               </ul>
+
+              {statistics !== null && (
+                <label className="flex cursor-pointer items-start gap-2 border-t border-zinc-100 px-2.5 py-2">
+                  <input type="checkbox" checked={statistics} className="mt-0.5 accent-zinc-900"
+                    onChange={event => void window.parliaments.startupStatistics(event.target.checked)
+                      .then(setStatistics, error => setError(String(error)))} />
+                  <span className="text-xs font-medium text-zinc-800">{t('storage.statistics')}
+                    <span className="mt-1 block text-[11px] font-normal leading-relaxed text-zinc-500">{t('storage.statisticsHint')}</span>
+                  </span>
+                </label>
+              )}
 
               {report.sessions.length > 0 && (
                 <div className="mt-1.5 border-t border-zinc-100 pt-1.5">
