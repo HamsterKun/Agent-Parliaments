@@ -1,7 +1,7 @@
 import type { TokenUsage } from './usage';
 import type { WorkflowPreset } from './workflow';
 
-export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'qoder' | 'qodercn' | 'zcode' | 'custom-api';
+export type HarnessId = 'antigravity' | 'codex' | 'claude' | 'deepseek' | 'workbuddy' | 'qoder' | 'qodercn' | 'zcode' | 'kimi' | 'qwen' | 'custom-api';
 
 export interface CustomApiConfig {
   baseUrl: string;

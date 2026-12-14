@@ -11,6 +11,7 @@ import type { HarnessAuthIssue, HarnessAuthResult, InstallableHarnessId } from '
 import type { HarnessAdapter } from './types';
 import { WorkBuddyAdapter } from './workbuddy-adapter';
 import { QODER_EDITIONS, QoderAdapter } from './qoder-adapter';
+import { AcpAdapter } from './acp-adapter';
 import { ZCodeAdapter } from './zcode-adapter';
 
 export class HarnessAuthError extends Error {
@@ -27,7 +28,11 @@ export class HarnessRegistry {
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
   private readonly authChecks = new Map<string, Promise<HarnessAuthResult>>();
 
-  constructor(adapters?: HarnessAdapter[], managed?: (id: InstallableHarnessId) => ManagedHarness | undefined) {
+  constructor(
+    adapters?: HarnessAdapter[],
+    managed?: (id: InstallableHarnessId) => ManagedHarness | undefined,
+    private readonly onStatus?: (statuses: HarnessStatus[]) => void,
+  ) {
     const available = adapters ?? [
       new AntigravityAdapter(() => managed?.('antigravity')),
       new CodexAdapter(() => managed?.('codex')),
@@ -37,9 +42,15 @@ export class HarnessRegistry {
       new QoderAdapter(() => managed?.('qoder'), QODER_EDITIONS.qoder),
       new QoderAdapter(() => managed?.('qodercn'), QODER_EDITIONS.qodercn),
       new ZCodeAdapter(() => managed?.('zcode')),
+      new AcpAdapter('kimi', () => managed?.('kimi')),
+      new AcpAdapter('qwen', () => managed?.('qwen')),
       new CustomApiAdapter(),
     ];
     this.adapters = new Map(available.map(adapter => [adapter.id, adapter]));
+  }
+
+  get checking(): boolean {
+    return this.probes.size > 0 || this.authChecks.size > 0;
   }
 
   listStatuses(): Promise<HarnessStatus[]> {
@@ -112,6 +123,11 @@ export class HarnessRegistry {
     })).then(status => {
       if (status.availability === 'error') logger.warn('engine', `${name} probe failed`, status.error);
       this.statuses.set(id, { status, locale });
+      const known = [...this.adapters.keys()].flatMap(key => {
+        const entry = this.statuses.get(key);
+        return entry ? [entry.status] : [];
+      });
+      this.onStatus?.(known);
       return status;
     }).finally(() => this.probes.delete(id));
     this.probes.set(id, probe);

@@ -273,7 +273,7 @@ export const Sidebar: React.FC = () => {
           >
             <span>{t('sidebar.localEngines')}</span>
             <span className="kbd-meta text-[10.5px] text-zinc-400">
-              {harnesses.length === 0 ? '…' : `${readyCount}/${harnesses.length}`}
+              {harnesses.length === 0 ? '…' : `${readyCount}/${harnessesLoading ? '…' : harnesses.length}`}
             </span>
           </button>
           <button

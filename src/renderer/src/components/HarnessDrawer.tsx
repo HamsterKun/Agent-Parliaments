@@ -1,39 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { CircleAlert, CircleCheck, Download, LoaderCircle, LogIn, RotateCw, X, RefreshCw, Terminal } from 'lucide-react';
+import { CircleAlert, Trash2, Download, LoaderCircle, LogIn, RotateCw, X, RefreshCw, Terminal } from 'lucide-react';
 import { ONE_CLICK_INSTALLABLE, type HarnessInstallOptions, type InstallableHarnessId } from '@shared/harness-install';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { installPercent, isInstallBusy, useInstallStore, type InstallJob } from '../store/useInstallStore';
 import { AVAILABILITY_DOT } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
-import { HarnessInstallDialog } from './HarnessInstallDialog';
+import { HarnessLoginDialog } from './HarnessInstallDialog';
 
 /** Background install shown in place of the card's install/login button */
 const InstallJobView: React.FC<{
   job: InstallJob;
-  canLogin: boolean;
-  onLogin: () => void;
-}> = ({ job, canLogin, onLogin }) => {
+}> = ({ job }) => {
   const t = useT();
   const { start, cancel, dismiss } = useInstallStore();
-
-  if (job.state === 'done') {
-    return (
-      <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 py-1.5">
-        <CircleCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-        <span className="min-w-0 flex-1 text-[11.5px] text-emerald-800">{t('install.installedNote')}</span>
-        {canLogin && (
-          <button type="button" onClick={() => { dismiss(job.id); onLogin(); }}
-            className="btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer">
-            <LogIn className="h-3.5 w-3.5 text-zinc-500" />{t('engines.login')}
-          </button>
-        )}
-        <button type="button" aria-label={t('common.close')} onClick={() => dismiss(job.id)}
-          className="shrink-0 rounded-md p-0.5 text-emerald-500 hover:bg-emerald-100 hover:text-emerald-800 transition-colors cursor-pointer">
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    );
-  }
 
   if (job.state === 'failed') {
     return (
@@ -49,7 +28,7 @@ const InstallJobView: React.FC<{
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
-        <button type="button" onClick={() => start(job.id, job.directory)}
+        <button type="button" onClick={() => start(job.id)}
           className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer">
           <RotateCw className="h-3.5 w-3.5 text-zinc-500" />{t('install.retry')}
         </button>
@@ -94,13 +73,24 @@ export const HarnessDrawer: React.FC = () => {
     refreshHarnesses,
   } = useParliamentStore();
   const t = useT();
-  const jobs = useInstallStore(state => state.jobs);
-  // A finished install remembers its folder in the main process: re-read it for the next one
-  const finishedInstalls = Object.values(jobs).filter(job => job?.state === 'done').length;
-
+  const { jobs, start, dismiss } = useInstallStore();
   const [options, setOptions] = useState<HarnessInstallOptions>();
   const [optionsError, setOptionsError] = useState('');
-  const [dialog, setDialog] = useState<{ id: InstallableHarnessId; name: string; mode: 'install' | 'login' }>();
+  const [removing, setRemoving] = useState<InstallableHarnessId>();
+  const remove = async (id: InstallableHarnessId) => {
+    setRemoving(id);
+    setOptionsError('');
+    try {
+      if (await window.parliaments.uninstallHarness(id)) dismiss(id);
+      setOptions(await window.parliaments.harnessInstallOptions());
+    } catch (error) {
+      setOptionsError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRemoving(undefined);
+    }
+  };
+  const finishedInstalls = Object.values(jobs).filter(job => job?.state === 'done').length;
+  const [dialog, setDialog] = useState<{ id: InstallableHarnessId; name: string }>();
 
   useEffect(() => {
     if (!harnessDrawerOpen) return;
@@ -113,7 +103,7 @@ export const HarnessDrawer: React.FC = () => {
     return () => { current = false; };
   }, [harnessDrawerOpen, finishedInstalls]);
 
-  // Esc closes the drawer (the install/login dialog on top of it handles its own Esc first)
+  // The login dialog handles its own Esc first.
   useEffect(() => {
     if (!harnessDrawerOpen || dialog) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -174,8 +164,8 @@ export const HarnessDrawer: React.FC = () => {
             const canLogin = options?.supported && h.id !== 'custom-api' && h.binaryPath && !embeddedWorkBuddy;
             const installHint = (options || optionsError) && !canInstall && !isConnected ? h.installHint : undefined;
             const job = installId ? jobs[installId] : undefined;
-            // A finished install keeps its "installed, now sign in" note until used or dismissed
-            const showJob = Boolean(job && (isInstallBusy(job) || job.state === 'failed' || job.state === 'done'));
+            const showJob = job && (isInstallBusy(job) || job.state === 'failed');
+            const managed = installId && options?.managed.includes(installId);
             const hasDetails =
               isConnected && (Boolean(h.binaryPath) || Boolean(h.description) || h.models.length > 0);
             const hasWarning = Boolean(h.error || installHint);
@@ -247,21 +237,40 @@ export const HarnessDrawer: React.FC = () => {
                   </div>
                 )}
 
-                {installId && job && showJob ? (
-                  <InstallJobView
-                    job={job}
-                    canLogin={Boolean(canLogin)}
-                    onLogin={() => setDialog({ id: installId, name: h.name, mode: 'login' })}
-                  />
-                ) : installId && (canInstall || canLogin) && (
-                  <button
-                    type="button"
-                    onClick={() => setDialog({ id: installId, name: h.name, mode: canLogin ? 'login' : 'install' })}
-                    className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer"
-                  >
-                    {canLogin ? <LogIn className="h-3.5 w-3.5 text-zinc-500" /> : <Download className="h-3.5 w-3.5 text-zinc-500" />}
-                    {canLogin ? t('engines.login') : t('engines.installCli')}
-                  </button>
+                {job && showJob ? (
+                  <InstallJobView job={job} />
+                ) : installId && (canInstall || canLogin || managed) && (
+                  <>
+                    {job?.state === 'done' && (
+                      <div className="flex items-center gap-2 text-[11.5px] text-emerald-700">
+                        {t('install.installedNote')}
+                        <button type="button" aria-label={t('common.close')} onClick={() => dismiss(installId)} className="cursor-pointer"><X size={12} /></button>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      {(canLogin || canInstall) && (
+                        <button type="button" disabled={!!removing}
+                          title={canInstall && installId === 'zcode' ? t('install.zcodeNote') : undefined}
+                          onClick={() => {
+                            if (!canLogin) return start(installId);
+                            dismiss(installId);
+                            setDialog({ id: installId, name: h.name });
+                          }}
+                          className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                          {canLogin ? <LogIn size={14} /> : <Download size={14} />}
+                          {canLogin ? t('engines.login') : t('engines.installCli')}
+                        </button>
+                      )}
+                      {managed && (
+                        <button type="button" onClick={() => void remove(installId)}
+                          disabled={!!removing || Object.values(jobs).some(isInstallBusy)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-40">
+                          {removing === installId ? <LoaderCircle className="animate-spin" size={14} /> : <Trash2 size={14} />}
+                          {t('common.delete')}
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
 
                 {isConnected && h.models.length > 0 && (
@@ -283,11 +292,9 @@ export const HarnessDrawer: React.FC = () => {
         </div>
       </div>
       {dialog && options && (
-        <HarnessInstallDialog
+        <HarnessLoginDialog
           key={dialog.id}
           engine={dialog}
-          defaultDirectory={options.directory}
-          initialMode={dialog.mode}
           onRefresh={() => refreshHarnesses(dialog.id)}
           onClose={() => setDialog(undefined)}
         />

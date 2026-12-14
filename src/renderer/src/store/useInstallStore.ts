@@ -7,7 +7,7 @@ export { installPercent, isInstallBusy, remoteErrorText, type InstallJob, type I
 /** The app's background CLI install queue: finished installs refresh the engine list */
 export const installQueue = createInstallQueue(
   () => window.parliaments,
-  statuses => useParliamentStore.setState({ harnesses: statuses }),
+  statuses => useParliamentStore.getState().applyHarnessStatuses(statuses),
 );
 
 export function useInstallStore(): InstallQueueState;

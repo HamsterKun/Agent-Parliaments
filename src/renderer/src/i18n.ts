@@ -1,11 +1,10 @@
-import { DEFAULT_UI_LOCALE, getLocale, hasLocale, matchLocale, setLocale } from '@shared/i18n';
+import { getLocale, setLocale } from '@shared/i18n';
 
 const STORAGE_KEY = 'agent-parliaments.locale';
 
 export function storedLocale(): string | null {
   try {
-    const value = localStorage.getItem(STORAGE_KEY);
-    return value && hasLocale(value) ? value : null;
+    return localStorage.getItem(STORAGE_KEY);
   } catch {
     return null;
   }
@@ -24,11 +23,6 @@ export function applyLocale(locale: string): string {
   const applied = setLocale(locale);
   document.documentElement.lang = applied;
   return applied;
-}
-
-/** The user's saved choice, else the best match for the system languages. */
-export function preferredLocale(systemLocales: readonly string[] = []): string {
-  return storedLocale() ?? matchLocale([...systemLocales, ...navigator.languages], DEFAULT_UI_LOCALE);
 }
 
 export function formatClockTime(date: Date): string {

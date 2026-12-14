@@ -37,6 +37,7 @@ export interface StorageLocations {
   store: ParliamentStore;
   attachments: string;
   engines: string;
+  legacyEngines?: string[];
   /** System log (logs/main.log and its rotations): engine errors, crashes, installs, updates */
   logs: string;
   updateCache: string;
@@ -46,7 +47,8 @@ export interface StorageLocations {
 
 /** Measures everything the app keeps on disk, overall and per discussion. */
 export async function buildStorageReport(locations: StorageLocations): Promise<StorageReport> {
-  const { store } = locations;
+  const { store, engines, legacyEngines = [] } = locations;
+  const engineSizes = await Promise.all([engines, ...legacyEngines].map(pathSize));
   const paths = store.paths;
   const webCache = (await Promise.all(locations.webCaches.map(pathSize))).reduce((sum, bytes) => sum + bytes, 0);
   const items: StorageItem[] = [
@@ -55,7 +57,7 @@ export async function buildStorageReport(locations: StorageLocations): Promise<S
     { id: 'systemLogs', bytes: await pathSize(locations.logs), count: await countFiles(locations.logs, '.log'), path: locations.logs },
     { id: 'workspaces', bytes: await pathSize(paths.workspaces), path: paths.workspaces },
     { id: 'attachments', bytes: await pathSize(locations.attachments), path: locations.attachments },
-    { id: 'engines', bytes: await pathSize(locations.engines), path: locations.engines },
+    { id: 'engines', bytes: engineSizes.reduce((a, b) => a + b, 0), path: engines },
     { id: 'updateCache', bytes: await pathSize(locations.updateCache), path: locations.updateCache },
     { id: 'webCache', bytes: webCache, path: locations.webCaches[0] ?? '' },
   ];

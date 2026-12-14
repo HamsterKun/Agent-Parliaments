@@ -26,7 +26,7 @@ function invoke(channel: string, ...args: unknown[]): Promise<any> {
 }
 
 const api: ParliamentsApi = {
-  i18nInit: () => invoke(IPC_CHANNELS.I18N_INIT),
+  i18nInit: saved => invoke(IPC_CHANNELS.I18N_INIT, saved),
   setLocale: locale => invoke(IPC_CHANNELS.I18N_SET_LOCALE, locale),
   openLocalePacksDir: () => invoke(IPC_CHANNELS.I18N_OPEN_PACKS_DIR),
   listWorkflows: () => invoke(IPC_CHANNELS.WORKFLOW_LIST),
@@ -39,9 +39,13 @@ const api: ParliamentsApi = {
   refreshHarnesses: (harnessId?: HarnessId) =>
     invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),
   harnessInstallOptions: () => invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
-  installHarness: (id, directory) => invoke(IPC_CHANNELS.HARNESS_INSTALL, id, directory),
+  migrateEngines: () => invoke(IPC_CHANNELS.ENGINES_MIGRATE),
+  uninstallHarness: id => invoke(IPC_CHANNELS.HARNESS_UNINSTALL, id),
+  installHarness: id => invoke(IPC_CHANNELS.HARNESS_INSTALL, id),
   cancelHarnessInstall: id => invoke(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, id),
   openHarnessLogin: (id, site) => invoke(IPC_CHANNELS.HARNESS_LOGIN, id, site),
+  getWhatsNew: () => invoke(IPC_CHANNELS.UPDATE_WHATS_NEW),
+  markWhatsNewShown: () => invoke(IPC_CHANNELS.UPDATE_SHOWN),
   getUpdateState: () => invoke(IPC_CHANNELS.UPDATE_GET_STATE),
   checkForUpdates: () => invoke(IPC_CHANNELS.UPDATE_CHECK),
   installUpdate: () => invoke(IPC_CHANNELS.UPDATE_INSTALL),

@@ -37,8 +37,8 @@ describe('background CLI install queue', () => {
   });
 
   it('runs installs one at a time, in the order they were asked for', async () => {
-    useInstallStore.getState().start('claude', 'D:\\Engines');
-    useInstallStore.getState().start('codex', 'D:\\Engines');
+    useInstallStore.getState().start('claude');
+    useInstallStore.getState().start('codex');
     expect(useInstallStore.getState().jobs.claude?.state).toBe('running');
     expect(useInstallStore.getState().jobs.codex?.state).toBe('queued');
     expect(fake.api.installHarness).toHaveBeenCalledTimes(1);
@@ -51,12 +51,12 @@ describe('background CLI install queue', () => {
     expect(useInstallStore.getState().jobs.claude?.state).toBe('done');
     expect(installed).toHaveBeenCalledWith([{ id: 'claude' }]);
     expect(useInstallStore.getState().jobs.codex?.state).toBe('running');
-    expect(fake.api.installHarness).toHaveBeenLastCalledWith('codex', 'D:\\Engines');
+    expect(fake.api.installHarness).toHaveBeenLastCalledWith('codex');
   });
 
   it('drops a queued install on cancel without touching the running one', () => {
-    useInstallStore.getState().start('claude', 'D:\\Engines');
-    useInstallStore.getState().start('codex', 'D:\\Engines');
+    useInstallStore.getState().start('claude');
+    useInstallStore.getState().start('codex');
     useInstallStore.getState().cancel('codex');
     expect(useInstallStore.getState().jobs.codex).toBeUndefined();
     expect(useInstallStore.getState().queue).toEqual([]);
@@ -65,26 +65,26 @@ describe('background CLI install queue', () => {
   });
 
   it('clears a cancelled install and keeps a failed one with a readable error to retry', async () => {
-    useInstallStore.getState().start('claude', 'D:\\Engines');
+    useInstallStore.getState().start('claude');
     useInstallStore.getState().cancel('claude');
     expect(useInstallStore.getState().jobs.claude?.state).toBe('cancelling');
     await flush();
     expect(useInstallStore.getState().jobs.claude).toBeUndefined();
 
-    useInstallStore.getState().start('codex', 'D:\\Engines');
+    useInstallStore.getState().start('codex');
     fake.pending.get('codex')?.reject(new Error("Error invoking remote method 'parliaments:harness:install': Error: 下载文件校验失败，请重试。"));
     await flush();
     expect(useInstallStore.getState().jobs.codex).toMatchObject({ state: 'failed', error: '下载文件校验失败，请重试。' });
 
-    useInstallStore.getState().start('codex', 'D:\\Engines');
+    useInstallStore.getState().start('codex');
     expect(useInstallStore.getState().jobs.codex?.state).toBe('running');
     expect(fake.api.installHarness).toHaveBeenCalledTimes(3);
   });
 
   it('ignores a second request for an engine that is already installing', () => {
-    useInstallStore.getState().start('claude', 'D:\\Engines');
-    useInstallStore.getState().start('claude', 'E:\\Other');
+    useInstallStore.getState().start('claude');
+    useInstallStore.getState().start('claude');
     expect(fake.api.installHarness).toHaveBeenCalledTimes(1);
-    expect(useInstallStore.getState().jobs.claude?.directory).toBe('D:\\Engines');
+    expect(useInstallStore.getState().jobs.claude?.state).toBe('running');
   });
 });

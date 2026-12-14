@@ -3,6 +3,8 @@ import type { HarnessId } from '@shared/types';
 import qoderLogo from '../assets/harnesses/qoder.svg';
 import workBuddyLogo from '../assets/harnesses/workbuddy.svg';
 import zcodeLogo from '../assets/harnesses/zcode.svg';
+import kimiCodeLogo from '../assets/harnesses/kimi-code.svg';
+import qwenCodeLogo from '../assets/harnesses/qwen-code.svg';
 
 interface HarnessLogoProps {
   harnessId: HarnessId;
@@ -31,6 +33,8 @@ const BRAND_IMAGES: Partial<Record<HarnessId, string>> = {
   qoder: qoderLogo, // The mark inside the favicon shared by both Qoder sites
   qodercn: qoderLogo,
   zcode: zcodeLogo, // Standalone Z glyph from the ZCode site header
+  kimi: kimiCodeLogo,
+  qwen: qwenCodeLogo,
 };
 
 /** Official OpenAI / Codex hexagonal blossom knot */
@@ -115,6 +119,8 @@ const CONTAINER_STYLE: Record<HarnessId, string> = {
   qoder: 'bg-[#F2FBF4] border-[#CBEBD3] shadow-[0_1px_2px_rgba(22,163,74,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
   qodercn: 'bg-[#FFF5EE] border-[#FBD9C2] shadow-[0_1px_2px_rgba(234,88,12,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
   zcode: 'bg-[#F3F6FF] border-[#D5DEFF] shadow-[0_1px_2px_rgba(47,91,234,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  kimi: 'bg-sky-50 text-sky-800 border-sky-200/80',
+  qwen: 'bg-violet-50 text-violet-800 border-violet-200/80',
   'custom-api': 'bg-teal-50/90 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
 };
 

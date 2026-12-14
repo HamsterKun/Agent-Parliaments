@@ -5,6 +5,7 @@ import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
 import { LanguageMenu } from './components/LanguageMenu';
+import { WhatsNewDialog } from './components/WhatsNewDialog';
 import { UpdateMenu } from './components/UpdateMenu';
 import { StorageMenu } from './components/StorageMenu';
 import { Sidebar } from './components/Sidebar';
@@ -84,14 +85,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const unsubscribe = subscribeStream();
+    const unsubscribeHarnesses = window.parliaments.onHarnessStatus(useParliamentStore.getState().applyHarnessStatuses);
     void loadInitialData();
-    return unsubscribe;
+    return () => {
+      unsubscribeHarnesses();
+      unsubscribe();
+    };
   }, [subscribeStream, loadInitialData]);
-
-  // Engines the app re-checked on its own (after a login window closes)
-  useEffect(() => window.parliaments.onHarnessStatus(harnesses => {
-    useParliamentStore.setState({ harnesses });
-  }), []);
 
   // The tray menu lists running discussions; picking one opens it here
   useEffect(() => window.parliaments.onOpenSession(sessionId => {
@@ -129,6 +129,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#F4F5F7] text-[#18181B] overflow-hidden">
+      <WhatsNewDialog />
       {/* Unified Frameless Top Bar (Windows titleBarOverlay occupies right ~138px) */}
       <div className="h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <div className="flex items-center gap-2">

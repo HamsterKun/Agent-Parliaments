@@ -85,7 +85,7 @@ export function matchLocale(preferences: readonly (string | null | undefined)[],
   const codes = [...packs.keys()];
   for (const raw of preferences) {
     if (!raw) continue;
-    const wanted = raw.toLowerCase();
+    const wanted = raw.trim().replace(/_/g, '-').toLowerCase();
     const exact = codes.find(code => code.toLowerCase() === wanted);
     if (exact) return exact;
     const language = wanted.split('-')[0];

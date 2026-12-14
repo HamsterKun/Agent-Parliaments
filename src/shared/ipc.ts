@@ -55,6 +55,8 @@ export const IPC_CHANNELS = {
   DIALOG_SELECT_DIR: 'parliaments:dialog:select-dir',
   DIALOG_SELECT_FILES: 'parliaments:dialog:select-files',
   DIALOG_SAVE_MARKDOWN: 'parliaments:dialog:save-markdown',
+  ENGINES_MIGRATE: 'parliaments:engines:migrate',
+  HARNESS_UNINSTALL: 'parliaments:harness:uninstall',
   STORAGE_REPORT: 'parliaments:storage:report',
   STORAGE_CLEAR: 'parliaments:storage:clear',
   STORAGE_OPEN: 'parliaments:storage:open',
@@ -64,6 +66,8 @@ export const IPC_CHANNELS = {
   I18N_INIT: 'parliaments:i18n:init',
   I18N_SET_LOCALE: 'parliaments:i18n:set-locale',
   I18N_OPEN_PACKS_DIR: 'parliaments:i18n:open-packs-dir',
+  UPDATE_WHATS_NEW: 'parliaments:update:whats-new',
+  UPDATE_SHOWN: 'parliaments:update:shown',
   UPDATE_GET_STATE: 'parliaments:update:get-state',
   UPDATE_CHECK: 'parliaments:update:check',
   UPDATE_INSTALL: 'parliaments:update:install',
@@ -76,16 +80,17 @@ export const IPC_CHANNELS = {
 export interface I18nInit {
   /** Locale packs found in the user's locales folder (built-in packs are bundled with each process) */
   externalPacks: LocalePack[];
-  /** OS UI languages, most preferred first */
-  systemLocales: string[];
+  locale: string;
 }
 
 export type SessionLaunchReply = ParliamentSession | { authIssues: HarnessAuthIssue[] };
 
 export interface ParliamentsApi {
-  i18nInit(): Promise<I18nInit>;
+  i18nInit(saved: string | null): Promise<I18nInit>;
   setLocale(locale: string): Promise<void>;
   openLocalePacksDir(): Promise<void>;
+  getWhatsNew(): Promise<string | null>;
+  markWhatsNewShown(): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<UpdateState>;
   /** Downloads the available update if needed, then restarts the app into the installer */
@@ -104,7 +109,9 @@ export interface ParliamentsApi {
   listHarnesses(): Promise<HarnessStatus[]>;
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
   harnessInstallOptions(): Promise<HarnessInstallOptions>;
-  installHarness(id: InstallableHarnessId, directory: string): Promise<HarnessStatus[]>;
+  migrateEngines(): Promise<void>;
+  uninstallHarness(id: InstallableHarnessId): Promise<boolean>;
+  installHarness(id: InstallableHarnessId): Promise<HarnessStatus[]>;
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
   openHarnessLogin(id: InstallableHarnessId, site?: string): Promise<void>;
   onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;

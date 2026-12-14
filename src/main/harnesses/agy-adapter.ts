@@ -17,6 +17,7 @@ import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 const installHint = () => t('harness.agy.installHint');
 // An absolute safety cap only: the orchestrator ends turns that finish without saying so or go quiet much sooner.
 const TURN_TIMEOUT = 30 * 60_000;
+const MODEL_LIST_TIMEOUT_MS = 45_000;
 
 function findAgy(): string | undefined {
   const configured = process.env.AGY_BINARY_PATH;
@@ -369,15 +370,21 @@ export class AntigravityAdapter implements HarnessAdapter {
     if (!binaryPath) return { ...base, availability: 'missing', installHint: installHint(), models: [] };
 
     const command = { file: binaryPath, args: [] };
-    const timeout = options?.timeoutMs ?? 15_000;
+    const modelTimeout = options?.timeoutMs ?? MODEL_LIST_TIMEOUT_MS;
     const [versionResult, modelResult] = await Promise.allSettled([
-      runHarnessCommand(command, ['--version'], timeout), runHarnessCommand(command, ['models'], timeout),
+      runHarnessCommand(command, ['--version'], options?.timeoutMs ?? 15_000),
+      runHarnessCommand(command, ['models'], modelTimeout),
     ]);
     const version = versionResult.status === 'fulfilled' ? versionResult.value.trim() : undefined;
     const catalog = modelResult.status === 'fulfilled' ? parseAgyCatalog(modelResult.value) : null;
     const models = catalog?.models ?? [];
     if (!models.length) {
-      const error = modelResult.status === 'rejected' ? String(modelResult.reason) : 'Antigravity returned no model identifiers';
+      let error = 'Antigravity returned no model identifiers';
+      if (modelResult.status === 'rejected') {
+        error = asRecord(modelResult.reason).killed === true
+          ? t('harness.agy.modelsTimeout', { seconds: Math.ceil(modelTimeout / 1_000) })
+          : String(modelResult.reason);
+      }
       return { ...base, version, availability: 'error', error, models: [] };
     }
     this.variantSlugs = catalog!.variantSlugs;
