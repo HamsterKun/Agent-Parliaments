@@ -6,7 +6,6 @@ export type InstallJobState = 'queued' | 'running' | 'cancelling' | 'done' | 'fa
 
 export interface InstallJob {
   id: InstallableHarnessId;
-  directory: string;
   state: InstallJobState;
   progress?: HarnessInstallProgress;
   error?: string;
@@ -16,14 +15,14 @@ export interface InstallQueueState {
   jobs: Partial<Record<InstallableHarnessId, InstallJob>>;
   /** Installs run one at a time (the main process allows one); later requests wait their turn */
   queue: InstallableHarnessId[];
-  start: (id: InstallableHarnessId, directory: string) => void;
+  start: (id: InstallableHarnessId) => void;
   cancel: (id: InstallableHarnessId) => void;
   dismiss: (id: InstallableHarnessId) => void;
 }
 
 /** The slice of the preload API the queue drives (injectable for tests) */
 export interface InstallApi {
-  installHarness(id: InstallableHarnessId, directory: string): Promise<HarnessStatus[]>;
+  installHarness(id: InstallableHarnessId): Promise<HarnessStatus[]>;
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;
   onHarnessInstallProgress(listener: (progress: HarnessInstallProgress) => void): () => void;
 }
@@ -43,7 +42,7 @@ export function installPercent(progress?: HarnessInstallProgress): number | unde
 export const isInstallBusy = (job?: InstallJob) => job?.state === 'queued' || job?.state === 'running' || job?.state === 'cancelling';
 
 /**
- * CLI installs run in the background: the dialog only picks a folder, then the engine card shows the
+ * CLI installs run in the background: the engine card shows the
  * progress and the user keeps working. State lives in a store rather than a component, so closing
  * the engines panel does not lose it.
  */
@@ -76,7 +75,7 @@ export function createInstallQueue(api: () => InstallApi, onInstalled: (statuses
         return;
       }
       patch(id, { state: 'running', progress: undefined, error: undefined });
-      api().installHarness(id, job.directory).then(
+      api().installHarness(id).then(
         statuses => {
           onInstalled(statuses);
           patch(id, { state: 'done', progress: undefined });
@@ -91,11 +90,11 @@ export function createInstallQueue(api: () => InstallApi, onInstalled: (statuses
     return {
       jobs: {},
       queue: [],
-      start: (id, directory) => {
+      start: (id) => {
         listen();
         if (isInstallBusy(get().jobs[id])) return;
         set(state => ({
-          jobs: { ...state.jobs, [id]: { id, directory, state: 'queued' } },
+          jobs: { ...state.jobs, [id]: { id, state: 'queued' } },
           queue: [...state.queue.filter(item => item !== id), id],
         }));
         runNext();

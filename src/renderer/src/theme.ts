@@ -57,6 +57,14 @@ export const HARNESS_VISUAL: Record<HarnessId, HarnessVisual> = {
     dot: 'bg-[#2F5BEA]',
     pill: 'bg-[#F3F6FF] text-[#2948C7] border-[#D5DEFF]',
   },
+  kimi: {
+    label: 'Kimi Code', code: 'KIM', dot: 'bg-sky-500',
+    pill: 'bg-sky-50 text-sky-700 border-sky-200/80',
+  },
+  qwen: {
+    label: 'Qwen Code', code: 'QW', dot: 'bg-violet-500',
+    pill: 'bg-violet-50 text-violet-700 border-violet-200/80',
+  },
   'custom-api': {
     get label() { return t('harness.customApi.name'); },
     code: 'API',

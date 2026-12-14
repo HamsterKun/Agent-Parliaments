@@ -5,6 +5,9 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { LOGIN_SITES, type HarnessInstallOptions, type HarnessInstallProgress, type InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, spawnHarness } from './codex-adapter';
+import { acpCommand, findAcpCommand } from './acp-adapter';
+import { checkRoot, copyEngines, installRoot, managedRoots, removeEngineFolders, type Catalog } from './engine-files';
+import { relocate, updateEnginePath, within, type Moves } from './engine-path';
 import { t } from '../../shared/i18n';
 import {
   AUTH_ARGS, distributionSupported, harnessCommandFor, HarnessDistributions, INSTALLABLE_HARNESSES, LOGIN_HARNESSES,
@@ -30,19 +33,21 @@ function escapePowerShell(value: string): string {
 export class HarnessInstaller {
   private readonly file: string;
   private directory: string;
-  private installations: Partial<Record<InstallableHarnessId, ManagedHarness>> = {};
+  private installations: Catalog = {};
+  private maintenance?: Promise<void>;
   private sharedNodePath?: string;
   private active?: { id: InstallableHarnessId; controller: AbortController; promise: Promise<void> };
   private readonly loginWindows = new Map<InstallableHarnessId, ChildProcess>();
   private readonly distributions: HarnessDistributions;
 
-  constructor(private readonly settingsDir: string, fetchImpl?: DistributionFetch) {
+  constructor(private readonly settingsDir: string, fetchImpl?: DistributionFetch, private readonly updatePath = updateEnginePath) {
     this.file = path.join(settingsDir, 'harness-installations.json');
     this.directory = path.join(settingsDir, 'engines');
     this.distributions = new HarnessDistributions(fetchImpl);
     try {
       const data = asRecord(JSON.parse(readFileSync(this.file, 'utf8')));
-      const directory = firstString(data.directory);
+      // Legacy "directory" was just the last folder selected, possibly a drive root.
+      const directory = firstString(data.enginesDirectory);
       if (directory && path.isAbsolute(directory)) this.directory = directory;
       const saved = asRecord(data.installations);
       for (const id of INSTALLABLE_HARNESSES) {
@@ -64,6 +69,7 @@ export class HarnessInstaller {
     return {
       directory: this.directory,
       supported: distributionSupported(),
+      managed: INSTALLABLE_HARNESSES.filter(id => Boolean(this.managedRoot(id))),
     };
   }
 
@@ -76,15 +82,15 @@ export class HarnessInstaller {
   }
 
   install(
-    id: InstallableHarnessId, directory: string, notify: (progress: HarnessInstallProgress) => void,
+    id: InstallableHarnessId, notify: (progress: HarnessInstallProgress) => void,
   ): Promise<void> {
     validateId(id);
     if (!distributionSupported()) throw new Error(t('install.unsupportedPlatform'));
-    if (typeof directory !== 'string' || !path.isAbsolute(directory.trim())) throw new Error(t('install.absolutePathRequired'));
+    this.assertAvailable();
     if (this.active) throw new Error(t('install.alreadyRunning'));
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)]);
-    const promise = this.installTo(id, path.resolve(directory.trim()), progress => notify({ id, ...progress }), signal)
+    const promise = this.installTo(id, this.directory, progress => notify({ id, ...progress }), signal)
       .finally(() => { this.active = undefined; });
     this.active = { id, controller, promise };
     return promise;
@@ -156,11 +162,92 @@ export class HarnessInstaller {
     await mkdir(this.settingsDir, { recursive: true });
     const stage = `${this.file}.${randomUUID()}.tmp`;
     try {
-      await writeFile(stage, JSON.stringify({ directory, sharedNodePath, installations }, null, 2), { flag: 'wx' });
+      await writeFile(stage, JSON.stringify({ enginesDirectory: directory, sharedNodePath, installations }, null, 2), { flag: 'wx' });
       await rename(stage, this.file);
     } finally {
       await rm(stage, { force: true }).catch(() => {});
     }
+  }
+
+  private managedRoot(id: InstallableHarnessId): string | undefined {
+    const entry = this.installations[id];
+    return entry && existingExecutable(entry.binaryPath) ? installRoot(entry.binaryPath, id) : undefined;
+  }
+
+  legacyFolders(): string[] {
+    return managedRoots(this.installations, this.sharedNodePath).filter(root => !within(this.directory, root));
+  }
+
+  assertAvailable(): void {
+    if (this.maintenance) throw new Error(t('storage.engineBusy'));
+  }
+
+  private exclusive(action: () => Promise<void>): Promise<void> {
+    this.assertAvailable();
+    if (this.active || this.loginWindows.size) throw new Error(t('storage.engineBusy'));
+    this.maintenance = action().finally(() => { this.maintenance = undefined; });
+    return this.maintenance;
+  }
+
+  private async commit(directory: string, entries: Catalog, shared: string | undefined, moves: Moves): Promise<void> {
+    const undo = await this.updatePath(moves, [this.directory, directory]);
+    try {
+      await this.save(directory, entries, shared);
+    } catch (error) {
+      await undo();
+      throw error;
+    }
+    this.directory = directory;
+    this.installations = entries;
+    this.sharedNodePath = shared;
+  }
+
+  migrate(parent: string): Promise<void> {
+    return this.exclusive(async () => {
+      if (!path.isAbsolute(parent)) throw new Error(t('install.absolutePathRequired'));
+      const target = path.resolve(parent, path.basename(parent).toLowerCase() === 'engines' ? '.' : 'engines');
+      const roots = managedRoots(this.installations, this.sharedNodePath);
+      const moves: Moves = new Map();
+      try {
+        await copyEngines(this.directory, target, roots, moves);
+        const entries: Catalog = {};
+        const moveNode = (node?: string) => node ? relocate(node, moves) ?? undefined : undefined;
+        for (const id of INSTALLABLE_HARNESSES) {
+          const entry = this.installations[id];
+          if (entry) entries[id] = { binaryPath: relocate(entry.binaryPath, moves)!, nodePath: moveNode(entry.nodePath) };
+        }
+        await this.commit(target, entries, moveNode(this.sharedNodePath), moves);
+      } catch (error) {
+        await removeEngineFolders(moves.values());
+        throw error;
+      }
+      await removeEngineFolders(moves.keys());
+    });
+  }
+
+  uninstall(id: InstallableHarnessId): Promise<void> {
+    validateId(id);
+    return this.exclusive(async () => {
+      const root = this.managedRoot(id);
+      if (!root) throw new Error(t('install.notInstallable'));
+      await checkRoot(root);
+      const entries = { ...this.installations };
+      delete entries[id];
+      const paths = Object.values(entries).flatMap(entry => [entry.binaryPath, entry.nodePath]);
+      if ([this.sharedNodePath, ...paths].some(file => file && within(root, file))) {
+        throw new Error(t('storage.unsafeEnginePath'));
+      }
+      const staged = path.join(path.dirname(root), '.uninstall-' + randomUUID());
+      await rename(root, staged);
+      try {
+        const shared = usableNode(this.sharedNodePath) ?? this.findLegacyNode() ?? this.sharedNodePath;
+        await this.commit(this.directory, entries, shared, new Map([[root, null]]));
+      } catch (error) {
+        await rename(staged, root);
+        throw error;
+      }
+      await removeEngineFolders([staged]);
+    });
   }
 
   cancel(id: InstallableHarnessId): void {
@@ -173,17 +260,29 @@ export class HarnessInstaller {
    */
   async openLogin(id: InstallableHarnessId, detectedPath?: string, site?: string, onClosed?: () => void): Promise<void> {
     validateLoginId(id);
+    this.assertAvailable();
     const sites = LOGIN_SITES[id];
     if (site !== undefined && !sites?.includes(site)) throw new Error(t('install.notInstallable'));
     if (!distributionSupported()) throw new Error(t('install.loginUnsupported'));
-    const installation = this.get(id) ?? this.detectedCli(detectedPath);
-    if (!installation) throw new Error(t('install.cliNotInstalled'));
+    const installation = this.get(id);
+    const acpCli = !installation && (id === 'kimi' || id === 'qwen') ? findAcpCommand(id) : undefined;
+    const detected = installation ?? (acpCli ? undefined : this.detectedCli(detectedPath));
     if (this.loginWindows.has(id)) throw new Error(t('install.loginAlreadyOpen'));
 
-    const desktop = id === 'deepseek' && /dsh\.cmd$/i.test(installation.binaryPath)
-      ? existingExecutable(path.resolve(path.dirname(installation.binaryPath), '../../../../DeepSeek Harness.exe'))
+    const desktop = detected && id === 'deepseek' && /dsh\.cmd$/i.test(detected.binaryPath)
+      ? existingExecutable(path.resolve(path.dirname(detected.binaryPath), '../../../../DeepSeek Harness.exe'))
       : undefined;
-    const command = desktop ? { file: desktop, args: [] } : harnessCommandFor(installation);
+    let command;
+    if (desktop) {
+      command = { file: desktop, args: [] };
+    } else if (acpCli) {
+      command = acpCli.command;
+    } else if (detected) {
+      command = harnessCommandFor(detected);
+      if (id === 'kimi' || id === 'qwen') command = acpCommand(id, command);
+    } else {
+      throw new Error(t('install.cliNotInstalled'));
+    }
     const loginArgs = desktop ? [] : [...AUTH_ARGS[id], ...(site ? [site] : [])];
     const invoke = [command.file, ...command.args, ...loginArgs].map(escapePowerShell).join(' ');
     const consoleScript = `& ${invoke}\nif ($LASTEXITCODE -ne 0) { Read-Host "Press Enter to close" }`;
@@ -196,6 +295,7 @@ export class HarnessInstaller {
     ].join('\n');
     await mkdir(this.settingsDir, { recursive: true });
     if (this.loginWindows.has(id)) throw new Error(t('install.loginAlreadyOpen'));
+    this.assertAvailable();
     const child = spawnHarness({ file: loginShell(), args: [], env: command.env }, [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
     ], this.settingsDir);
@@ -241,6 +341,6 @@ export class HarnessInstaller {
 
   async dispose(): Promise<void> {
     this.active?.controller.abort(new Error(t('install.appQuitting')));
-    await Promise.allSettled([this.active?.promise, ...[...this.loginWindows.values()].map(killHarnessTree)]);
+    await Promise.allSettled([this.maintenance, this.active?.promise, ...[...this.loginWindows.values()].map(killHarnessTree)]);
   }
 }

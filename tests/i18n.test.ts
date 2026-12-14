@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   availableLocales, getLocale, matchLocale, messagePlaceholders, parseLocalePack, registerLocalePack,
-  setLocale, SOURCE_LOCALE, t, translate, type MessageKey,
+  setLocale, SOURCE_LOCALE, startupLocale, t, translate, type MessageKey,
 } from '../src/shared/i18n';
 import { builtInWorkflowPresets, validateWorkflowPreset, WORKFLOW_NODE_CATALOG } from '../src/shared/workflow';
 import { loadExternalLocalePacks } from '../src/main/i18n/external-packs';
@@ -63,6 +63,16 @@ describe('built-in locale packs', () => {
 });
 
 describe('i18n engine', () => {
+  it('only consults the OS when there is no saved language', () => {
+    const never = (): string[] => { throw new Error('unexpected system language lookup'); };
+    expect(startupLocale('ja', never)).toBe('ja');
+    expect(startupLocale('missing', never)).toBe('en');
+    expect(startupLocale(null, () => ['fr-FR', 'zh_Hans_CN'])).toBe('zh-CN');
+    expect(startupLocale(null, () => ['ja-JP'])).toBe('ja');
+    expect(startupLocale(null, () => ['fr-FR'])).toBe('en');
+    expect(startupLocale(null, () => [])).toBe('en');
+  });
+
   it('interpolates parameters and leaves unknown placeholders alone', () => {
     setLocale('en');
     expect(t('workflow.copyName', { name: 'Plan' })).toBe('Plan (copy)');

@@ -1,0 +1,24 @@
+{
+  "version": "1.5.2",
+  "zh-CN": [
+    "新增 Kimi Code 和 Qwen Code 两款引擎，支持一键安装、登录、流式回复和会话续接。",
+    "应用下载的 CLI 统一放在引擎目录，npm 版引擎复用同一套 Node.js。在「存储」里可迁移目录并同步更新相关 PATH，在「引擎」里可单独卸载 CLI。",
+    "启动和刷新时，引擎检测完成一个就显示一个。Antigravity 的模型列表查询获得更长等待时间，超时也会给出明确提示。",
+    "首次启动时匹配系统语言，没有匹配项时使用英语。应用会记住手动选择的语言。",
+    "升级后首次打开应用时显示本次更新。说明随安装包提供，离线也能查看。"
+  ],
+  "en": [
+    "Kimi Code and Qwen Code are now available as engines, with one-click installation, sign-in, streaming replies, and session resumption.",
+    "App-managed CLIs install into a single engines folder. npm-based engines share one Node.js runtime. Move the folder and update its PATH entries from Storage, or uninstall individual CLIs from Engines.",
+    "Engine statuses appear as their checks finish, both at startup and on refresh. Antigravity has more time to fetch its model list and shows a clear message if the request times out.",
+    "On first launch, the app matches your system language and falls back to English. It remembers any language you choose manually.",
+    "See what changed the first time you open the app after an update. Release notes are bundled with the installer for offline viewing."
+  ],
+  "ja": [
+    "Kimi Code と Qwen Code に対応しました。ワンクリックでインストールでき、ログイン、応答のストリーミング表示、セッションの再開に対応しています。",
+    "アプリからインストールする CLI の保存先をエンジンフォルダーに統一し、npm 版のエンジンは Node.js を共有します。ストレージ画面でフォルダーを移動すると関連する PATH も更新され、エンジン画面から CLI を個別にアンインストールできます。",
+    "起動時や更新時は、確認が終わったエンジンから順に表示します。Antigravity のモデル一覧取得の待ち時間を延長し、タイムアウト時のメッセージを分かりやすくしました。",
+    "初回起動時にシステムの言語に合わせて表示言語を選びます。対応する言語がない場合は英語を使用し、手動で選んだ言語は次回も引き継ぎます。",
+    "アップデート後の初回起動時に更新内容を表示します。更新内容はインストーラーに含まれており、オフラインでも確認できます。"
+  ]
+}

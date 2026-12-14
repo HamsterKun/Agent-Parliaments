@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HarnessDistributions, distributionSupported, npmCliPath, runInstallProcess } from '../src/main/harnesses/harness-distributions';
 import { HarnessInstaller } from '../src/main/harnesses/harness-installer';
+import { remapPath } from '../src/main/harnesses/engine-path';
 import { spawnHarness } from '../src/main/harnesses/codex-adapter';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -54,7 +55,7 @@ describe('managed harness installation', () => {
     vi.clearAllMocks();
     root = await mkdtemp(path.join(tmpdir(), 'parliaments managed engines-'));
     settings = path.join(root, 'app-data');
-    destination = path.join(root, 'custom CLI directory');
+    destination = path.join(settings, 'engines');
     vi.mocked(distributionSupported).mockReturnValue(true);
     vi.mocked(runInstallProcess).mockResolvedValue('1.0.0');
     installer = new HarnessInstaller(settings);
@@ -69,13 +70,14 @@ describe('managed harness installation', () => {
   it('shares one app runtime across all npm engines, different directories and restarts', async () => {
     const installNode = mockNodeDownload();
     mockEngineDownload();
-    const otherDestination = path.join(root, 'other CLI directory');
+    const otherDestination = path.join(root, 'other CLI directory', 'engines');
 
-    await installer.install('workbuddy', destination, vi.fn());
-    const secondInstaller = new HarnessInstaller(settings);
-    await secondInstaller.install('qoder', otherDestination, vi.fn());
-    await secondInstaller.install('qodercn', otherDestination, vi.fn());
-    await secondInstaller.install('deepseek', otherDestination, vi.fn());
+    await installer.install('workbuddy', vi.fn());
+    const secondInstaller = new HarnessInstaller(settings, undefined, async () => async () => {});
+    await secondInstaller.migrate(otherDestination);
+    await secondInstaller.install('qoder', vi.fn());
+    await secondInstaller.install('qodercn', vi.fn());
+    await secondInstaller.install('deepseek', vi.fn());
     const reloaded = new HarnessInstaller(settings);
     const workbuddy = reloaded.get('workbuddy');
     const deepseek = reloaded.get('deepseek');
@@ -83,7 +85,7 @@ describe('managed harness installation', () => {
     for (const id of ['qoder', 'qodercn', 'deepseek'] as const) {
       expect(reloaded.get(id)?.nodePath).toBe(workbuddy?.nodePath);
     }
-    expect(workbuddy?.nodePath).toContain(destination);
+    expect(workbuddy?.nodePath).toContain(otherDestination);
     expect(deepseek?.binaryPath).toContain(otherDestination);
     expect(reloaded.options().directory).toBe(otherDestination);
     const [command, args] = vi.mocked(runInstallProcess).mock.lastCall ?? [];
@@ -92,25 +94,93 @@ describe('managed harness installation', () => {
     expect(args).toEqual(['--version']);
     const childPath = Object.entries(command?.env ?? {}).find(([key]) => key.toLowerCase() === 'path')?.[1];
     expect(childPath?.split(path.delimiter)[0]).toBe(path.dirname(workbuddy!.nodePath!));
-    expect((await readdir(destination)).sort()).toEqual([
-      expect.stringMatching(/^agent-parliaments-node-24-/),
-      expect.stringMatching(/^workbuddy-/),
-    ]);
+    expect(await readdir(destination)).toEqual([]);
     expect((await readdir(otherDestination)).sort()).toEqual([
+      expect.stringMatching(/^agent-parliaments-node-24-/),
       expect.stringMatching(/^deepseek-/),
       expect.stringMatching(/^qoder-/),
       expect.stringMatching(/^qodercn-/),
+      expect.stringMatching(/^workbuddy-/),
     ]);
+  });
+
+  it('collects legacy installs from separate parents without moving unrelated files or rewriting unrelated PATH entries', async () => {
+    const parent = path.join(root, 'legacy CLI');
+    const cli = path.join(parent, 'qodercn-fJd3M5');
+    const runtime = path.join(root, 'legacy node', 'node-24-Z5RjGV');
+    const nodePath = await writeNodeFixture(path.join(runtime, 'node-dist'));
+    const binaryPath = path.join(cli, 'bundle', 'qoderclicn.js');
+    await mkdir(path.dirname(binaryPath), { recursive: true });
+    await writeFile(binaryPath, 'cli', { mode: 0o755 });
+    await writeFile(path.join(parent, 'personal.txt'), 'keep');
+    await mkdir(settings);
+    await writeFile(path.join(settings, 'harness-installations.json'), JSON.stringify({
+      directory: parent, installations: { qodercn: { binaryPath, nodePath } },
+    }));
+    const env = ['%SystemRoot%', cli + '-other', '"' + path.dirname(binaryPath) + '"', path.dirname(nodePath)];
+    let current = env.join(path.delimiter);
+    const legacy = new HarnessInstaller(settings, undefined, async moves => {
+      current = remapPath(current, moves);
+      return async () => {};
+    });
+    expect(legacy.options().directory).toBe(destination);
+    expect(legacy.legacyFolders()).toHaveLength(2);
+    const folder = path.join(root, 'new location');
+    await legacy.migrate(folder);
+    const entry = new HarnessInstaller(settings).get('qodercn')!;
+    expect(entry.binaryPath).toBe(path.join(folder, 'engines', path.basename(cli), 'bundle', 'qoderclicn.js'));
+    expect(current.split(path.delimiter)).toEqual([env[0], env[1], '"' + path.dirname(entry.binaryPath) + '"', path.dirname(entry.nodePath!)]);
+    expect(await readdir(parent)).toEqual(['personal.txt']);
+    expect(legacy.legacyFolders()).toEqual([]);
+    await legacy.uninstall('qodercn');
+    expect(current.split(path.delimiter)).toEqual([env[0], env[1], path.dirname(entry.nodePath!)]);
+    expect(await readFile(entry.nodePath!, 'utf8')).toBe('fixture');
+    expect(new HarnessInstaller(settings).get('qodercn')).toBeUndefined();
+  });
+
+  it('uninstalls only managed files and continues to share Node after restart', async () => {
+    mockNodeDownload();
+    mockEngineDownload();
+    const manager = new HarnessInstaller(settings, undefined, async () => async () => {});
+    await manager.install('workbuddy', vi.fn());
+    await manager.install('qoder', vi.fn());
+    const before = manager.get('qoder');
+    const removed = manager.get('workbuddy')!.binaryPath;
+    await manager.uninstall('workbuddy');
+    await expect(readFile(removed)).rejects.toMatchObject({ code: 'ENOENT' });
+    const after = new HarnessInstaller(settings);
+    expect(after.options().managed).toEqual(['qoder']);
+    expect(after.get('qoder')).toEqual(before);
+    await expect(after.uninstall('claude')).rejects.toThrow();
+  });
+
+  it('rejects collisions, nested locations and concurrent operations and rolls back failed PATH changes', async () => {
+    mockEngineDownload();
+    const manager = new HarnessInstaller(settings, undefined, async () => { throw new Error('PATH error'); });
+    await manager.install('claude', vi.fn());
+    const original = manager.get('claude');
+    const target = path.join(root, 'another', 'engines');
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, 'keep'), 'keep');
+    await expect(manager.migrate(target)).rejects.toThrow();
+    await expect(manager.migrate(path.join(destination, 'nested'))).rejects.toThrow();
+    await rm(path.join(target, 'keep'));
+    const migration = manager.migrate(target);
+    expect(() => manager.install('codex', vi.fn())).toThrow();
+    await expect(migration).rejects.toThrow('PATH error');
+    expect(await readdir(target)).toEqual([]);
+    await expect(manager.uninstall('claude')).rejects.toThrow('PATH error');
+    expect(new HarnessInstaller(settings).get('claude')).toEqual(original);
   });
 
   it('keeps a completed Node download even when the first npm package fails', async () => {
     const installNode = mockNodeDownload();
     mockEngineDownload().mockRejectedValueOnce(new Error('fixture package failed'));
-    await expect(installer.install('workbuddy', destination, vi.fn())).rejects.toThrow('fixture package failed');
+    await expect(installer.install('workbuddy', vi.fn())).rejects.toThrow('fixture package failed');
     expect(installer.get('workbuddy')).toBeUndefined();
 
     const reloaded = new HarnessInstaller(settings);
-    await reloaded.install('qoder', path.join(root, 'qoder directory'), vi.fn());
+    await reloaded.install('qoder', vi.fn());
     expect(installNode).toHaveBeenCalledOnce();
     expect(reloaded.get('qoder')?.nodePath).toContain(destination);
   });
@@ -135,7 +205,7 @@ describe('managed harness installation', () => {
 
     const migrated = new HarnessInstaller(settings);
     expect(migrated.get('workbuddy')).toEqual({ binaryPath: workbuddyBinary, nodePath: qoderNode });
-    await migrated.install('qoder', destination, vi.fn());
+    await migrated.install('qoder', vi.fn());
     expect(installNode).not.toHaveBeenCalled();
     expect(migrated.get('qoder')?.nodePath).toBe(qoderNode);
     expect(JSON.parse(await readFile(metadata, 'utf8')).sharedNodePath).toBe(qoderNode);
@@ -150,10 +220,10 @@ describe('managed harness installation', () => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       }),
     );
-    const attempt = installer.install('claude', destination, vi.fn());
+    const attempt = installer.install('claude', vi.fn());
     const cancelled = expect(attempt).rejects.toThrow('安装已取消');
     await started;
-    expect(() => installer.install('codex', destination, vi.fn())).toThrow('已有一个引擎正在安装');
+    expect(() => installer.install('codex', vi.fn())).toThrow('已有一个引擎正在安装');
     installer.cancel('claude');
     await cancelled;
     expect(await readdir(destination)).toEqual([]);
@@ -164,7 +234,7 @@ describe('managed harness installation', () => {
       await writeFile(binary, 'fixture', { mode: 0o755 });
       return binary;
     });
-    await installer.install('claude', destination, vi.fn());
+    await installer.install('claude', vi.fn());
     expect(installer.get('claude')?.binaryPath).toContain(destination);
   });
 
@@ -195,7 +265,7 @@ describe('managed harness installation', () => {
       }))
       .mockResolvedValueOnce(new Response('corrupt binary'));
     const manager = new HarnessInstaller(settings, fetch);
-    await expect(manager.install('antigravity', destination, vi.fn())).rejects.toThrow('下载文件校验失败');
+    await expect(manager.install('antigravity', vi.fn())).rejects.toThrow('下载文件校验失败');
     expect(runInstallProcess).not.toHaveBeenCalled();
     expect(await readdir(destination)).toEqual([]);
   });
@@ -218,7 +288,7 @@ describe('managed harness installation', () => {
         await writeFile(path.join(dir, 'zcode.exe'), 'fixture', { mode: 0o755 });
       });
     const manager = new HarnessInstaller(settings, fetch);
-    await manager.install('zcode', destination, vi.fn());
+    await manager.install('zcode', vi.fn());
     expect(fetch.mock.calls[1][0]).toBe(
       'https://github.com/HamsterKun/Agent-Parliaments/releases/download/zcode-cli-v4.0.0/zcode-cli-windows-x64.zip',
     );
@@ -230,7 +300,7 @@ describe('managed harness installation', () => {
   it('says so when no ZCode build has been published', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json([{ tag_name: 'v1.5.0', draft: false, assets: [] }]));
     const manager = new HarnessInstaller(settings, fetch);
-    await expect(manager.install('zcode', destination, vi.fn())).rejects.toThrow('还没有可用的 ZCode CLI 构建');
+    await expect(manager.install('zcode', vi.fn())).rejects.toThrow('还没有可用的 ZCode CLI 构建');
     await manager.dispose();
   });
 

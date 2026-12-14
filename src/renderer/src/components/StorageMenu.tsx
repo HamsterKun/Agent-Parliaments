@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FolderOpen, HardDrive, Loader2 } from 'lucide-react';
+import { FolderInput, FolderOpen, HardDrive, Loader2 } from 'lucide-react';
 import { CLEARABLE_STORAGE, formatBytes, type StorageItemId, type StorageReport } from '@shared/storage';
 import type { MessageKey } from '@shared/i18n';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
@@ -65,6 +65,19 @@ export function StorageMenu() {
 
   const openFolder = (target: Parameters<typeof window.parliaments.openStorage>[0]) => {
     window.parliaments.openStorage(target).catch(error => setError(error instanceof Error ? error.message : String(error)));
+  };
+
+  const migrate = async () => {
+    setBusy('engines');
+    setConfirming(null);
+    try {
+      await window.parliaments.migrateEngines();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      refresh();
+      setBusy(null);
+    }
   };
 
   const clear = async (id: StorageItemId) => {
@@ -145,9 +158,19 @@ export function StorageMenu() {
                             <span className="shrink-0 text-[10.5px] text-zinc-400 tabular-nums">{t('storage.count', { count: item.count })}</span>
                           )}
                         </div>
-                        <div className="truncate text-[10.5px] text-zinc-400">{t(ITEM_HINT[item.id])}</div>
+                        <div className="truncate text-[10.5px] text-zinc-400" title={item.path}>
+                          {item.id === 'engines' ? item.path : t(ITEM_HINT[item.id])}
+                        </div>
                       </div>
                       <span className="shrink-0 text-[11.5px] font-medium text-zinc-700 tabular-nums">{formatBytes(item.bytes)}</span>
+                      {item.id === 'engines' && (
+                        <button type="button" disabled={busy !== null} onClick={() => void migrate()}
+                          title={t('storage.chooseEngines')}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-white disabled:opacity-50">
+                          {busy === 'engines' ? <Loader2 size={12} className="animate-spin" /> : <FolderInput size={12} />}
+                          {t('storage.migrate')}
+                        </button>
+                      )}
                       {clearable && (
                         <button
                           type="button"

@@ -9,13 +9,14 @@ import { ParliamentStore } from './storage/store';
 import { WorkflowStore } from './storage/workflow-store';
 import { StorageService } from './storage/storage-report';
 import { autoUpdater } from 'electron-updater';
-import { broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
+import { broadcastHarnessStatus, broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
+import { WhatsNew } from './whats-new';
 import { UpdateService } from './updater';
 import { AppTray } from './tray';
 import { captureProcessOutput, initLogger, logger } from './logger';
 import { IPC_CHANNELS } from '../shared/ipc';
 import { loadExternalLocalePacks } from './i18n/external-packs';
-import { DEFAULT_UI_LOCALE, matchLocale, setLocale } from '../shared/i18n';
+import { DEFAULT_UI_LOCALE, startupLocale, setLocale } from '../shared/i18n';
 
 let mainWindow: BrowserWindow | null = null;
 let registry: HarnessRegistry | null = null;
@@ -164,17 +165,18 @@ app.whenReady().then(() => {
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
-  // Until the renderer reports the user's choice, main-process text follows the OS language
+  // The renderer supplies the saved preference before its first render.
   const packsDir = path.join(app.getPath('userData'), 'locales');
   const externalPacks = loadExternalLocalePacks(packsDir);
-  const systemLocales = app.getPreferredSystemLanguages();
-  setLocale(matchLocale([...systemLocales, app.getLocale()], DEFAULT_UI_LOCALE));
+  setLocale(DEFAULT_UI_LOCALE);
+  // Check for legacy profiles before ParliamentStore creates the sessions directory.
+  const whatsNew = app.isPackaged ? new WhatsNew(dataDir, app.getVersion()) : undefined;
   const store = new ParliamentStore(dataDir);
   const workflowStore = new WorkflowStore(dataDir);
   const attachmentManager = new AttachmentManager(dataDir);
   const harnessInstaller = new HarnessInstaller(app.getPath('userData'), (url, init) => net.fetch(url, init));
   installer = harnessInstaller;
-  registry = new HarnessRegistry(undefined, id => harnessInstaller.get(id));
+  registry = new HarnessRegistry(undefined, id => harnessInstaller.get(id), broadcastHarnessStatus);
   orchestrator = new ParliamentOrchestrator(
     registry,
     store,
@@ -197,7 +199,8 @@ app.whenReady().then(() => {
   const storage = new StorageService({
     store,
     attachments: path.join(dataDir, 'attachments'),
-    engines: path.join(userData, 'engines'),
+    get engines() { return harnessInstaller.options().directory; },
+    get legacyEngines() { return harnessInstaller.legacyFolders(); },
     logs: path.join(userData, 'logs'),
     // electron-updater keeps downloads in <local app data>/<app name>-updater
     updateCache: path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local'), `${app.getName()}-updater`),
@@ -211,9 +214,15 @@ app.whenReady().then(() => {
   });
 
   registerIpcHandlers(registry, orchestrator, attachmentManager, harnessInstaller, workflowStore, {
-    init: () => ({ externalPacks, systemLocales }),
+    init: saved => {
+      const locale = startupLocale(saved, () => {
+        const languages = app.getPreferredSystemLanguages();
+        return languages.length ? languages : [app.getLocale()];
+      });
+      return { externalPacks, locale: setLocale(locale) };
+    },
     packsDir,
-  }, updates, storage);
+  }, updates, storage, whatsNew);
   createMainWindow();
   updates.start();
 

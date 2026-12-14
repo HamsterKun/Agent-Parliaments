@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { availableLocales, registerLocalePack, t, type LocaleMeta } from '@shared/i18n';
+import { DEFAULT_UI_LOCALE, startupLocale, availableLocales, registerLocalePack, t, type LocaleMeta } from '@shared/i18n';
 import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type SaveWorkflowInput, type WorkflowPreset } from '@shared/workflow';
 import type {
   ChatAttachment,
@@ -11,13 +11,14 @@ import type {
   ParliamentStreamEvent,
   UpdateParliamentInput,
 } from '@shared/types';
-import { applyLocale, persistLocale, preferredLocale } from '../i18n';
+import { applyLocale, persistLocale, storedLocale } from '../i18n';
 import { applyDeltaBatch, DeltaBatcher } from '@shared/stream-batch';
 import type { HarnessAuthIssue } from '@shared/harness-install';
 import type { SessionLaunchReply } from '@shared/ipc';
 
 // Module-level singleton guard prevents duplicate IPC listeners under React StrictMode or Vite HMR
 let activeStreamUnsubscribe: (() => void) | null = null;
+let pendingHarnessRequests = 0;
 
 /**
  * Streamed text is applied at most once per frame. While the window is hidden or minimized there are no frames,
@@ -54,6 +55,7 @@ interface ParliamentUIState {
   subscribeStream: () => () => void;
   loadInitialData: () => Promise<void>;
   refreshHarnesses: (harnessId?: HarnessId) => Promise<void>;
+  applyHarnessStatuses: (statuses: HarnessStatus[]) => void;
   selectSession: (sessionId: string) => Promise<void>;
   openHome: () => void;
   openWorkflowEditor: (presetId?: string) => void;
@@ -136,7 +138,7 @@ function launchErrorState(error: unknown): Pick<ParliamentUIState, 'authIssues' 
 
 export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   // Set before the first render (see main.tsx), so the UI never flashes in another language
-  locale: applyLocale(preferredLocale()),
+  locale: DEFAULT_UI_LOCALE,
   locales: availableLocales(),
   harnesses: [],
   harnessesLoading: false,
@@ -151,15 +153,19 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   authIssues: null,
 
   initI18n: async () => {
+    const saved = storedLocale();
+    let requested: string;
     try {
-      const { externalPacks, systemLocales } = await window.parliaments.i18nInit();
-      externalPacks.forEach(pack => registerLocalePack(pack));
-      const locale = applyLocale(preferredLocale(systemLocales));
-      set(state => ({ locale, locales: availableLocales(), workflows: localizeWorkflows(state.workflows) }));
-      await window.parliaments.setLocale(locale);
+      const init = await window.parliaments.i18nInit(saved);
+      init.externalPacks.forEach(pack => registerLocalePack(pack));
+      requested = init.locale;
     } catch {
-      // Older main process or IPC failure: keep the bundled packs and the locale chosen at startup
+      // An IPC failure must not overwrite a preference for an external language pack.
+      requested = startupLocale(saved, () => navigator.languages);
     }
+    const locale = applyLocale(requested);
+    if (!saved) persistLocale(locale);
+    set(state => ({ locale, locales: availableLocales(), workflows: localizeWorkflows(state.workflows) }));
   },
 
   setLocale: (requested) => {
@@ -218,13 +224,23 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     };
   },
 
+  applyHarnessStatuses: (statuses) => set(state => {
+    const previous = new Map(state.harnesses.map(status => [status.id, status]));
+    const updated = statuses.map(status => {
+      const existing = previous.get(status.id);
+      previous.delete(status.id);
+      return existing && existing.checkedAt > status.checkedAt ? existing : status;
+    });
+    return { harnesses: [...updated, ...previous.values()] };
+  }),
+
   loadInitialData: async () => {
-    set({ harnessesLoading: true, errorBanner: null });
+    set({ errorBanner: null });
+    const harnesses = trackHarnessRequest(() => window.parliaments.listHarnesses());
     const previousSessions = get().sessions;
-    await get().initI18n();
     try {
-      const [harnesses] = await Promise.all([
-        window.parliaments.listHarnesses(),
+      await Promise.all([
+        harnesses,
         window.parliaments.listSessions().then(sessions => set(state => {
           const activeIds = new Set(state.sessions.map(session => session.id));
           const deleted = new Set(previousSessions.filter(session => !activeIds.has(session.id)).map(session => session.id));
@@ -234,25 +250,17 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
         })),
         get().loadWorkflows(),
       ]);
-      set({ harnesses, harnessesLoading: false });
     } catch (err) {
-      set({
-        harnessesLoading: false,
-        errorBanner: err instanceof Error ? err.message : String(err),
-      });
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
   refreshHarnesses: async (harnessId) => {
-    set({ harnessesLoading: true, errorBanner: null });
+    set({ errorBanner: null });
     try {
-      const harnesses = await window.parliaments.refreshHarnesses(harnessId);
-      set({ harnesses, harnessesLoading: false });
+      await trackHarnessRequest(() => window.parliaments.refreshHarnesses(harnessId));
     } catch (err) {
-      set({
-        harnessesLoading: false,
-        errorBanner: err instanceof Error ? err.message : String(err),
-      });
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 
@@ -571,6 +579,17 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     });
   },
 }));
+
+async function trackHarnessRequest(request: () => Promise<HarnessStatus[]>): Promise<void> {
+  pendingHarnessRequests += 1;
+  useParliamentStore.setState({ harnessesLoading: true });
+  try {
+    useParliamentStore.getState().applyHarnessStatuses(await request());
+  } finally {
+    pendingHarnessRequests -= 1;
+    useParliamentStore.setState({ harnessesLoading: pendingHarnessRequests > 0 });
+  }
+}
 
 /**
  * Returns the translate function and re-renders the caller when the UI language changes.

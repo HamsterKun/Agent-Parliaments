@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import { useParliamentStore } from './store/useParliamentStore';
 // Bundled typefaces, all SIL Open Font License 1.1 (free for commercial use and redistribution).
 // Code and counters: JetBrains Mono. Body: Source Serif 4 (optical sizes) for English, BIZ UDMincho for Japanese; the Chinese UI pairs Inter
 // for Latin with the system's Microsoft YaHei UI. Wordmark and English brand titles: Kaushan Script; subsets of
@@ -25,8 +26,10 @@ window.addEventListener('unhandledrejection', event => {
   );
 });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+void useParliamentStore.getState().initI18n().then(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+});

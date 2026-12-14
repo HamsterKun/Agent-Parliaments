@@ -3,7 +3,8 @@ import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { logger } from '../logger';
 import { IPC_CHANNELS, type I18nInit, type SessionLaunchReply } from '../../shared/ipc';
-import { setLocale } from '../../shared/i18n';
+import { isSessionRunning } from '../../shared/session-state';
+import { setLocale, t } from '../../shared/i18n';
 import type { HumanGateDecision, SaveWorkflowInput } from '../../shared/workflow';
 import type { InstallableHarnessId } from '../../shared/harness-install';
 import type {
@@ -26,6 +27,7 @@ import { attachmentDialogFilters, type AttachmentManager } from '../storage/atta
 import type { WorkflowStore } from '../storage/workflow-store';
 import type { StorageService } from '../storage/storage-report';
 import { RELEASES_URL, type UpdateService } from '../updater';
+import type { WhatsNew } from '../whats-new';
 import type { UpdateState } from '../../shared/update';
 
 async function launchReply(operation: Promise<ParliamentSession>): Promise<SessionLaunchReply> {
@@ -58,9 +60,10 @@ export function registerIpcHandlers(
   attachments: AttachmentManager,
   installer: HarnessInstaller,
   workflowStore: WorkflowStore,
-  i18n: { init: () => I18nInit; packsDir: string },
+  i18n: { init: (saved: string | null) => I18nInit; packsDir: string },
   updates: UpdateService,
   storage: StorageService,
+  whatsNew?: WhatsNew,
 ): void {
   handle(IPC_CHANNELS.STORAGE_REPORT, () => storage.report());
   handle(IPC_CHANNELS.STORAGE_CLEAR, (_event, id: unknown) => storage.clear(id));
@@ -68,11 +71,13 @@ export function registerIpcHandlers(
   ipcMain.on(IPC_CHANNELS.LOG_RENDERER_ERROR, (_event, message: unknown, details: unknown) => {
     logger.error('renderer', String(message).slice(0, 2000), typeof details === 'string' ? details.slice(0, 8000) : undefined);
   });
+  handle(IPC_CHANNELS.UPDATE_WHATS_NEW, () => whatsNew?.get() ?? null);
+  handle(IPC_CHANNELS.UPDATE_SHOWN, () => whatsNew?.markShown());
   handle(IPC_CHANNELS.UPDATE_GET_STATE, () => updates.getState());
   handle(IPC_CHANNELS.UPDATE_CHECK, () => updates.check());
   handle(IPC_CHANNELS.UPDATE_INSTALL, () => updates.install());
   handle(IPC_CHANNELS.UPDATE_OPEN_RELEASES, () => shell.openExternal(RELEASES_URL));
-  handle(IPC_CHANNELS.I18N_INIT, () => i18n.init());
+  handle(IPC_CHANNELS.I18N_INIT, (_event, saved: unknown) => i18n.init(typeof saved === 'string' ? saved : null));
   handle(IPC_CHANNELS.I18N_SET_LOCALE, (_event, locale: string) => {
     if (typeof locale === 'string') setLocale(locale);
   });
@@ -84,31 +89,75 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.WORKFLOW_SAVE, (_event, input: SaveWorkflowInput) => workflowStore.savePreset(input));
   handle(IPC_CHANNELS.WORKFLOW_DELETE, (_event, id: string) => ({ deleted: workflowStore.deletePreset(id) }));
   handle(IPC_CHANNELS.WORKFLOW_DUPLICATE, (_event, id: string, name?: string) => workflowStore.duplicatePreset(id, name));
-  handle(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, (_event, id: string, decision: HumanGateDecision, feedback?: string) =>
-    orchestrator.resolveHumanGate(id, decision, feedback));
+  handle(IPC_CHANNELS.SESSION_RESOLVE_HUMAN_GATE, (_event, id: string, decision: HumanGateDecision, feedback?: string) => {
+    installer.assertAvailable();
+    return orchestrator.resolveHumanGate(id, decision, feedback);
+  });
 
   handle(IPC_CHANNELS.HARNESS_LIST, async () => {
+    installer.assertAvailable();
     return registry.listStatuses();
   });
 
   handle(IPC_CHANNELS.HARNESS_REFRESH, async (_event, harnessId?: HarnessId) => {
+    installer.assertAvailable();
     return registry.refresh(harnessId);
   });
 
+  function requireIdle() {
+    installer.assertAvailable();
+    if (registry.checking || orchestrator.listSessions().some(isSessionRunning)) throw new Error(t('storage.engineBusy'));
+  }
+
+  handle(IPC_CHANNELS.ENGINES_MIGRATE, async event => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return;
+    const result = await dialog.showOpenDialog(win, {
+      title: t('storage.chooseEngines'), properties: ['openDirectory', 'createDirectory'],
+      defaultPath: path.dirname(installer.options().directory),
+    });
+    if (result.canceled || !result.filePaths[0]) return;
+    requireIdle();
+    try {
+      await installer.migrate(result.filePaths[0]);
+    } finally {
+      void registry.refresh();
+    }
+  });
+  handle(IPC_CHANNELS.HARNESS_UNINSTALL, async (event, id: InstallableHarnessId) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || !installer.options().managed.includes(id)) return false;
+    const result = await dialog.showMessageBox(win, {
+      type: 'warning', message: t('install.removeTitle', { name: registry.getAdapter(id).name }),
+      detail: t('install.removeDetail'), buttons: [t('common.cancel'), t('common.delete')],
+      defaultId: 0, cancelId: 0,
+    });
+    if (result.response !== 1) return false;
+    requireIdle();
+    try {
+      await installer.uninstall(id);
+    } finally {
+      await registry.refresh(id);
+    }
+    return true;
+  });
+
   handle(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS, () => installer.options());
-  handle(IPC_CHANNELS.HARNESS_INSTALL, async (event, id: InstallableHarnessId, directory: string) => {
-    await installer.install(id, directory, progress => {
+  handle(IPC_CHANNELS.HARNESS_INSTALL, async (event, id: InstallableHarnessId) => {
+    await installer.install(id, progress => {
       if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, progress);
     });
+    installer.assertAvailable();
     return registry.refresh(id);
   });
   handle(IPC_CHANNELS.HARNESS_CANCEL_INSTALL, (_event, id: InstallableHarnessId) => installer.cancel(id));
   handle(IPC_CHANNELS.HARNESS_LOGIN, async (_event, id: InstallableHarnessId, site?: string) => {
+    installer.assertAvailable();
     const binaryPath = installer.get(id)?.binaryPath ?? (await registry.getStatus(id)).binaryPath;
     // Once the login window closes, check the engine again: a fresh sign-in can change what it offers (Qoder lists
     // its models only when signed in), and the user should not have to press refresh for it
     await installer.openLogin(id, binaryPath, site, () => {
-      registry.refresh(id).then(broadcastHarnessStatus, error => logger.warn('ipc', `Re-checking ${id} after login failed`, error));
+      void registry.refresh(id).catch(error => logger.warn('ipc', `Re-checking ${id} after login failed`, error));
     });
   });
 
@@ -128,12 +177,14 @@ export function registerIpcHandlers(
   });
 
   handle(IPC_CHANNELS.SESSION_CREATE, async (_event, input: CreateParliamentInput) => {
+    installer.assertAvailable();
     return launchReply(orchestrator.createSession(input));
   });
 
   handle(
     IPC_CHANNELS.SESSION_UPDATE,
     async (_event, sessionId: string, patch: UpdateParliamentInput) => {
+      installer.assertAvailable();
       return orchestrator.updateSession(sessionId, patch);
     },
   );
@@ -141,11 +192,13 @@ export function registerIpcHandlers(
   handle(
     IPC_CHANNELS.SESSION_DISPATCH_PROMPT,
     async (_event, sessionId: string, input: DispatchPromptInput) => {
+      installer.assertAvailable();
       return launchReply(orchestrator.dispatchPrompt(sessionId, input));
     },
   );
 
   handle(IPC_CHANNELS.SESSION_START, async (_event, sessionId: string) => {
+    installer.assertAvailable();
     return launchReply(orchestrator.startSession(sessionId));
   });
 
@@ -154,6 +207,7 @@ export function registerIpcHandlers(
   });
 
   handle(IPC_CHANNELS.SESSION_RESUME, async (_event, sessionId: string) => {
+    installer.assertAvailable();
     return launchReply(orchestrator.resumeSession(sessionId));
   });
 
@@ -167,11 +221,13 @@ export function registerIpcHandlers(
   handle(
     IPC_CHANNELS.SESSION_INTERJECT,
     async (_event, sessionId: string, message: string, fileList?: ChatAttachment[]) => {
+      installer.assertAvailable();
       return launchReply(orchestrator.interjectSession(sessionId, message, fileList));
     },
   );
 
   handle(IPC_CHANNELS.SESSION_FORCE_FINALIZE, async (_event, sessionId: string) => {
+    installer.assertAvailable();
     return orchestrator.forceFinalizeSession(sessionId);
   });
 

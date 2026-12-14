@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
@@ -31,6 +31,8 @@ export const AUTH_ARGS: Record<InstallableHarnessId, string[]> = {
   qoder: ['login'],
   qodercn: ['login'],
   zcode: ['login'],
+  kimi: [],
+  qwen: [],
 };
 
 const AGY_RELEASES = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app';
@@ -54,7 +56,23 @@ const ZCODE_RELEASES = 'https://api.github.com/repos/HamsterKun/Agent-Parliament
 const ZCODE_DOWNLOADS = 'https://github.com/HamsterKun/Agent-Parliaments/releases/download';
 const ZCODE_TAG = /^zcode-cli-v\d+\.\d+\.\d+$/;
 const ZCODE_ASSET = 'zcode-cli-windows-x64.zip';
+export const ACP_PACKAGES = { kimi: '@moonshot-ai/kimi-code', qwen: '@qwen-code/qwen-code' } as const;
+
+export function acpNpmEntry(packageDir: string, id: keyof typeof ACP_PACKAGES): string | undefined {
+  try {
+    const manifest = asRecord(JSON.parse(readFileSync(path.join(packageDir, 'package.json'), 'utf8')));
+    if (manifest.name !== ACP_PACKAGES[id]) return undefined;
+    const bin = firstString(asRecord(manifest.bin)[id]);
+    if (!bin) return undefined;
+    const relative = path.relative(packageDir, path.resolve(packageDir, bin));
+    if (relative && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) return path.join(packageDir, relative);
+  } catch {
+    return undefined;
+  }
+}
+
 const NPM_PACKAGES = {
+  ...ACP_PACKAGES,
   deepseek: '@deepseek-ai/dsh', workbuddy: '@tencent-ai/codebuddy-code', qoder: '@qoder-ai/qodercli', qodercn: '@qodercn-ai/qoderclicn',
 } as const;
 const anyVersion = /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i;
@@ -290,6 +308,11 @@ export class HarnessDistributions {
       ], signal, dir);
       await rm(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       const packageDir = path.join(dir, 'node_modules', packageName);
+      if (id === 'kimi' || id === 'qwen') {
+        const entry = acpNpmEntry(packageDir, id);
+        if (!entry) throw new Error(t('harness.acp.entryMissing', { name: packageName }));
+        return entry;
+      }
       // Qoder: run the CLI bundle directly; its `qoder` dispatcher would open the IDE for a path-like first argument
       if (id === 'qoder') return path.join(packageDir, 'bundle', 'qodercli.js');
       if (id === 'qodercn') return path.join(packageDir, 'bundle', 'qoderclicn.js');

@@ -62,6 +62,15 @@ describe('Antigravity adapter', () => {
     });
   }
 
+  it('explains when the model list times out after Antigravity is detected', async () => {
+    vi.mocked(runHarnessCommand)
+      .mockResolvedValueOnce('1.5.29')
+      .mockRejectedValueOnce(Object.assign(new Error('Fetching available models...'), { killed: true }));
+    await expect(adapter.probe()).resolves.toMatchObject({
+      version: '1.5.29', availability: 'error', error: expect.stringContaining('45'), models: [],
+    });
+  });
+
   it('distinguishes a signed-out CLI from an unavailable auth check', async () => {
     const run = vi.mocked(runHarnessCommand);
     run.mockRejectedValueOnce(Object.assign(new Error(), { code: 1, stdout: 'Not signed in.' }));
@@ -121,7 +130,9 @@ describe('Antigravity adapter', () => {
       version: 'agy 1.5.25',
       models: [{ id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', efforts: ['low', 'xhigh'] }],
     });
-    expect(vi.mocked(runHarnessCommand).mock.calls.map(([, args]) => args)).toEqual([['--version'], ['models']]);
+    expect(vi.mocked(runHarnessCommand).mock.calls.map(([, args, timeout]) => [args, timeout])).toEqual([
+      [['--version'], 15_000], [['models'], 45_000],
+    ]);
     const handle = await adapter.createSession({
       sessionKey: 's', memberId: 'm', memberName: 'Antigravity', modelId: 'gemini-4-neon', effort: 'xhigh',
       cwd: process.cwd(), sandbox: 'read-only', systemInstructions: '',
