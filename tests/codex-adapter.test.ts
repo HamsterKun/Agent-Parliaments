@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildCodexSandboxPolicy, CodexAdapter, codexSandboxArgs, parseCodexModels } from '../src/main/harnesses/codex-adapter';
+import { buildCodexSandboxPolicy, cmdShimCommand, CodexAdapter, codexSandboxArgs, decodeConsoleOutput, launchSpec, quoteWindowsArg, runHarnessCommand, parseCodexModels } from '../src/main/harnesses/codex-adapter';
 
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -254,5 +254,41 @@ describe('codexSandboxArgs', () => {
   it('changes nothing for other failures, or when the fallback fails too', async () => {
     expect(await codexSandboxArgs('codex.exe', 'win32', async () => ({ ran: false, output: 'spawn ENOENT' }))).toEqual([]);
     expect(await codexSandboxArgs('codex.exe', 'win32', async () => logonDenied)).toEqual([]);
+  });
+});
+
+describe('Windows launchers', () => {
+  it('quotes arguments the way Node does', () => {
+    expect(quoteWindowsArg('')).toBe('""');
+    expect(quoteWindowsArg('--help')).toBe('--help');
+    expect(quoteWindowsArg('C:\\Program Files\\x.cmd')).toBe('"C:\\Program Files\\x.cmd"');
+    expect(quoteWindowsArg('say "hi"')).toBe('"say \\"hi\\""');
+    expect(quoteWindowsArg('C:\\a b\\')).toBe('"C:\\a b\\\\"');
+  });
+
+  it('wraps a .cmd launcher line in one more pair of quotes for cmd /s', () => {
+    const launch = launchSpec(cmdShimCommand('C:\\Programs\\DeepSeek Harness\\dsh.cmd'), ['--patch', 'C:\\Users\\John Doe\\p.yml', '-']);
+    expect(launch.verbatim).toBe(true);
+    expect(launch.args).toEqual(['/d', '/s', '/c', '""C:\\Programs\\DeepSeek Harness\\dsh.cmd" --patch "C:\\Users\\John Doe\\p.yml" -"']);
+    expect(launchSpec({ file: 'node', args: ['a.js'] }, ['b'])).toEqual({ file: 'node', args: ['a.js', 'b'], verbatim: false });
+  });
+
+  it.runIf(process.platform === 'win32')('runs a .cmd launcher whose path and arguments contain spaces', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'parliament shim '));
+    try {
+      mkdirSync(path.join(dir, 'Deep Seek'));
+      const launcher = path.join(dir, 'Deep Seek', 'dsh.cmd');
+      writeFileSync(launcher, '@echo off\r\necho [%~1] [%~2]\r\n');
+      await expect(runHarnessCommand(cmdShimCommand(launcher), ['--help', 'two words'], 10_000)).resolves.toBe('[--help] [two words]\r\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads output that is not UTF-8 in the Windows console code page', async () => {
+    const gbk = Buffer.from([0xb2, 0xbb, 0xca, 0xc7, 0xc4, 0xda, 0xb2, 0xbf, 0xc3, 0xfc, 0xc1, 0xee]);
+    await expect(decodeConsoleOutput(gbk, 'win32', async () => 'gbk')).resolves.toBe('不是内部命令');
+    await expect(decodeConsoleOutput(Buffer.from('正常 UTF-8'), 'win32', async () => 'gbk')).resolves.toBe('正常 UTF-8');
+    await expect(decodeConsoleOutput(gbk, 'linux', async () => 'gbk')).resolves.toContain('\uFFFD');
   });
 });

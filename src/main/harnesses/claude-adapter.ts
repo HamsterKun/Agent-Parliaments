@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { HarnessStatus, ModelInfo } from '../../shared/types';
-import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
+import { asRecord, cmdShimCommand, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { StreamJsonSession } from './stream-json-session';
 import { t } from '../../shared/i18n';
 import type { ManagedHarnessLookup } from './harness-distributions';
@@ -58,7 +58,7 @@ export function claudeCommand(binaryPath: string): HarnessCommand {
     return { file: process.execPath, args: [binaryPath] };
   }
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(binaryPath)) {
-    return { file: 'cmd.exe', args: ['/d', '/s', '/c', binaryPath] };
+    return cmdShimCommand(binaryPath);
   }
   return { file: binaryPath, args: [] };
 }
