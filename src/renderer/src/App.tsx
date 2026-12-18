@@ -257,7 +257,7 @@ export const App: React.FC = () => {
                   <DockReward harnessId="codex" />
                   <DockReward harnessId="claude" />
                   <DockReward harnessId="deepseek" />
-                  <DockReward harnessId="zcode" />
+                  <DockReward harnessId="grok" />
                 </DockStack>
                 </div>
 

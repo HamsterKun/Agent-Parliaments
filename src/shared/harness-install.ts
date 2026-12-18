@@ -7,7 +7,7 @@ export type InstallableHarnessId = Exclude<HarnessId, 'custom-api'>;
  * build of the official source that this app's releases carry (scripts/build-zcode-cli.mjs).
  */
 export const ONE_CLICK_INSTALLABLE: readonly InstallableHarnessId[] = [
-  'antigravity', 'codex', 'claude', 'deepseek', 'workbuddy', 'qoder', 'qodercn', 'zcode', 'kimi', 'qwen',
+  'antigravity', 'codex', 'claude', 'deepseek', 'workbuddy', 'qoder', 'qodercn', 'zcode', 'kimi', 'qwen', 'grok',
 ];
 
 /**

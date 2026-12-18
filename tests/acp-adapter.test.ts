@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { AcpSession } from '../src/main/harnesses/acp-adapter';
+import { AcpSession, availableModels } from '../src/main/harnesses/acp-adapter';
 import type { HarnessSessionConfig } from '../src/main/harnesses/types';
 
 const fixture = `
@@ -58,4 +58,72 @@ it.each(['kimi', 'qwen'] as const)('streams %s responses after restoring a read-
     await session.dispose();
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+const grokFixture = `
+const { createInterface } = require('node:readline');
+const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
+const options = (model, effort) => [
+  { id: 'model', category: 'model', currentValue: model, options: [{ value: 'grok-4.6', name: 'Grok 4.6' }, { value: 'grok-code', name: 'Grok Code' }] },
+  { id: 'reasoning_effort', category: 'thought_level', currentValue: effort,
+    options: ['minimal', 'low', 'medium', 'high', 'xhigh'].map(value => ({ value, name: value })) },
+];
+const calls = [];
+let prompt;
+createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params, result } = JSON.parse(line);
+  const reply = result => send({ id, result });
+  if (method) calls.push(method === 'session/set_config_option' ? params.configId + '=' + params.value
+    : method === 'session/set_mode' ? 'mode=' + params.modeId : method);
+  if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });
+  if (method === 'session/new') reply({ sessionId: 'grok-1', configOptions: options('grok-4.6', 'medium'),
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }, { id: 'ask' }] } });
+  if (method === 'session/set_mode') reply({});
+  if (method === 'session/set_config_option') reply({ configOptions: options(params.configId === 'model' ? params.value : 'grok-code', params.value) });
+  if (method === 'session/prompt') {
+    prompt = { id, params };
+    send({ id: 'permission', method: 'session/request_permission', params: {
+      sessionId: params.sessionId, toolCall: { kind: 'edit', locations: [{ path: 'file.txt' }] },
+      options: [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'reject' }]
+    }});
+  }
+  if (id === 'permission') {
+    send({ method: 'session/update', params: { sessionId: 'grok-1', update: { sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: [result.outcome.optionId, ...calls].join('|') } } } });
+    send({ id: prompt.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`;
+
+it.each([
+  ['read-only', 'reject'],
+  ['workspace-write', 'allow'],
+] as const)('runs Grok in its default mode with the chosen model and effort (%s seat)', async (sandbox, answer) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'ap-grok-test-'));
+  const entry = path.join(cwd, 'fixture.cjs');
+  await writeFile(entry, grokFixture);
+  const config: HarnessSessionConfig = {
+    sessionKey: 'test', memberId: 'member', memberName: 'Member', modelId: 'grok-code',
+    effort: 'high', cwd, sandbox, systemInstructions: 'Role prompt',
+  };
+  const session = new AcpSession('grok', { file: process.execPath, args: [entry] }, config, () => {});
+  try {
+    const turn = await session.sendTurn('Hello');
+    expect(turn.text).toBe(`${answer}|initialize|session/new|mode=default|model=grok-code|reasoning_effort=high|session/prompt`);
+    expect(session.resumeId).toBe('grok-1');
+  } finally {
+    await session.dispose();
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+it('offers the efforts an ACP agent lists for its models', () => {
+  const models = availableModels({ configOptions: [
+    { id: 'model', category: 'model', options: [{ value: 'grok-4.6', name: 'Grok 4.6' }] },
+    { id: 'reasoning_effort', category: 'thought_level', currentValue: 'high',
+      options: ['minimal', 'low', 'medium', 'high', 'xhigh'].map(value => ({ value, name: value })) },
+  ] });
+  expect(models.map(model => model.id)).toEqual(['default', 'grok-4.6']);
+  expect(models[1]).toMatchObject({ displayName: 'Grok 4.6', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' });
+  expect(availableModels({})[0]).toMatchObject({ efforts: ['medium'], defaultEffort: 'medium' });
 });

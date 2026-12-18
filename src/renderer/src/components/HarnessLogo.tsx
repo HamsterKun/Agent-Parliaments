@@ -5,6 +5,7 @@ import workBuddyLogo from '../assets/harnesses/workbuddy.svg';
 import zcodeLogo from '../assets/harnesses/zcode.svg';
 import kimiCodeLogo from '../assets/harnesses/kimi-code.svg';
 import qwenCodeLogo from '../assets/harnesses/qwen-code.svg';
+import grokLogo from '../assets/harnesses/grok.svg';
 
 interface HarnessLogoProps {
   harnessId: HarnessId;
@@ -35,6 +36,7 @@ const BRAND_IMAGES: Partial<Record<HarnessId, string>> = {
   zcode: zcodeLogo, // Standalone Z glyph from the ZCode site header
   kimi: kimiCodeLogo,
   qwen: qwenCodeLogo,
+  grok: grokLogo, // The glyph from grok.com's favicon
 };
 
 /** Official OpenAI / Codex hexagonal blossom knot */
@@ -121,6 +123,7 @@ const CONTAINER_STYLE: Record<HarnessId, string> = {
   zcode: 'bg-[#F3F6FF] border-[#D5DEFF] shadow-[0_1px_2px_rgba(47,91,234,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
   kimi: 'bg-sky-50 text-sky-800 border-sky-200/80',
   qwen: 'bg-violet-50 text-violet-800 border-violet-200/80',
+  grok: 'bg-white border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]',
   'custom-api': 'bg-teal-50/90 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
 };
 

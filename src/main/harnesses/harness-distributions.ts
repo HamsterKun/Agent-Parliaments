@@ -4,6 +4,7 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createBrotliDecompress } from 'node:zlib';
 import { ONE_CLICK_INSTALLABLE, type HarnessInstallProgress, type InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, firstString, killHarnessTree, spawnHarness, type HarnessCommand } from './codex-adapter';
 import { t } from '../../shared/i18n';
@@ -33,6 +34,7 @@ export const AUTH_ARGS: Record<InstallableHarnessId, string[]> = {
   zcode: ['login'],
   kimi: [],
   qwen: [],
+  grok: ['login'],
 };
 
 const AGY_RELEASES = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app';
@@ -57,11 +59,18 @@ const ZCODE_DOWNLOADS = 'https://github.com/HamsterKun/Agent-Parliaments/release
 const ZCODE_TAG = /^zcode-cli-v\d+\.\d+\.\d+$/;
 const ZCODE_ASSET = 'zcode-cli-windows-x64.zip';
 export const ACP_PACKAGES = { kimi: '@moonshot-ai/kimi-code', qwen: '@qwen-code/qwen-code' } as const;
+/**
+ * Grok Build ships as a native binary: the app installs it from the per-platform npm package. Its main package is
+ * only a Node launcher, which a global `npm i -g @xai-official/grok` puts behind a grok.cmd shim.
+ */
+export const GROK_PACKAGE = '@xai-official/grok';
+const ACP_LAUNCHERS = { ...ACP_PACKAGES, grok: GROK_PACKAGE } as const;
+export type AcpHarnessId = keyof typeof ACP_LAUNCHERS;
 
-export function acpNpmEntry(packageDir: string, id: keyof typeof ACP_PACKAGES): string | undefined {
+export function acpNpmEntry(packageDir: string, id: AcpHarnessId): string | undefined {
   try {
     const manifest = asRecord(JSON.parse(readFileSync(path.join(packageDir, 'package.json'), 'utf8')));
-    if (manifest.name !== ACP_PACKAGES[id]) return undefined;
+    if (manifest.name !== ACP_LAUNCHERS[id]) return undefined;
     const bin = firstString(asRecord(manifest.bin)[id]);
     if (!bin) return undefined;
     const relative = path.relative(packageDir, path.resolve(packageDir, bin));
@@ -331,6 +340,8 @@ export class HarnessDistributions {
       return file;
     }
 
+    if (id === 'grok') return this.installGrok(dir, update, signal);
+
     if (id === 'zcode') {
       // One x64 build: Windows on Arm runs it under emulation
       const releases = JSON.parse(await this.metadata(ZCODE_RELEASES, signal));
@@ -375,6 +386,31 @@ export class HarnessDistributions {
     );
     await this.extract(archive, dir, update, signal);
     return this.findWindowsExecutable(dir, /^codex(?:-(?:aarch64|x86_64)-pc-windows-msvc)?\.exe$/i, 'Codex');
+  }
+
+  /**
+   * grok.exe from @xai-official/grok-win32-<arch> at the version the launcher package is on (the platform package's
+   * own "latest" tag is not kept in step). The binary ships brotli-compressed to fit npm's size limit.
+   */
+  private async installGrok(dir: string, update: InstallUpdate, signal: AbortSignal): Promise<string> {
+    const registry = await this.npmRegistry(GROK_PACKAGE, signal);
+    const launcher = asRecord(JSON.parse(await this.metadata(`${registry}/${GROK_PACKAGE.replace('/', '%2F')}/latest`, signal)));
+    const version = firstString(launcher.version);
+    if (!version || !anyVersion.test(version)) throw new Error(t('install.invalidManifestVersion', { name: 'Grok' }));
+    const pkg = `${GROK_PACKAGE}-win32-${process.arch}`;
+    const manifest = asRecord(JSON.parse(await this.metadata(`${registry}/${pkg.replace('/', '%2F')}/${version}`, signal)));
+    if (manifest.name !== pkg || manifest.version !== version) throw new Error(t('install.invalidManifestVersion', { name: 'Grok' }));
+    const integrity = firstString(asRecord(manifest.dist).integrity)?.match(/^sha512-([A-Za-z0-9+/=]+)$/)?.[1];
+    const digest = integrity ? Buffer.from(integrity, 'base64').toString('hex') : undefined;
+    const name = `grok-win32-${process.arch}-${version}.tgz`;
+    const archive = path.join(dir, name);
+    await this.download(`${registry}/${pkg}/-/${name}`, archive, digest, 'sha512', t('install.downloading', { name: 'Grok' }), update, signal);
+    await this.extract(archive, dir, update, signal);
+    const compressed = path.join(dir, 'package', 'bin', 'grok.exe.br');
+    const binary = path.join(dir, 'grok.exe');
+    await pipeline(createReadStream(compressed), createBrotliDecompress(), createWriteStream(binary, { flags: 'wx' }), { signal });
+    await rm(compressed);
+    return binary;
   }
 
   private async findWindowsExecutable(dir: string, pattern: RegExp, label: string): Promise<string> {

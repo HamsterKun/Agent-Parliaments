@@ -65,6 +65,10 @@ export const HARNESS_VISUAL: Record<HarnessId, HarnessVisual> = {
     label: 'Qwen Code', code: 'QW', dot: 'bg-violet-500',
     pill: 'bg-violet-50 text-violet-700 border-violet-200/80',
   },
+  grok: {
+    label: 'Grok Build', code: 'GRK', dot: 'bg-zinc-900',
+    pill: 'bg-zinc-100 text-zinc-900 border-zinc-300/80',
+  },
   'custom-api': {
     get label() { return t('harness.customApi.name'); },
     code: 'API',

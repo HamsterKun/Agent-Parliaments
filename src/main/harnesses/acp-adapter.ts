@@ -3,21 +3,59 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { t } from '../../shared/i18n';
-import type { ChatAttachment, HarnessStatus, ModelInfo, ToolActivity } from '../../shared/types';
+import type { ChatAttachment, EffortLevel, HarnessStatus, ModelInfo, ToolActivity } from '../../shared/types';
 import type { HarnessAuthResult } from '../../shared/harness-install';
 import { readTokenUsage } from '../../shared/usage';
 import { AcpConnection, AcpError } from './acp-connection';
 import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { within } from './engine-path';
-import { ACP_PACKAGES, acpNpmEntry, harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
+import { ACP_PACKAGES, acpNpmEntry, GROK_PACKAGE, harnessCommandFor, type AcpHarnessId, type ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
-type AcpId = keyof typeof ACP_PACKAGES;
+type AcpId = AcpHarnessId;
 type RecordValue = Record<string, unknown>;
-const ACP_ARGS = { kimi: ['acp'], qwen: ['--acp'] };
+const ACP_ARGS: Record<AcpId, string[]> = { kimi: ['acp'], qwen: ['--acp'], grok: ['agent', 'stdio'] };
+/**
+ * Session modes to ask for, preferred first. Grok's are default (agent), plan and ask, and its plan and ask modes
+ * turn tools off; its default mode asks before any edit or non-read-only command, so the permission answers below
+ * keep a read-only seat read-only.
+ */
+const MODE_IDS: Record<AcpId, Record<HarnessSessionConfig['sandbox'], string[]>> = {
+  kimi: { 'read-only': ['plan'], 'workspace-write': ['manual', 'default'] },
+  qwen: { 'read-only': ['plan'], 'workspace-write': ['manual', 'default'] },
+  grok: { 'read-only': ['default'], 'workspace-write': ['default'] },
+};
+const NAMES: Record<AcpId, { name: string; shortName: string }> = {
+  kimi: { name: 'Kimi Code', shortName: 'Kimi' },
+  qwen: { name: 'Qwen Code', shortName: 'Qwen' },
+  grok: { name: 'Grok Build', shortName: 'Grok' },
+};
+const INSTALL_PACKAGES: Record<AcpId, string> = { ...ACP_PACKAGES, grok: GROK_PACKAGE };
+const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh'];
 const SESSION_OPTIONS = { mcpServers: [] };
 const array = (value: unknown): RecordValue[] => Array.isArray(value) ? value.map(asRecord) : [];
-const model = (id: string, displayName: string): ModelInfo => ({ id, displayName, efforts: ['medium'], defaultEffort: 'medium' });
+
+export function isAcpHarness(id: string): id is AcpId {
+  return Object.hasOwn(ACP_ARGS, id);
+}
+
+function configOption(options: unknown, id: string, category: string): RecordValue | undefined {
+  return array(options).find(option => option.id === id || option.category === category);
+}
+
+const flatOptions = (option?: RecordValue): RecordValue[] =>
+  array(option?.options).flatMap(item => item.options ? array(item.options) : [item]);
+
+/** Reasoning efforts the agent offers through ACP's thought_level option (Grok's reasoning_effort) */
+function effortsOf(options: unknown): { efforts: EffortLevel[]; defaultEffort: EffortLevel } {
+  const option = configOption(options, 'reasoning_effort', 'thought_level');
+  const offered = new Set(flatOptions(option).map(item => firstString(item.value)));
+  const efforts = EFFORTS.filter(effort => offered.has(effort));
+  if (!efforts.length) return { efforts: ['medium'], defaultEffort: 'medium' };
+  const current = firstString(option?.currentValue) as EffortLevel | undefined;
+  const defaultEffort = current && efforts.includes(current) ? current : efforts.includes('medium') ? 'medium' : efforts[0];
+  return { efforts, defaultEffort };
+}
 
 export function acpCommand(id: AcpId, command: HarnessCommand): HarnessCommand {
   const env = command.env ?? process.env;
@@ -42,9 +80,15 @@ function qwenStandalone(shim: string): HarnessCommand | undefined {
   if (runtime && entry) return harnessCommandFor({ binaryPath: entry, nodePath: runtime });
 }
 
+/** Where Grok's installer and npm launcher keep grok.exe: $GROK_HOME\bin, else ~\.grok\bin */
+function grokHomeBinary(): string | undefined {
+  const home = process.env.GROK_HOME?.trim() || path.join(homedir(), '.grok');
+  return existingExecutable(path.join(home, 'bin', process.platform === 'win32' ? 'grok.exe' : 'grok'));
+}
+
 export function findAcpCommand(id: AcpId): { binaryPath: string; command: HarnessCommand } | undefined {
   const home = homedir();
-  const binaryPath = findOnPath(id, true) ??
+  const binaryPath = (id === 'grok' ? findOnPath(id) ?? grokHomeBinary() : undefined) ?? findOnPath(id, true) ??
     existingExecutable(path.join(home, '.local', 'bin', process.platform === 'win32' ? id + '.exe' : id)) ??
     (process.platform === 'win32' && process.env.APPDATA
       ? existingExecutable(path.join(process.env.APPDATA, 'npm', id + '.cmd')) : undefined) ??
@@ -58,7 +102,7 @@ export function findAcpCommand(id: AcpId): { binaryPath: string; command: Harnes
   // Resolve npm's Windows launcher to its real JavaScript entry to keep stdio and process cancellation direct.
   const dir = path.dirname(binaryPath);
   const candidates = [path.join(dir, 'node_modules'), path.dirname(dir)];
-  const entry = candidates.map(root => acpNpmEntry(path.join(root, ACP_PACKAGES[id]), id)).find(Boolean);
+  const entry = candidates.map(root => acpNpmEntry(path.join(root, INSTALL_PACKAGES[id]), id)).find(Boolean);
   const nodePath = existingExecutable(path.join(dir, 'node.exe')) ?? findOnPath('node');
   if (entry && nodePath && existingExecutable(entry)) {
     return { binaryPath, command: acpCommand(id, harnessCommandFor({ binaryPath: entry, nodePath })) };
@@ -66,9 +110,10 @@ export function findAcpCommand(id: AcpId): { binaryPath: string; command: Harnes
   return undefined;
 }
 
-function availableModels(session: RecordValue): ModelInfo[] {
-  const config = array(session.configOptions).find(option => option.category === 'model' || option.id === 'model');
-  const options = array(config?.options).flatMap(item => item.options ? array(item.options) : [item]);
+export function availableModels(session: RecordValue): ModelInfo[] {
+  const options = flatOptions(configOption(session.configOptions, 'model', 'model'));
+  const efforts = effortsOf(session.configOptions);
+  const model = (id: string, displayName: string): ModelInfo => ({ id, displayName, ...efforts });
   const models = (options.length ? options : array(asRecord(session.models).availableModels)).flatMap(item => {
     const id = firstString(item.value, item.modelId);
     return id ? [model(id, firstString(item.name) ?? id)] : [];
@@ -195,18 +240,25 @@ export class AcpSession implements HarnessAgentSession {
     const sessionId = this.sessionId;
     if (!sessionId) throw new Error(t('harness.acp.sessionMissing'));
     const modes = array(asRecord(session.modes).availableModes);
-    const modeIds = this.config.sandbox === 'read-only' ? ['plan'] : ['manual', 'default'];
+    const modeIds = MODE_IDS[this.harnessId][this.config.sandbox];
     const modeId = modeIds.find(id => modes.some(mode => mode.id === id));
     if (!modeId) throw new Error(t('harness.acp.modeMissing', { mode: modeIds[0] }));
     await connection.request('session/set_mode', { sessionId, modeId }, startup);
 
+    let options = session.configOptions;
     if (this.modelId !== 'default') {
-      const option = array(session.configOptions).find(item => item.category === 'model' || item.id === 'model');
+      const option = configOption(options, 'model', 'model');
       if (option) {
-        await connection.request('session/set_config_option', { sessionId, configId: option.id, value: this.modelId }, startup);
+        const updated = await connection.request('session/set_config_option', { sessionId, configId: option.id, value: this.modelId }, startup);
+        if (Array.isArray(updated.configOptions)) options = updated.configOptions;
       } else {
         await connection.request('session/set_model', { sessionId, modelId: this.modelId }, startup);
       }
+    }
+    // Only where the agent offers this effort for the chosen model: the rest have no effort to set
+    const effort = configOption(options, 'reasoning_effort', 'thought_level');
+    if (effort && firstString(effort.currentValue) !== this.effort && flatOptions(effort).some(item => item.value === this.effort)) {
+      await connection.request('session/set_config_option', { sessionId, configId: effort.id, value: this.effort }, startup);
     }
     return connection;
   }
@@ -272,8 +324,7 @@ export class AcpAdapter implements HarnessAdapter {
   private readonly sessions = new Set<AcpSession>();
 
   constructor(readonly id: AcpId, private readonly managed: ManagedHarnessLookup) {
-    this.shortName = id === 'kimi' ? 'Kimi' : 'Qwen';
-    this.name = this.shortName + ' Code';
+    ({ name: this.name, shortName: this.shortName } = NAMES[id]);
   }
 
   private findCli() {
@@ -298,11 +349,11 @@ export class AcpAdapter implements HarnessAdapter {
 
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {
     const base = { id: this.id, name: this.name, shortName: this.shortName, checkedAt: Date.now() };
-    const installHint = t('harness.acp.installHint', { package: ACP_PACKAGES[this.id] });
+    const installHint = t('harness.acp.installHint', { package: INSTALL_PACKAGES[this.id] });
     const cli = this.findCli();
     if (!cli) return { ...base, models: [], availability: 'missing', installHint };
     const timeout = options?.timeoutMs ?? 15_000;
-    const description = t(this.id === 'kimi' ? 'install.loginInstructions.kimi' : 'install.loginInstructions.qwen');
+    const description = t(`install.loginInstructions.${this.id}` as const);
     try {
       const version = (await runHarnessCommand(cli.command, ['--version'], timeout)).trim().split(/\r?\n/)[0];
       let config: RecordValue = {};
