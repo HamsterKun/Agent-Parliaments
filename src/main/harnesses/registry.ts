@@ -38,13 +38,13 @@ export class HarnessRegistry {
       new CodexAdapter(() => managed?.('codex')),
       new ClaudeAdapter(() => managed?.('claude')),
       new DeepSeekAdapter(() => managed?.('deepseek')),
+      new AcpAdapter('grok', () => managed?.('grok')),
       new WorkBuddyAdapter(() => managed?.('workbuddy')),
       new QoderAdapter(() => managed?.('qoder'), QODER_EDITIONS.qoder),
       new QoderAdapter(() => managed?.('qodercn'), QODER_EDITIONS.qodercn),
       new ZCodeAdapter(() => managed?.('zcode')),
       new AcpAdapter('kimi', () => managed?.('kimi')),
       new AcpAdapter('qwen', () => managed?.('qwen')),
-      new AcpAdapter('grok', () => managed?.('grok')),
       new CustomApiAdapter(),
     ];
     this.adapters = new Map(available.map(adapter => [adapter.id, adapter]));

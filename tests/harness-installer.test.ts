@@ -327,6 +327,48 @@ describe('managed harness installation', () => {
     await manager.dispose();
   });
 
+  it.each([
+    ['takes the package from the mirror', true],
+    ['falls back to npm when the mirror lacks that version', false],
+  ])("reads Grok's version from npm even when its mirror answers first, then %s", async (_, mirrorHasIt) => {
+    const tarball = 'grok platform package';
+    const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
+    const pkg = `@xai-official/grok-win32-${process.arch}`;
+    const npm = 'https://registry.npmjs.org';
+    const mirror = 'https://registry.npmmirror.com';
+    const fetch = vi.fn(async (url: string) => {
+      // The mirror answers the probe first, but npm's answer is held back until after it
+      if (url === `${npm}/@xai-official%2Fgrok/latest`) {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return Response.json({ name: '@xai-official/grok', version: '1.0.112' });
+      }
+      // A stale copy, as npmmirror has served: no platform package exists for it
+      if (url === `${mirror}/@xai-official%2Fgrok/latest`) return Response.json({ name: '@xai-official/grok', version: '0.1.4' });
+      for (const base of [npm, mirror]) {
+        if (base === mirror && !mirrorHasIt) continue;
+        if (url === `${base}/${pkg.replace('/', '%2F')}/1.0.112`) return Response.json({ name: pkg, version: '1.0.112', dist: { integrity } });
+        if (url === `${base}/${pkg}/-/grok-win32-${process.arch}-1.0.112.tgz`) return new Response(tarball);
+      }
+      return new Response('not found', { status: 404 });
+    });
+    // curl, the fallback after a failed request, finds nothing either
+    vi.spyOn(HarnessDistributions.prototype as unknown as { curl: () => Promise<string> }, 'curl')
+      .mockRejectedValue(new Error('curl: (22) The requested URL returned error: 404'));
+    vi.spyOn(HarnessDistributions.prototype as unknown as { extract: (archive: string, dir: string) => Promise<void> }, 'extract')
+      .mockImplementation(async (archive, dir) => {
+        await rm(archive);
+        await mkdir(path.join(dir, 'package', 'bin'), { recursive: true });
+        await writeFile(path.join(dir, 'package', 'bin', 'grok.exe.br'), brotliCompressSync('grok binary'));
+      });
+    const manager = new HarnessInstaller(settings, fetch);
+    await manager.install('grok', vi.fn());
+    expect(await readFile(manager.get('grok')!.binaryPath, 'utf8')).toBe('grok binary');
+    const tarballFrom = fetch.mock.calls.map(([url]) => url).find(url => url.endsWith('.tgz'));
+    expect(tarballFrom?.startsWith(mirrorHasIt ? mirror : npm)).toBe(true);
+    expect(fetch.mock.calls.some(([url]) => url.includes('0.1.4'))).toBe(false);
+    await manager.dispose();
+  });
+
   it('says so when no ZCode build has been published', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json([{ tag_name: 'v1.5.0', draft: false, assets: [] }]));
     const manager = new HarnessInstaller(settings, fetch);
