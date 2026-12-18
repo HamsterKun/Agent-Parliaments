@@ -393,13 +393,38 @@ export class HarnessDistributions {
    * own "latest" tag is not kept in step). The binary ships brotli-compressed to fit npm's size limit.
    */
   private async installGrok(dir: string, update: InstallUpdate, signal: AbortSignal): Promise<string> {
-    const registry = await this.npmRegistry(GROK_PACKAGE, signal);
-    const launcher = asRecord(JSON.parse(await this.metadata(`${registry}/${GROK_PACKAGE.replace('/', '%2F')}/latest`, signal)));
-    const version = firstString(launcher.version);
+    const encoded = (name: string) => name.replace('/', '%2F');
+    // The version comes from npm itself: npmmirror's copy of the launcher has been seen with a stale "latest" (0.1.4)
+    // that no platform package exists for. The mirror is asked only when npm cannot be reached at all.
+    let version: string | undefined;
+    for (const base of [NPM_REGISTRY, NPM_MIRROR]) {
+      try {
+        version = firstString(asRecord(JSON.parse(await this.metadata(`${base}/${encoded(GROK_PACKAGE)}/latest`, signal))).version);
+        break;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (base === NPM_MIRROR) throw error;
+      }
+    }
     if (!version || !anyVersion.test(version)) throw new Error(t('install.invalidManifestVersion', { name: 'Grok' }));
+    // The platform package from whichever registry answered first, else the other one (a mirror may lag behind)
     const pkg = `${GROK_PACKAGE}-win32-${process.arch}`;
-    const manifest = asRecord(JSON.parse(await this.metadata(`${registry}/${pkg.replace('/', '%2F')}/${version}`, signal)));
-    if (manifest.name !== pkg || manifest.version !== version) throw new Error(t('install.invalidManifestVersion', { name: 'Grok' }));
+    const fastest = await this.npmRegistry(GROK_PACKAGE, signal);
+    let registry: string | undefined;
+    let manifest: Record<string, unknown> = {};
+    for (const base of fastest === NPM_MIRROR ? [NPM_MIRROR, NPM_REGISTRY] : [NPM_REGISTRY, NPM_MIRROR]) {
+      try {
+        manifest = asRecord(JSON.parse(await this.metadata(`${base}/${encoded(pkg)}/${version}`, signal)));
+        registry = base;
+        break;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (base !== fastest) throw error;
+      }
+    }
+    if (!registry || manifest.name !== pkg || manifest.version !== version) {
+      throw new Error(t('install.invalidManifestVersion', { name: 'Grok' }));
+    }
     const integrity = firstString(asRecord(manifest.dist).integrity)?.match(/^sha512-([A-Za-z0-9+/=]+)$/)?.[1];
     const digest = integrity ? Buffer.from(integrity, 'base64').toString('hex') : undefined;
     const name = `grok-win32-${process.arch}-${version}.tgz`;
