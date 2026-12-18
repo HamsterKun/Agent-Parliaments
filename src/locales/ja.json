@@ -686,6 +686,7 @@
     "harness.acp.modeMissing": "CLI に必要な権限モード {mode} がありません。",
     "install.loginInstructions.kimi": "ターミナルで /login を実行し、ログインまたは API キーを設定してください。Windows では Git for Windows が必要です。",
     "install.loginInstructions.qwen": "ターミナルで /auth を実行し、ログインまたはモデルプロバイダーを設定してください。",
+    "install.loginInstructions.grok": "開いたターミナルの案内に従い、ブラウザで Grok にログインしてから（SuperGrok または X Premium+ のアカウント）、ここに戻って更新してください。xAI の API キー（XAI_API_KEY）も使えます。",
     "install.loginInstructions.zcode": "アカウントのあるサイトを選び、開いたターミナルの案内に従ってブラウザで認可してから、ここに戻って更新してください。",
     "harness.qodercn.installHint": "中国版（qoder.cn アカウント、旧 Tongyi Lingma）。「エンジン」パネルからインストールするか、PowerShell で irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex を実行し、qodercn login でログインしてください。",
     "harness.qodercn.loginHint": "qodercn login で qoder.cn アカウントにログインするか、アプリのプロセスに QODERCN_PERSONAL_ACCESS_TOKEN を設定してください（qoder.cn/account/integrations で作成）。",

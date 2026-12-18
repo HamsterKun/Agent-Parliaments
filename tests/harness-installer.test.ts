@@ -9,6 +9,7 @@ import { remapPath } from '../src/main/harnesses/engine-path';
 import { spawnHarness } from '../src/main/harnesses/codex-adapter';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { brotliCompressSync } from 'node:zlib';
 
 vi.mock('../src/main/harnesses/codex-adapter', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/harnesses/codex-adapter')>();
@@ -294,6 +295,35 @@ describe('managed harness installation', () => {
     );
     expect(manager.get('zcode')?.binaryPath).toMatch(/zcode\.exe$/);
     expect(manager.get('zcode')?.nodePath).toBeUndefined();
+    await manager.dispose();
+  });
+
+  it('installs Grok from its per-platform npm package at the launcher\'s version and unpacks the binary', async () => {
+    const tarball = 'grok platform package';
+    const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64');
+    const pkg = `@xai-official/grok-win32-${process.arch}`;
+    const fetch = vi.fn(async (url: string) => {
+      if (url.startsWith('https://registry.npmmirror.com')) throw new Error('mirror unreachable');
+      if (url === 'https://registry.npmjs.org/@xai-official%2Fgrok/latest') return Response.json({ name: '@xai-official/grok', version: '1.0.112' });
+      if (url === `https://registry.npmjs.org/${pkg.replace('/', '%2F')}/1.0.112`) {
+        return Response.json({ name: pkg, version: '1.0.112', dist: { integrity } });
+      }
+      if (url === `https://registry.npmjs.org/${pkg}/-/grok-win32-${process.arch}-1.0.112.tgz`) return new Response(tarball);
+      throw new Error('unexpected ' + url);
+    });
+    // Stands in for tar.exe unpacking the npm tarball
+    vi.spyOn(HarnessDistributions.prototype as unknown as { extract: (archive: string, dir: string) => Promise<void> }, 'extract')
+      .mockImplementation(async (archive, dir) => {
+        await rm(archive);
+        await mkdir(path.join(dir, 'package', 'bin'), { recursive: true });
+        await writeFile(path.join(dir, 'package', 'bin', 'grok.exe.br'), brotliCompressSync('grok binary'));
+      });
+    const manager = new HarnessInstaller(settings, fetch);
+    await manager.install('grok', vi.fn());
+    const installed = manager.get('grok');
+    expect(installed?.binaryPath).toMatch(/[\\/]grok-\w{6}[\\/]grok\.exe$/);
+    expect(installed?.nodePath).toBeUndefined();
+    expect(await readFile(installed!.binaryPath, 'utf8')).toBe('grok binary');
     await manager.dispose();
   });
 

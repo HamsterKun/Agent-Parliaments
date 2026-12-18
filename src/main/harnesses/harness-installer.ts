@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { LOGIN_SITES, type HarnessInstallOptions, type HarnessInstallProgress, type InstallableHarnessId } from '../../shared/harness-install';
 import { asRecord, existingExecutable, findOnPath, firstString, killHarnessTree, spawnHarness } from './codex-adapter';
-import { acpCommand, findAcpCommand } from './acp-adapter';
+import { acpCommand, findAcpCommand, isAcpHarness } from './acp-adapter';
 import { checkRoot, copyEngines, installRoot, managedRoots, removeEngineFolders, type Catalog } from './engine-files';
 import { relocate, updateEnginePath, within, type Moves } from './engine-path';
 import { t } from '../../shared/i18n';
@@ -269,7 +269,7 @@ export class HarnessInstaller {
     if (site !== undefined && !sites?.includes(site)) throw new Error(t('install.notInstallable'));
     if (!distributionSupported()) throw new Error(t('install.loginUnsupported'));
     const installation = this.get(id);
-    const acpCli = !installation && (id === 'kimi' || id === 'qwen') ? findAcpCommand(id) : undefined;
+    const acpCli = !installation && isAcpHarness(id) ? findAcpCommand(id) : undefined;
     const detected = installation ?? (acpCli ? undefined : this.detectedCli(detectedPath));
     if (this.loginWindows.has(id)) throw new Error(t('install.loginAlreadyOpen'));
 
@@ -283,7 +283,7 @@ export class HarnessInstaller {
       command = acpCli.command;
     } else if (detected) {
       command = harnessCommandFor(detected);
-      if (id === 'kimi' || id === 'qwen') command = acpCommand(id, command);
+      if (isAcpHarness(id)) command = acpCommand(id, command);
     } else {
       throw new Error(t('install.cliNotInstalled'));
     }

@@ -44,6 +44,7 @@ export class HarnessRegistry {
       new ZCodeAdapter(() => managed?.('zcode')),
       new AcpAdapter('kimi', () => managed?.('kimi')),
       new AcpAdapter('qwen', () => managed?.('qwen')),
+      new AcpAdapter('grok', () => managed?.('grok')),
       new CustomApiAdapter(),
     ];
     this.adapters = new Map(available.map(adapter => [adapter.id, adapter]));

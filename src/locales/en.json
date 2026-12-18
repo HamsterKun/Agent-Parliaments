@@ -704,6 +704,7 @@
     "harness.acp.modeMissing": "The CLI did not offer the required permission mode {mode}.",
     "install.loginInstructions.kimi": "Enter /login in the terminal to sign in or configure an API key. On Windows, Kimi Code requires Git for Windows.",
     "install.loginInstructions.qwen": "Enter /auth in the terminal to sign in or configure a model provider.",
+    "install.loginInstructions.grok": "Sign in to Grok in the browser as the terminal asks (a SuperGrok or X Premium+ account), then come back and refresh. An xAI API key (XAI_API_KEY) also works.",
     "install.loginInstructions.zcode": "Pick the site your account is on, then authorize in the browser as the terminal asks, and come back and refresh.",
     "harness.qodercn.installHint": "China edition (qoder.cn accounts, formerly Tongyi Lingma). Install it from the Engines panel, or run irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex in PowerShell, then sign in with qodercn login.",
     "harness.qodercn.loginHint": "Sign in with qodercn login using your qoder.cn account, or set QODERCN_PERSONAL_ACCESS_TOKEN for the app process (create one at qoder.cn/account/integrations).",

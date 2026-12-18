@@ -686,6 +686,7 @@
     "harness.acp.modeMissing": "CLI 未提供所需的权限模式 {mode}。",
     "install.loginInstructions.kimi": "在打开的终端中输入 /login，选择 Kimi 账号或配置 API Key。Windows 上 Kimi Code 需要 Git for Windows。",
     "install.loginInstructions.qwen": "在打开的终端中输入 /auth，登录 Qwen 账号或配置模型供应商。",
+    "install.loginInstructions.grok": "在打开的终端里按提示用浏览器登录 Grok（SuperGrok 或 X Premium+ 账号），完成后回到这里刷新。也可以改用 xAI API Key（XAI_API_KEY）。",
     "install.loginInstructions.zcode": "选择账号所在的站点，然后在打开的终端里按提示用浏览器授权，完成后回到这里刷新。",
     "harness.qodercn.installHint": "中国版（qoder.cn 账号，原通义灵码）。在「引擎」面板一键安装，或在 PowerShell 运行 irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex，安装后运行 qodercn login 登录。",
     "harness.qodercn.loginHint": "请运行 qodercn login 用 qoder.cn 账号登录，或为应用进程设置 QODERCN_PERSONAL_ACCESS_TOKEN（在 qoder.cn/account/integrations 创建）。",
