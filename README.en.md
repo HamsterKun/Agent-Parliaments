@@ -242,6 +242,8 @@ All sessions, deliverables, code-change records and workflows are stored only on
 
 Anonymous startup statistics are enabled by default. Turn them off in Storage. At launch, the app sends a daily random code. On normal exit it separately sends elapsed seconds, including tray time. The service does not store IP addresses, accounts, device details or session content.
 
+Feedback is sent only when you submit it from the Feedback window: the text and screenshots you add, plus the app log if you tick that option (keys and tokens are removed; no conversation content).
+
 ## License
 
 [MIT](LICENSE) · The bundled fonts are all under the SIL Open Font License 1.1; see [`resources/licenses/fonts`](resources/licenses/fonts).
