@@ -1,15 +1,15 @@
 {
-  "version": "1.5.4",
+  "version": "1.5.5",
   "zh-CN": [
-    "新增「反馈」入口：点击标题栏的「反馈」，就能告诉我们你遇到的问题与想法。截图可以直接 Ctrl+V 粘贴，还可以选择附带运行日志，帮助我们更快定位问题。",
-    "修复了一些已知影响使用的BUG"
+    "新增 Grok Build 引擎（xAI 官方编程 CLI）：在「引擎」面板一键安装，用浏览器登录 Grok 账号后，就能把它加入讨论组，并选择模型和思考档位。使用需要 SuperGrok 或 X Premium+ 订阅，也可以改用 xAI API Key。",
+    "主页的引擎图标加入了 Grok。"
   ],
   "en": [
-    "New Feedback button in the title bar: tell us about problems you hit and ideas you have. Paste screenshots straight in with Ctrl+V, and optionally attach the app log to help us find the cause faster.",
-    "Fixed several known bugs that affected everyday use."
+    "New Grok Build engine (xAI's official coding CLI): install it in one click from the Engines panel, sign in to Grok in the browser, then add it to a council and pick its model and reasoning effort. It needs a SuperGrok or X Premium+ subscription, or an xAI API key.",
+    "Grok joins the engine icons on the home page."
   ],
   "ja": [
-    "タイトルバーに「フィードバック」を追加しました。困ったことやアイデアを送れます。スクリーンショットは Ctrl+V でそのまま貼り付けでき、原因調査に役立つアプリのログも添付できます。",
-    "使用に影響していた既知の不具合をいくつか修正しました。"
+    "Grok Build エンジン（xAI 公式のコーディング CLI）を追加しました。「エンジン」パネルからワンクリックでインストールし、ブラウザで Grok にログインすると、議会に加えてモデルと推論レベルを選べます。SuperGrok または X Premium+ のサブスクリプション、もしくは xAI の API キーが必要です。",
+    "ホーム画面のエンジンアイコンに Grok を加えました。"
   ]
 }
