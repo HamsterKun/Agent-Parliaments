@@ -12,6 +12,38 @@ const dayMs = 86400000;
 const local = time => new Date(time + 8 * 3600000).toISOString();
 const date = time => local(time).slice(0, 10);
 
+// Feedback: what the user typed, up to four pasted screenshots and, if they agreed, the tail of the app's log
+const feedbackDays = 180;
+const feedbackLimits = { text: 5000, log: 400000, images: 4, imageBytes: 4 * 1024 * 1024, body: 24 * 1024 * 1024 };
+const imageTypes = {
+  'image/png': data => data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/jpeg': data => data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff,
+  'image/gif': data => data.subarray(0, 4).toString('latin1') === 'GIF8',
+  'image/webp': data => data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP',
+};
+
+/** A feedback upload checked field by field; null when anything is missing, too large or not what it claims */
+export function parseFeedback(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (Object.keys(value).some(key => !['text', 'version', 'platform', 'log', 'images'].includes(key))) return null;
+  const { text = '', version, platform, log, images = [] } = value;
+  if (typeof text !== 'string' || text.length > feedbackLimits.text) return null;
+  if (typeof version !== 'string' || !/^[\w.+-]{1,32}$/.test(version)) return null;
+  if (typeof platform !== 'string' || platform.length > 80) return null;
+  if (log !== undefined && (typeof log !== 'string' || log.length > feedbackLimits.log)) return null;
+  if (!Array.isArray(images) || images.length > feedbackLimits.images) return null;
+  const decoded = [];
+  for (const image of images) {
+    if (!image || typeof image !== 'object' || typeof image.data !== 'string' || !(image.type in imageTypes)) return null;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) return null;
+    const data = Buffer.from(image.data, 'base64');
+    if (!data.length || data.length > feedbackLimits.imageBytes || !imageTypes[image.type](data)) return null;
+    decoded.push({ type: image.type, data });
+  }
+  if (!text.trim() && !decoded.length) return null;
+  return { text: text.trim(), version, platform, log: log || null, images: decoded };
+}
+
 export function statistics(file = ':memory:', clock = Date.now) {
   const db = new DatabaseSync(file);
   db.exec(`
@@ -19,7 +51,13 @@ export function statistics(file = ':memory:', clock = Date.now) {
     CREATE TABLE IF NOT EXISTS seen(day TEXT, digest BLOB, PRIMARY KEY(day, digest)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS exits(day TEXT, bucket INTEGER, count INTEGER, seconds INTEGER, PRIMARY KEY(day,bucket)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS totals(day TEXT, hour INTEGER, launches INTEGER, firsts INTEGER, PRIMARY KEY(day,hour)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, received INTEGER, version TEXT, platform TEXT, text TEXT, log TEXT);
+    CREATE TABLE IF NOT EXISTS feedback_images(feedback INTEGER, idx INTEGER, type TEXT, data BLOB, PRIMARY KEY(feedback,idx)) WITHOUT ROWID;
   `);
+  const addFeedback = db.prepare('INSERT INTO feedback(received,version,platform,text,log) VALUES(?,?,?,?,?)');
+  const addImage = db.prepare('INSERT INTO feedback_images VALUES(?,?,?,?)');
+  const listFeedback = db.prepare(`SELECT id,received,version,platform,text,length(log) AS logChars,
+    (SELECT count(*) FROM feedback_images WHERE feedback=feedback.id) AS images FROM feedback ORDER BY id DESC LIMIT 300`);
   const unique = db.prepare('INSERT OR IGNORE INTO seen VALUES(?,?)');
   const increment = db.prepare(`INSERT INTO totals VALUES (?,?,1,?)
     ON CONFLICT(day,hour) DO UPDATE SET launches=launches+1, firsts=firsts+excluded.firsts`);
@@ -34,6 +72,8 @@ export function statistics(file = ':memory:', clock = Date.now) {
       db.prepare('DELETE FROM seen WHERE day<>?').run(today);
       db.prepare('DELETE FROM totals WHERE day<?').run(date(now - 89 * dayMs));
       db.prepare('DELETE FROM exits WHERE day<?').run(date(now - 89 * dayMs));
+      db.prepare('DELETE FROM feedback_images WHERE feedback IN (SELECT id FROM feedback WHERE received<?)').run(now - feedbackDays * dayMs);
+      db.prepare('DELETE FROM feedback WHERE received<?').run(now - feedbackDays * dayMs);
       current = today;
     }
   }
@@ -61,6 +101,28 @@ export function statistics(file = ':memory:', clock = Date.now) {
       const bucket = seconds < 300 ? 0 : seconds < 1800 ? 1 : seconds < 7200 ? 2 : 3;
       exit.run(current, bucket, seconds);
     },
+    recordFeedback(entry) {
+      expire();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const { lastInsertRowid } = addFeedback.run(clock(), entry.version, entry.platform, entry.text, entry.log);
+        entry.images.forEach((image, index) => addImage.run(lastInsertRowid, index, image.type, image.data));
+        db.exec('COMMIT');
+        return Number(lastInsertRowid);
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    feedback() {
+      return listFeedback.all().map(row => ({ ...row, received: local(row.received).slice(0, 16).replace('T', ' ') }));
+    },
+    feedbackImage(id, index) {
+      return db.prepare('SELECT type,data FROM feedback_images WHERE feedback=? AND idx=?').get(id, index);
+    },
+    feedbackLog(id) {
+      return db.prepare('SELECT log FROM feedback WHERE id=?').get(id)?.log ?? undefined;
+    },
     summary() {
       const now = clock();
       expire(now);
@@ -85,11 +147,47 @@ export function statistics(file = ':memory:', clock = Date.now) {
   };
 }
 
-export function collector(stats, tls, web) {
+async function readFeedback(req, res, stats, limiter) {
+  const end = status => res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') return end(415);
+  if (!(Number(req.headers['content-length']) <= feedbackLimits.body)) return end(413);
+  let value;
+  try {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > feedbackLimits.body) return end(413);
+      chunks.push(chunk);
+    }
+    value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch { return end(400); }
+  const entry = parseFeedback(value);
+  if (!entry) return end(400);
+  if (!limiter()) return end(429);
+  try { stats.recordFeedback(entry); } catch { return end(503); }
+  end(204);
+}
+
+/** At most `limit` feedback uploads per hour across everyone: the endpoint has no sign-in */
+function hourlyLimit(limit, clock = Date.now) {
+  let window = 0;
+  let count = 0;
+  return () => {
+    const now = clock();
+    if (now - window >= 3600000) { window = now; count = 0; }
+    return ++count <= limit;
+  };
+}
+
+export function collector(stats, tls, web, feedbackPerHour = 120) {
   const serve = tls ? httpsServer : createServer;
-  const server = serve({ ...tls, requestTimeout: 8000, headersTimeout: 6000, maxHeaderSize: 8192 }, async (req, res) => {
-    if (web && !['/api/start', '/api/exit'].includes(req.url)) return web(req, res);
+  const limiter = hourlyLimit(feedbackPerHour);
+  // Uploads with screenshots take longer than the tiny start and exit reports
+  const server = serve({ ...tls, requestTimeout: 120000, headersTimeout: 6000, maxHeaderSize: 8192 }, async (req, res) => {
+    if (web && !['/api/start', '/api/exit', '/api/feedback'].includes(req.url)) return web(req, res);
     const end = status => res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
+    if (req.method === 'POST' && req.url === '/api/feedback') return readFeedback(req, res, stats, limiter);
     if (req.method !== 'POST' || !['/api/start', '/api/exit'].includes(req.url)) return end(404);
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') return end(415);
     if (!(Number(req.headers['content-length']) <= 96)) return end(413);
@@ -130,6 +228,23 @@ function dashboardHandler(stats, localOnly) {
         const data = JSON.stringify(stats.summary());
         return res.writeHead(200, { 'Content-Type': 'application/json' }).end(data);
       } catch { return res.writeHead(503).end(); }
+    }
+    if (req.url === '/api/feedbacks') {
+      try {
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(stats.feedback()));
+      } catch { return res.writeHead(503).end(); }
+    }
+    const image = /^\/api\/feedbacks\/(\d+)\/images\/(\d)$/.exec(req.url);
+    if (image) {
+      const found = stats.feedbackImage(Number(image[1]), Number(image[2]));
+      return found ? res.writeHead(200, { 'Content-Type': found.type }).end(found.data) : res.writeHead(404).end();
+    }
+    const log = /^\/api\/feedbacks\/(\d+)\/log$/.exec(req.url);
+    if (log) {
+      const text = stats.feedbackLog(Number(log[1]));
+      return text === undefined ? res.writeHead(404).end() : res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="feedback-${log[1]}.log"`,
+      }).end(text);
     }
     const asset = assets.get(req.url);
     if (!asset) return res.writeHead(404).end();

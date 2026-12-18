@@ -2,6 +2,7 @@ import type {
   AttachmentStageInput,
   AttachmentStageResult,
   ChatAttachment,
+  FeedbackInput,
   CodeChangesResult,
   CreateParliamentInput,
   CustomApiConfig,
@@ -75,6 +76,8 @@ export const IPC_CHANNELS = {
   UPDATE_OPEN_RELEASES: 'parliaments:update:open-releases',
   UPDATE_STATE: 'parliaments:update:state',
   ANALYTICS: 'parliaments:analytics',
+  FEEDBACK_AVAILABLE: 'parliaments:feedback:available',
+  FEEDBACK_SUBMIT: 'parliaments:feedback:submit',
   WINDOW_ACTION: 'parliaments:window:action',
   APP_OPEN_SESSION: 'parliaments:app:open-session',
   LOG_RENDERER_ERROR: 'parliaments:log:renderer-error',
@@ -107,6 +110,9 @@ export interface ParliamentsApi {
   onOpenSession(listener: (sessionId: string) => void): () => void;
   /** Writes an error from the window (script error, rejected promise) to the system log */
   logRendererError(message: string, details?: string): void;
+  /** Whether this build has a server to send feedback to */
+  feedbackAvailable(): Promise<boolean>;
+  submitFeedback(input: FeedbackInput): Promise<void>;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;
   deleteWorkflow(workflowId: string): Promise<{ deleted: boolean }>;

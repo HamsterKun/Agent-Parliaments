@@ -242,6 +242,8 @@ npm.cmd run release:win
 
 应用默认开启匿名启动统计，可在「存储」中关闭。启动时发送每天更换的随机码，正常退出时单独发送本次运行秒数。统计服务不保存 IP、账号、设备信息或讨论内容。仅用于作者统计使用人数与各版本更新人数
 
+只有你在「反馈」窗口点了提交，才会发送你填写的文字和截图，以及你勾选时附带的运行日志（已去除密钥和令牌，不含对话内容）。
+
 ## 许可证
 
 [MIT](LICENSE) · 内置字体均为 SIL Open Font License 1.1，许可证文本见 [`resources/licenses/fonts`](resources/licenses/fonts)。

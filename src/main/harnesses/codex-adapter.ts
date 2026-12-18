@@ -23,6 +23,40 @@ export interface HarnessCommand {
   file: string;
   args: string[];
   env?: NodeJS.ProcessEnv;
+  /** file is cmd.exe and args a .cmd/.bat launcher (and its arguments) for it to run */
+  cmdShim?: boolean;
+}
+
+/** Windows runs a .cmd or .bat launcher only through cmd.exe */
+export function cmdShimCommand(launcher: string): HarnessCommand {
+  return { file: process.env.ComSpec || 'cmd.exe', args: [launcher], cmdShim: true };
+}
+
+/** One argument quoted the way Node quotes it on Windows (libuv's quote_cmd_arg) */
+export function quoteWindowsArg(arg: string): string {
+  if (!arg) return '""';
+  if (!/[\s"]/.test(arg)) return arg;
+  if (!/["\\]/.test(arg)) return `"${arg}"`;
+  let quoted = '"';
+  let slashes = 0;
+  for (const char of arg) {
+    if (char === '\\') {
+      slashes++;
+      continue;
+    }
+    quoted += '\\'.repeat(char === '"' ? slashes * 2 + 1 : slashes) + char;
+    slashes = 0;
+  }
+  return `${quoted}${'\\'.repeat(slashes * 2)}"`;
+}
+
+/** The program, arguments and quoting a command is started with */
+export function launchSpec(command: HarnessCommand, args: string[]): { file: string; args: string[]; verbatim: boolean } {
+  if (!command.cmdShim) return { file: command.file, args: [...command.args, ...args], verbatim: false };
+  // `cmd /s /c` drops the first and last quote of the line before running it. Wrapped in one more pair, a launcher
+  // path or argument with spaces (C:\Program Files\..., a user name like "John Doe") stays one piece.
+  const line = [...command.args, ...args].map(quoteWindowsArg).join(' ');
+  return { file: command.file, args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
 }
 
 export function existingExecutable(file: string | undefined): string | undefined {
@@ -53,14 +87,57 @@ function* executablesOnPath(name: string, includeShims = false): Generator<strin
   return undefined;
 }
 
-export function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number, cwd?: string): Promise<string> {
-  return runFile(command.file, [...command.args, ...args], { timeout, windowsHide: true, env: command.env, cwd })
-    .then(({ stdout }) => stdout);
+// Windows console programs (cmd.exe itself among them) write in the console code page, not UTF-8: on a Chinese
+// system cmd's "is not recognized" arrives as GBK. Text that is not valid UTF-8 is read in that code page instead.
+const CONSOLE_ENCODINGS: Record<number, string> = {
+  437: 'ibm866', 850: 'windows-1252', 852: 'windows-1250', 866: 'ibm866', 932: 'shift_jis', 936: 'gbk',
+  949: 'euc-kr', 950: 'big5', 1250: 'windows-1250', 1251: 'windows-1251', 1252: 'windows-1252',
+};
+let consoleEncoding: Promise<string | undefined> | undefined;
+
+function windowsConsoleEncoding(): Promise<string | undefined> {
+  consoleEncoding ??= runFile('reg.exe', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage', '/v', 'OEMCP'],
+    { windowsHide: true, timeout: 5_000 })
+    .then(({ stdout }) => CONSOLE_ENCODINGS[Number(/OEMCP\s+REG_SZ\s+(\d+)/i.exec(stdout)?.[1])], () => undefined);
+  return consoleEncoding;
+}
+
+export async function decodeConsoleOutput(output: Buffer | string | undefined, platform = process.platform,
+  encoding: () => Promise<string | undefined> = windowsConsoleEncoding): Promise<string> {
+  if (output === undefined) return '';
+  if (typeof output === 'string') return output;
+  const text = output.toString('utf8');
+  if (platform !== 'win32' || !text.includes('\uFFFD')) return text;
+  const label = await encoding();
+  try {
+    return label ? new TextDecoder(label).decode(output) : text;
+  } catch {
+    return text;
+  }
+}
+
+export async function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number, cwd?: string): Promise<string> {
+  const launch = launchSpec(command, args);
+  try {
+    const { stdout } = await runFile(launch.file, launch.args,
+      { timeout, windowsHide: true, env: command.env, cwd, windowsVerbatimArguments: launch.verbatim, encoding: 'buffer' });
+    return await decodeConsoleOutput(stdout);
+  } catch (error) {
+    const failure = error as Error & { stdout?: Buffer | string; stderr?: Buffer | string; cmd?: string };
+    if (!failure || typeof failure !== 'object' || failure.stderr === undefined) throw error;
+    const [stdout, stderr] = await Promise.all([decodeConsoleOutput(failure.stdout), decodeConsoleOutput(failure.stderr)]);
+    // execFile wrote the raw bytes into the message as UTF-8: rebuild it from the decoded text
+    if (failure.cmd && failure.message.startsWith('Command failed')) failure.message = `Command failed: ${failure.cmd}\n${stderr}`;
+    failure.stdout = stdout;
+    failure.stderr = stderr;
+    throw failure;
+  }
 }
 
 export function spawnHarness(command: HarnessCommand, args: string[], cwd?: string): ChildProcessWithoutNullStreams {
-  const child = spawn(command.file, [...command.args, ...args], {
-    cwd, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32',
+  const launch = launchSpec(command, args);
+  const child = spawn(launch.file, launch.args, {
+    cwd, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32', windowsVerbatimArguments: launch.verbatim,
     env: process.versions.electron && command.file === process.execPath
       ? { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : command.env,
   });

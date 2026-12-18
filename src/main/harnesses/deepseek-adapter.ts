@@ -11,6 +11,7 @@ import {
   asRecord,
   existingExecutable,
   findOnPath,
+  cmdShimCommand,
   firstString,
   killHarnessTree,
   runHarnessCommand,
@@ -79,7 +80,7 @@ export function dshCommand(binaryPath: string, nodePath?: string): HarnessComman
     return { file: process.execPath, args: [binaryPath] };
   }
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(binaryPath)) {
-    return { file: 'cmd.exe', args: ['/d', '/s', '/c', binaryPath] };
+    return cmdShimCommand(binaryPath);
   }
   return { file: binaryPath, args: [] };
 }

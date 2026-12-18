@@ -1,21 +1,15 @@
 {
-  "version": "1.5.3",
+  "version": "1.5.4",
   "zh-CN": [
-    "选中交付文档或代码变更中的文字，点击「引用追问」即可带着原文提问。一次可以引用多处，聊天框只显示引用编号。",
-    "悬停引用标签时，原文会显示虚线。点击标签可打开右侧面板，跳转到对应的文档版本或代码变更位置。",
-    "修复更新下载完成后打断任务的问题。有任务在进行时，应用会暂缓重启。任务结束后可手动重启安装，也可在退出应用时安装。",
-    "收窄 Windows 托盘菜单，更清楚地显示进行中的讨论和所处阶段。修复更新公告打开时关闭按钮自动聚焦、窗口按钮浮在遮罩上方的问题。"
+    "新增「反馈」入口：点击标题栏的「反馈」，就能告诉我们你遇到的问题与想法。截图可以直接 Ctrl+V 粘贴，还可以选择附带运行日志，帮助我们更快定位问题。",
+    "修复了一些已知影响使用的BUG"
   ],
   "en": [
-    "Select text in a deliverable or code diff and choose “Ask about selection” to ask a follow-up. You can quote several passages in one message. The chat shows numbered labels.",
-    "Hover over a quote to underline the original passage. Click it to open the side panel at the corresponding document version or code change.",
-    "Finishing an update download no longer interrupts work in progress. Restart manually after tasks finish, or install the update when you quit the app.",
-    "The narrower Windows tray menu shows each active discussion and its stage. The update dialog now opens without focusing the close button, and the backdrop covers the window controls."
+    "New Feedback button in the title bar: tell us about problems you hit and ideas you have. Paste screenshots straight in with Ctrl+V, and optionally attach the app log to help us find the cause faster.",
+    "Fixed several known bugs that affected everyday use."
   ],
   "ja": [
-    "成果物やコードの差分でテキストを選択し、「引用して質問」を押すと、その箇所について質問できます。複数の箇所を引用でき、チャットには引用番号だけが表示されます。",
-    "引用ラベルにカーソルを合わせると、原文に破線の下線が付きます。クリックすると右側のパネルが開き、該当するバージョンの成果物やコードの変更箇所に移動します。",
-    "更新のダウンロード完了時に進行中のタスクが中断される問題を修正しました。タスク終了後に手動で再起動するか、アプリの終了時に更新をインストールできます。",
-    "Windows のトレイメニューの幅を狭め、進行中の議論とその段階を見やすくしました。更新のお知らせを開いた際に閉じるボタンにフォーカスが当たり、ウィンドウの操作ボタンが手前に表示される問題を修正しました。"
+    "タイトルバーに「フィードバック」を追加しました。困ったことやアイデアを送れます。スクリーンショットは Ctrl+V でそのまま貼り付けでき、原因調査に役立つアプリのログも添付できます。",
+    "使用に影響していた既知の不具合をいくつか修正しました。"
   ]
 }
