@@ -1,7 +1,9 @@
 import { writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
-import { logger } from '../logger';
+import { logger, logsDirectory } from '../logger';
+import { submitFeedback } from '../feedback';
 import { IPC_CHANNELS, type I18nInit, type SessionLaunchReply } from '../../shared/ipc';
 import { isSessionRunning } from '../../shared/session-state';
 import { setLocale, t } from '../../shared/i18n';
@@ -69,6 +71,13 @@ export function registerIpcHandlers(
   whatsNew?: WhatsNew,
 ): void {
   handle(IPC_CHANNELS.ANALYTICS, (_event, enabled?: boolean) => analytics.preference(enabled));
+  handle(IPC_CHANNELS.FEEDBACK_AVAILABLE, () => analytics.feedbackAvailable);
+  handle(IPC_CHANNELS.FEEDBACK_SUBMIT, (_event, input: unknown) => submitFeedback(input, {
+    version: app.getVersion(),
+    platform: `${process.platform} ${process.arch} ${os.release()}`,
+    logsDir: logsDirectory(),
+    send: payload => analytics.sendFeedback(payload),
+  }));
   handle(IPC_CHANNELS.STORAGE_REPORT, () => storage.report());
   handle(IPC_CHANNELS.STORAGE_CLEAR, (_event, id: unknown) => storage.clear(id));
   handle(IPC_CHANNELS.STORAGE_OPEN, (_event, target: unknown) => storage.open(target));

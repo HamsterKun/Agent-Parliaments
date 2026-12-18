@@ -8,22 +8,26 @@ const collectorOrigin = 'https://8.134.72.216';
 declare const __ANALYTICS_URL__: string;
 interface Preference { enabled: boolean; day?: string; token?: string }
 
-function send(origin: string, route: string, payload: object, timeout: number) {
-  return new Promise<boolean>(resolve => {
+/** Posts JSON; resolves with the HTTP status, or 0 when the request did not get through */
+export function postStatus(origin: string, route: string, payload: object, timeout: number) {
+  return new Promise<number>(resolve => {
     const body = JSON.stringify(payload);
     const req = request(new URL(route, origin), {
       method: 'POST', agent: false, signal: AbortSignal.timeout(timeout),
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
     }, res => {
       res.resume();
-      resolve(res.statusCode === 204);
+      resolve(res.statusCode ?? 0);
     });
-    req.on('error', () => resolve(false));
+    req.on('error', () => resolve(0));
     req.end(body);
   });
 }
 
-export function startupAnalytics(userData: string, endpoint = __ANALYTICS_URL__, post = send) {
+const send = (origin: string, route: string, payload: object, timeout: number) =>
+  postStatus(origin, route, payload, timeout).then(status => status === 204);
+
+export function startupAnalytics(userData: string, endpoint = __ANALYTICS_URL__, post = send, upload = postStatus) {
   const origin = endpoint === 'default' ? collectorOrigin : endpoint;
   let started = false;
   let exited = false;
@@ -47,6 +51,12 @@ export function startupAnalytics(userData: string, endpoint = __ANALYTICS_URL__,
   }
 
   return {
+    /** Feedback goes to the same server; it is sent only when the user submits it, whatever the statistics switch says */
+    feedbackAvailable: configured,
+    sendFeedback(payload: object): Promise<number> {
+      if (!configured) return Promise.resolve(0);
+      return upload(origin, '/api/feedback', payload, 90_000);
+    },
     async preference(enabled?: boolean) {
       if (!configured) return null;
       return (await (typeof enabled === 'boolean' ? change(enabled) : state)).enabled;

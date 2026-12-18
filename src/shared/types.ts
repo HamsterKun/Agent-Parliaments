@@ -190,6 +190,19 @@ export type ConversationMode = 'council' | 'direct';
 /** discussion: the council debates and delivers a document; code: it works on the files in the workspace */
 export type SessionKind = 'discussion' | 'code';
 
+/** A screenshot attached to feedback: base64 data, without the data: prefix */
+export interface FeedbackImage {
+  type: string;
+  data: string;
+}
+
+export interface FeedbackInput {
+  text: string;
+  images: FeedbackImage[];
+  /** Attach the end of the system log */
+  includeLog: boolean;
+}
+
 export interface CodeChangedFile {
   /** Relative to the workspace, with forward slashes */
   path: string;

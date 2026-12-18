@@ -27,6 +27,8 @@ function invoke(channel: string, ...args: unknown[]): Promise<any> {
 
 const api: ParliamentsApi = {
   startupStatistics: enabled => invoke(IPC_CHANNELS.ANALYTICS, enabled),
+  feedbackAvailable: () => invoke(IPC_CHANNELS.FEEDBACK_AVAILABLE),
+  submitFeedback: input => invoke(IPC_CHANNELS.FEEDBACK_SUBMIT, input),
   customCaption: process.platform === 'win32',
   windowAction: action => invoke(IPC_CHANNELS.WINDOW_ACTION, action),
   i18nInit: saved => invoke(IPC_CHANNELS.I18N_INIT, saved),

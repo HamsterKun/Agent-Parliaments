@@ -3,6 +3,10 @@ import { ExternalLink, X } from 'lucide-react';
 import notes from '../release-notes.json';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { AppLogo } from './AppLogo';
+import { useFeedbackStore } from './FeedbackDialog';
+
+/** Set once the feedback dialog has followed a release's notes: it is offered after an update only once */
+const FEEDBACK_AFTER_UPDATE_KEY = 'ap.feedback.afterUpdate';
 
 export function WhatsNewDialog() {
   const t = useT();
@@ -32,7 +36,12 @@ export function WhatsNewDialog() {
   const items = language === 'zh' ? notes['zh-CN'] : language === 'ja' ? notes.ja : notes.en;
   const close = () => dialog.current?.close();
   return (
-    <dialog ref={dialog} aria-labelledby="whats-new-title" onClose={() => setVersion(null)}
+    <dialog ref={dialog} aria-labelledby="whats-new-title" onClose={() => {
+      setVersion(null);
+      if (localStorage.getItem(FEEDBACK_AFTER_UPDATE_KEY)) return;
+      localStorage.setItem(FEEDBACK_AFTER_UPDATE_KEY, version);
+      useFeedbackStore.getState().show();
+    }}
       className="app-no-drag surface-float anim-pop-in m-auto w-[460px] rounded-2xl text-zinc-900 backdrop:bg-zinc-950/15 backdrop:backdrop-blur-[3px]">
       <header className="flex items-center gap-3 px-5 pt-5 pb-4">
         <AppLogo className="size-10 shrink-0" />

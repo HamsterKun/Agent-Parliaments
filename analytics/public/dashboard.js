@@ -156,7 +156,50 @@ async function refresh() {
     $('status').textContent = '刷新失败，点击刷新重试'+(data ? ' · 上次更新 '+data.updated : '');
   } finally { $('refresh').disabled = false; }
 }
-$('refresh').onclick = refresh;
+function renderFeedback(items) {
+  $('feedbackCount').textContent = items.length ? '共 '+items.length+' 条 · 保留 180 天' : '';
+  const list = $('feedbackList');
+  list.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.textContent = '还没有收到反馈。';
+    return list.append(empty);
+  }
+  for (const item of items) {
+    const entry = document.createElement('div');
+    entry.className = 'entry';
+    const meta = document.createElement('p');
+    meta.textContent = item.received+' · v'+item.version+' · '+item.platform;
+    const text = document.createElement('div');
+    text.className = 'text';
+    text.textContent = item.text || '（仅截图）';
+    entry.append(meta, text);
+    if (item.images || item.logChars) {
+      const files = document.createElement('div');
+      files.className = 'files';
+      for (let i = 0; i < item.images; i++) {
+        const link = Object.assign(document.createElement('a'), {href:'/api/feedbacks/'+item.id+'/images/'+i, target:'_blank', rel:'noopener'});
+        link.append(Object.assign(document.createElement('img'), {src:link.href, alt:'截图 '+(i+1), loading:'lazy'}));
+        files.append(link);
+      }
+      if (item.logChars) {
+        files.append(Object.assign(document.createElement('a'), {
+          href:'/api/feedbacks/'+item.id+'/log', className:'log', textContent:'运行日志（'+Math.ceil(item.logChars/1024)+' KB）',
+        }));
+      }
+      entry.append(files);
+    }
+    list.append(entry);
+  }
+}
+async function refreshFeedback() {
+  try {
+    const response = await fetch('/api/feedbacks', {signal:AbortSignal.timeout(8000)});
+    if (response.ok) renderFeedback(await response.json());
+  } catch {}
+}
+$('refresh').onclick = () => { refresh(); refreshFeedback(); };
+refreshFeedback();
 window.addEventListener('resize', render);
 setInterval(() => { if (!document.hidden) refresh(); }, 60000);
 refresh();

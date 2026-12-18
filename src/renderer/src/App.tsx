@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessagesSquare, Minus, Square, PanelRight, SlidersHorizontal, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessageSquareHeart, MessagesSquare, Minus, Square, PanelRight, SlidersHorizontal, X } from 'lucide-react';
 import type { SessionKind } from '@shared/types';
 import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
 import { LanguageMenu } from './components/LanguageMenu';
 import { WhatsNewDialog } from './components/WhatsNewDialog';
+import { FeedbackDialog, useFeedbackStore } from './components/FeedbackDialog';
 import { UpdateMenu } from './components/UpdateMenu';
 import { StorageMenu } from './components/StorageMenu';
 import { Sidebar } from './components/Sidebar';
@@ -131,6 +132,7 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen flex flex-col bg-[#F4F5F7] text-[#18181B] overflow-hidden">
       <WhatsNewDialog />
+      <FeedbackDialog />
       {/* Unified frameless title bar */}
       <div className="relative h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <div className="flex items-center gap-2">
@@ -141,6 +143,11 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 app-no-drag">
+          <button type="button" onClick={() => useFeedbackStore.getState().show()} title={t('feedback.openTitle')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.045] transition-all cursor-pointer">
+            <MessageSquareHeart className="w-3.5 h-3.5 text-zinc-500" />
+            <span>{t('feedback.open')}</span>
+          </button>
           <UpdateMenu />
           <LanguageMenu />
           <StorageMenu />
