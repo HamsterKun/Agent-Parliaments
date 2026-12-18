@@ -24,7 +24,8 @@ export function trayHtml(menu: TrayContent): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>
 *{box-sizing:border-box}
-body{margin:8px;padding:6px;background:#fff;border:1px solid #dedfe4;border-radius:15px;box-shadow:0 3px 8px #171c301c;
+html,body{height:100%}
+body{margin:0;padding:6px;background:#fff;
 font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;color:#24252b;user-select:none;overflow:hidden}
 a,header{display:flex;align-items:center;gap:8px;padding:0 9px;height:36px;border-radius:9px;white-space:nowrap}
 a{color:inherit;text-decoration:none}
@@ -45,17 +46,23 @@ ${menu.rows.map((row, i) => `<a href="${actionPrefix}${i}">${icon('M4 4h16v13H9l
 <hr><a href="${actionPrefix}quit">${icon('M12 2v10 M6 5a9 9 0 1 0 12 0')}<span>${escape(menu.quit)}</span></a>`;
 }
 
-/** Scriptless menu with no preload. Only actions from this snapshot can be picked. */
+/**
+ * Scriptless menu with no preload. Only actions from this snapshot can be picked.
+ *
+ * The window is opaque and Windows draws its corners, border and shadow, as it does for its own menus. A transparent
+ * window with a rounded card inside showed up as a white square around the card wherever Chromium composites in
+ * software (no GPU compositing), which loses window transparency.
+ */
 export function openTrayPopup(point: Point, menu: TrayContent, fallback: () => void): BrowserWindow {
   const area = screen.getDisplayNearestPoint(point).workArea;
   const labelLength = Array.from(menu.status).reduce((width, char) => width + (char.charCodeAt(0) > 255 ? 12 : 7), 0);
-  const width = Math.min(252, Math.max(menu.rows.length ? 238 : 196, 76 + labelLength));
-  const height = 157 + menu.rows.length * 36;
+  const width = Math.min(234, Math.max(menu.rows.length ? 220 : 178, 58 + labelLength));
+  const height = 139 + menu.rows.length * 36;
   const x = Math.max(area.x, Math.min(point.x - width / 2, area.x + area.width - width));
   const y = point.y - height >= area.y ? point.y - height : Math.min(point.y, area.y + area.height - height);
   const popup = new BrowserWindow({
-    width, height, x, y, show: false, transparent: true, frame: false, resizable: false,
-    skipTaskbar: true, alwaysOnTop: true, hasShadow: false, type: 'popup',
+    width, height, x, y, show: false, frame: false, resizable: false, backgroundColor: '#ffffff',
+    skipTaskbar: true, alwaysOnTop: true, hasShadow: true, roundedCorners: true, type: 'popup',
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   const actions = new Map(menu.rows.map((row, i) => [actionPrefix + i, row.open]));
