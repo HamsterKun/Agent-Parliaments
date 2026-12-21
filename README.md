@@ -31,7 +31,7 @@
 <td width="33%" valign="top">
 
 **一群 Agent，一个答案**<br>
-Codex、Claude Code、Antigravity、DeepSeek……各家 Agent 先背对背写方案，再互相挑刺、投票，直到全票通过。你拿到的不再是某一个模型的第一反应。
+Codex、Claude Code、Antigravity、DeepSeek、Kimi、Qwen、Grok……十余家 Agent 先背对背写方案，再互相挑刺、投票，直到全票通过。你拿到的不再是某一个模型的第一反应。
 
 </td>
 <td width="33%" valign="top">
@@ -130,6 +130,8 @@ Agent Parliaments 让它们直接开会：每位成员先独立写方案，互�
 讨论是 Agent 们在进行，但方向盘一直在你手里：
 
 - **随时插话**：讨论进行中，在输入框里补充要求、纠正方向，或者附上参考资料
+- **引用追问**：选中交付文档或代码变更里的一段文字，点「引用追问」就能带着原文提问，一次可以引用多处
+- **交付后直接对话**：讨论结束后切到「直接对话」，由主持人直接回答，或者用 @ 点名某位成员单独回答，不用重开一轮会议
 - **暂停与继续**：想先看看大家目前的观点？随时暂停
 - **提前终审**：觉得已经够好了，直接让主持人收尾交付
 - **随时停止**：一键结束，所有 Agent 进程都会被干净地关闭
@@ -150,10 +152,13 @@ Agent Parliaments 让它们直接开会：每位成员先独立写方案，互�
 | **WorkBuddy** | 使用 `codebuddy` 命令行 |
 | **Qoder国际版** | qoder.com 账号，使用 `qoder` 命令行，可在应用内一键安装 |
 | **Qoder中国版** | qoder.cn 账号（原通义灵码），使用 `qodercn` 命令行，可在应用内一键安装 |
-| **ZCode** | 使用 `zcode` 命令行，可在应用内一键安装，登录时可选智谱 BigModel 或 Z.ai |
+| **ZCode** | 使用 `zcode` 命令行，登录时可选智谱 BigModel 或 Z.ai |
+| **Kimi Code** | 月之暗面的 `kimi` 命令行，登录 Kimi 账号或配置 API Key |
+| **Qwen Code** | 通义千问的 `qwen` 命令行，登录 Qwen 账号或配置模型供应商 |
+| **Grok Build** | xAI 的 `grok` 命令行，用 SuperGrok / X Premium+ 账号登录，也可以用 xAI API Key |
 | **自定义 API** | 任何兼容 OpenAI 接口的模型服务，填上地址和密钥即可 |
 
-Codex、Claude Code 和 WorkBuddy 在同一个讨论组里会接着上次的对话继续，不用每轮从头读起。左下角能看到每个 Agent 是否已就绪；打开「引擎」面板，可以查看安装位置、可用模型并直接登录，**还没装的 Agent 可以在应用里一键安装**，不需要自己配环境。
+除自定义 API 外，以上 Agent 都可以在应用内一键安装。Codex、Claude Code、WorkBuddy，以及 Kimi Code、Qwen Code、Grok Build（命令行支持时）在同一个讨论组里会接着上次的对话继续，不用每轮从头读起。左下角能看到每个 Agent 是否已就绪；打开「引擎」面板，可以查看安装位置、可用模型并直接登录，**还没装的 Agent 可以在应用里一键安装**，不需要自己配环境。
 
 ![引擎面板](docs/screenshots/engines.png)
 
@@ -165,7 +170,9 @@ Codex、Claude Code 和 WorkBuddy 在同一个讨论组里会接着上次的对�
 
 目前支持 Windows。从 [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) 下载 `Agent-Parliaments-x.y.z-Setup.exe`，双击安装即可；也可以从源码运行（见下方）。
 
-安装版会在启动后和运行期间自动检查新版本。有更新时，右上角会出现「新版本」提示，点开后选「下载并重启更新」，下载完成后应用会自动重启并完成安装。
+安装版会在启动后和运行期间自动检查新版本。有更新时，右上角会出现「新版本」提示，点开后选「下载并重启更新」；如果还有讨论在进行，应用会等任务结束再重启，也可以在退出时安装。
+
+标题栏可以切换浅色、深色或跟随系统的外观。遇到问题或有想法，点标题栏的「反馈」告诉我们，截图可以直接粘贴。
 
 ### 第一次使用
 
@@ -179,7 +186,7 @@ Codex、Claude Code 和 WorkBuddy 在同一个讨论组里会接着上次的对�
 
 <br>
 
-应用内的一键安装会从各家官方渠道下载程序。DeepSeek、WorkBuddy、Qoder 国际版和 Qoder 中国版共用应用管理的 Node.js，首次需要时会自动准备。如果你更习惯自己安装：
+应用内的一键安装会从各家官方渠道下载程序。DeepSeek、WorkBuddy、Qoder 国际版、Qoder 中国版、Kimi Code 和 Qwen Code 共用应用管理的 Node.js，首次需要时会自动准备。如果你更习惯自己安装：
 
 - **Codex**：安装 Codex 桌面版或 `codex` 命令行并登录，应用会自动识别。
 - **Antigravity**：在 PowerShell 中运行下面的命令，装好后在新终端里执行一次 `agy` 完成登录。
@@ -205,7 +212,23 @@ Codex、Claude Code 和 WorkBuddy 在同一个讨论组里会接着上次的对�
   ```
 - **ZCode**：官方没有提供 Windows 版命令行。应用内一键安装的是我们用 [ZCode 官方源码](https://github.com/zai-org/ZCode)（Apache-2.0）构建的单文件版本，发布在本项目的 Releases 里，下载时会校验 SHA-256；构建方法见 `scripts/build-zcode-cli.mjs`。也可以自己按 ZCode 仓库的说明构建。装好后运行 `zcode login` 登录，模型在 ZCode 自己的配置里选择。
 
-装好后回到应用，在「引擎」面板里点「刷新」即可。如果 Agent 装在不常见的位置，可以用 `CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH`、`QODER_BINARY_PATH`、`QODERCN_BINARY_PATH`、`ZCODE_BINARY_PATH` 等环境变量告诉应用去哪里找。
+- **Kimi Code**：用 npm 安装后启动，在会话里输入 `/login` 登录 Kimi 账号或配置 API Key。Windows 上需要先装好 Git for Windows。
+  ```powershell
+  npm.cmd install -g @moonshot-ai/kimi-code
+  kimi
+  ```
+- **Qwen Code**：用 npm 安装后启动，在会话里输入 `/auth` 登录。
+  ```powershell
+  npm.cmd install -g @qwen-code/qwen-code
+  qwen
+  ```
+- **Grok Build**：用 npm 安装后运行 `grok login`，按提示在浏览器登录；也可以设置 `XAI_API_KEY` 使用 xAI API Key。
+  ```powershell
+  npm.cmd install -g @xai-official/grok
+  grok login
+  ```
+
+装好后回到应用，在「引擎」面板里点「刷新」即可。如果 Agent 装在不常见的位置，可以用 `CODEX_BINARY_PATH`、`CLAUDE_BINARY_PATH`、`AGY_BINARY_PATH`、`DSH_BINARY_PATH`、`CODEBUDDY_BINARY_PATH`、`QODER_BINARY_PATH`、`QODERCN_BINARY_PATH`、`ZCODE_BINARY_PATH` 等环境变量告诉应用去哪里找；Grok 会读取 `GROK_HOME`。
 
 </details>
 
@@ -240,7 +263,7 @@ npm.cmd run release:win
 
 所有讨论记录、交付文档、代码改动记录和流程设置都只保存在你自己的电脑上。各个 Agent 使用的是你本机已登录的账号，Agent 请求不经过本项目的统计服务器。
 
-应用默认开启匿名启动统计，可在「存储」中关闭。启动时发送每天更换的随机码，正常退出时单独发送本次运行秒数。统计服务不保存 IP、账号、设备信息或讨论内容。仅用于作者统计使用人数与各版本更新人数
+应用默认开启匿名启动统计，可在「存储」中关闭。启动时发送每天更换的随机码，正常退出时单独发送本次运行秒数。统计服务不保存 IP、账号、设备信息或讨论内容，仅用于作者统计使用人数与各版本更新人数。
 
 只有你在「反馈」窗口点了提交，才会发送你填写的文字和截图，以及你勾选时附带的运行日志（已去除密钥和令牌，不含对话内容）。
 

@@ -31,7 +31,7 @@ They draft on their own, review each other and vote, then hand you an answer the
 <td width="33%" valign="top">
 
 **Many agents, one answer**<br>
-Codex, Claude Code, Antigravity, DeepSeek and more draft their proposals back to back, then pick each other's apart and vote until it's unanimous. What you get is no longer one model's first instinct.
+Codex, Claude Code, Antigravity, DeepSeek, Kimi, Qwen, Grok and more draft their proposals back to back, then pick each other's apart and vote until it's unanimous. What you get is no longer one model's first instinct.
 
 </td>
 <td width="33%" valign="top">
@@ -130,6 +130,8 @@ Copy any built-in workflow with one click and edit it. The editor checks your fl
 The agents do the talking, but you keep the wheel:
 
 - **Step in any time**: while the discussion runs, add requirements, correct its course or attach reference material
+- **Ask about a passage**: select text in a deliverable or a code diff and choose **Ask about selection** to ask about it; you can quote several passages at once
+- **Direct chat after delivery**: once a session is done, switch to **Direct chat** and the moderator answers you directly, or @ a member to answer alone, without starting another round
 - **Pause and resume**: want to see where everyone stands? Pause whenever you like
 - **Wrap up early**: good enough already? Have the moderator finish and deliver
 - **Stop any time**: one click ends the session and every agent process is shut down cleanly
@@ -150,10 +152,13 @@ Configure every seat on its own: which agent, which model, how hard it thinks, a
 | **WorkBuddy** | Uses the `codebuddy` CLI |
 | **Qoder** | International edition (qoder.com accounts), using the `qoder` CLI; installable from the app |
 | **Qoder CN** | China edition (qoder.cn accounts, formerly Tongyi Lingma), using the `qodercn` CLI; installable from the app |
-| **ZCode** | Uses the `zcode` CLI; installable from the app, signing in with Zhipu BigModel or Z.ai |
+| **ZCode** | Uses the `zcode` CLI, signing in with Zhipu BigModel or Z.ai |
+| **Kimi Code** | Moonshot AI's `kimi` CLI; sign in with a Kimi account or an API key |
+| **Qwen Code** | The `qwen` CLI; sign in with a Qwen account or configure a model provider |
+| **Grok Build** | xAI's `grok` CLI; sign in with SuperGrok or X Premium+, or use an xAI API key |
 | **Custom API** | Any OpenAI-compatible model service; just enter the URL and key |
 
-Codex, Claude Code and WorkBuddy pick up their earlier conversation within a session instead of rereading everything each round. The bottom-left corner shows which agents are ready. The **Engines** panel shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
+Every agent above except Custom API can be installed from inside the app. Codex, Claude Code and WorkBuddy, plus Kimi Code, Qwen Code and Grok Build where their CLI supports it, pick up their earlier conversation within a session instead of rereading everything each round. The bottom-left corner shows which agents are ready. The **Engines** panel shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
 
 ![Engines panel](docs/screenshots/en/engines.png)
 
@@ -165,7 +170,9 @@ Codex, Claude Code and WorkBuddy pick up their earlier conversation within a ses
 
 Windows is supported today. Download `Agent-Parliaments-x.y.z-Setup.exe` from [Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) and run it, or run from source (see below).
 
-The interface comes in English, Japanese and Simplified Chinese; switch it with the language button at the top right. Installed copies check for new versions at launch and while running. When one is out, a "New version" badge appears at the top right: open it and choose **Download and restart**. Once the download finishes, the app restarts and installs it.
+The interface comes in English, Japanese and Simplified Chinese; switch it with the language button at the top right. Installed copies check for new versions at launch and while running. When one is out, a "New version" badge appears at the top right: open it and choose **Download and restart**. If a session is still running, the app waits for it to finish before restarting, or you can install the update when you quit.
+
+Switch between light, dark or the system's appearance from the title bar. Hit a problem or have an idea? Click **Feedback** in the title bar to tell us; screenshots paste straight in.
 
 ### First run
 
@@ -179,7 +186,7 @@ The interface comes in English, Japanese and Simplified Chinese; switch it with 
 
 <br>
 
-The in-app installer downloads each agent from its official source. DeepSeek, WorkBuddy, Qoder and Qoder CN share an app-managed Node.js runtime that is set up on first use. If you prefer to install them yourself:
+The in-app installer downloads each agent from its official source. DeepSeek, WorkBuddy, Qoder, Qoder CN, Kimi Code and Qwen Code share an app-managed Node.js runtime that is set up on first use. If you prefer to install them yourself:
 
 - **Codex**: install the Codex desktop app or the `codex` CLI and sign in; the app finds it automatically.
 - **Antigravity**: run the command below in PowerShell, then run `agy` once in a new terminal to sign in.
@@ -205,7 +212,23 @@ The in-app installer downloads each agent from its official source. DeepSeek, Wo
   ```
 - **ZCode**: there is no official Windows CLI. The in-app install is a single-file build we make from the [official ZCode source](https://github.com/zai-org/ZCode) (Apache-2.0), published in this project's Releases and checked against its SHA-256 when downloaded; `scripts/build-zcode-cli.mjs` shows how it is built. You can also build it yourself as the ZCode repository describes. Then sign in with `zcode login`. The model is chosen in ZCode's own config.
 
-Then click **Refresh** in the Engines panel. If an agent lives somewhere unusual, point the app to it with environment variables such as `CODEX_BINARY_PATH`, `AGY_BINARY_PATH`, `CODEBUDDY_BINARY_PATH`, `QODER_BINARY_PATH`, `QODERCN_BINARY_PATH` or `ZCODE_BINARY_PATH`.
+- **Kimi Code**: install it with npm, start it and type `/login` to sign in with a Kimi account or set an API key. On Windows it needs Git for Windows.
+  ```powershell
+  npm.cmd install -g @moonshot-ai/kimi-code
+  kimi
+  ```
+- **Qwen Code**: install it with npm, start it and type `/auth` to sign in.
+  ```powershell
+  npm.cmd install -g @qwen-code/qwen-code
+  qwen
+  ```
+- **Grok Build**: install it with npm and run `grok login` to sign in through the browser, or set `XAI_API_KEY` to use an xAI API key.
+  ```powershell
+  npm.cmd install -g @xai-official/grok
+  grok login
+  ```
+
+Then click **Refresh** in the Engines panel. If an agent lives somewhere unusual, point the app to it with environment variables such as `CODEX_BINARY_PATH`, `CLAUDE_BINARY_PATH`, `AGY_BINARY_PATH`, `DSH_BINARY_PATH`, `CODEBUDDY_BINARY_PATH`, `QODER_BINARY_PATH`, `QODERCN_BINARY_PATH` or `ZCODE_BINARY_PATH`; Grok reads `GROK_HOME`.
 
 </details>
 
