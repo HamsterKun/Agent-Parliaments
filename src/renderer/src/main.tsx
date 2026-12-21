@@ -13,6 +13,14 @@ import '@fontsource/biz-udmincho/400.css';
 import '@fontsource/biz-udmincho/700.css';
 import '@fontsource/kaushan-script';
 import './index.css';
+import './dark.css';
+
+// Appearance: the main process applies the chosen theme (or the system's) to Chromium, so the media query
+// already reflects it. Set before the first render, so a dark window never flashes light.
+const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+const applyScheme = () => document.documentElement.classList.toggle('dark', darkScheme.matches);
+applyScheme();
+darkScheme.addEventListener('change', applyScheme);
 
 // Script errors in the window go to the system log too, where they can be found after the fact
 window.addEventListener('error', event => {

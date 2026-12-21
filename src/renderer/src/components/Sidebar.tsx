@@ -219,7 +219,7 @@ export const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-60 shrink-0 bg-[#F4F5F7] flex flex-col h-full select-none px-3 pt-2 pb-3">
+    <aside className="w-60 shrink-0 bg-[var(--bg-chrome)] flex flex-col h-full select-none px-3 pt-2 pb-3">
       {/* Airy, Borderless "New Chamber" Nav Item (mirrors Codex Desktop's "New chat") */}
       <button
         type="button"

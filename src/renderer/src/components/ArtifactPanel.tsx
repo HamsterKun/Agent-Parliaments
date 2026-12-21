@@ -667,7 +667,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   return (
     <aside
       ref={panelRef}
-      className={`inspector-panel relative shrink-0 border-l border-zinc-100/90 bg-[#FAFAFB] flex flex-col h-full ${panelWidth === null ? 'w-[348px] xl:w-[392px]' : ''}`}
+      className={`inspector-panel relative shrink-0 border-l border-zinc-100/90 bg-[var(--bg-inspector)] flex flex-col h-full ${panelWidth === null ? 'w-[348px] xl:w-[392px]' : ''}`}
       style={{ width: panelWidth ?? undefined, maxWidth: `calc(100% - ${CHAT_MIN_WIDTH}px)`, minWidth: INSPECTOR_MIN_WIDTH }}
     >
       <PanelResizeHandle panel={panelRef} width={panelWidth} onCommit={commitPanelWidth} />
@@ -1007,7 +1007,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
                     {/* Inline Member Editor */}
                     {expanded && (
-                      <div className="px-3 pb-3 pt-2.5 border-t border-zinc-100 space-y-3 bg-[#FAFAFB] rounded-b-xl">
+                      <div className="px-3 pb-3 pt-2.5 border-t border-zinc-100 space-y-3 bg-[var(--bg-inspector)] rounded-b-xl">
                         <div>
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                             {t('artifact.member.seatName')}
@@ -1215,7 +1215,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
         /* Tab 2: Deliverable Document */
         <div className="flex-1 flex flex-col min-h-0 bg-white">
           {session.deliverableHistory.length > 1 && (
-            <div className="px-4 py-2 border-b border-zinc-100/90 flex items-center gap-1.5 overflow-x-auto bg-[#FAFAFB]">
+            <div className="px-4 py-2 border-b border-zinc-100/90 flex items-center gap-1.5 overflow-x-auto bg-[var(--bg-inspector)]">
               <span className="text-[10.5px] font-medium text-zinc-400 shrink-0 mr-0.5">{t('artifact.version')}</span>
               {session.deliverableHistory.map((d) => {
                 const active = activeDeliverable?.version === d.version;

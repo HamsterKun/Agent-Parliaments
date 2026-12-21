@@ -22,6 +22,7 @@ import { WorkflowInspector } from './WorkflowInspector';
 import { WorkflowNodeCard, WORKFLOW_CARD_WIDTH, type CanvasNode } from './WorkflowNodeCard';
 import { categoryStyle, nodeIcons, workflowButton, workflowIconBadge, workflowPrimaryButton } from './workflow-ui';
 import { SelectMenu, selectTrigger } from '../SelectMenu';
+import { useDarkMode } from '../../useColorScheme';
 
 const nodeTypes = { workflow: WorkflowNodeCard };
 const edgeTypes = { workflow: WorkflowEdgeLine };
@@ -71,6 +72,7 @@ export function WorkflowEditor() {
 
 function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
   useT();
+  const dark = useDarkMode();
   const locale = useParliamentStore(state => state.locale);
   const workflows = useParliamentStore(state => state.workflows);
   const openWorkflowEditor = useParliamentStore(state => state.openWorkflowEditor);
@@ -475,7 +477,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
           <Save size={14} />{t('workflow.editor.save')} {dirty && <span aria-label={t('workflow.editor.unsavedDot')} className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
         </button>}
       </div>
-      {readOnly && <div className="flex shrink-0 items-center gap-2 border-b border-zinc-100/90 bg-[#FAFAFB] px-4 py-2 text-[11px] text-zinc-500">
+      {readOnly && <div className="flex shrink-0 items-center gap-2 border-b border-zinc-100/90 bg-[var(--bg-inspector)] px-4 py-2 text-[11px] text-zinc-500">
         <LockKeyhole size={12} className="text-zinc-400" />{t('workflow.editor.readOnlyBanner')}
       </div>}
       {notice && <div role="status"
@@ -487,7 +489,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
           onTransitionEnd={event => {
             if (event.target === event.currentTarget && event.propertyName === 'width') void flow.fitView({ ...fitOptions, duration: 220 });
           }}
-          className={`shrink-0 overflow-x-hidden overflow-y-auto border-r border-zinc-100/90 bg-[#FAFAFB] transition-[width] duration-200 ease-[var(--ease-out)] ${
+          className={`shrink-0 overflow-x-hidden overflow-y-auto border-r border-zinc-100/90 bg-[var(--bg-inspector)] transition-[width] duration-200 ease-[var(--ease-out)] ${
             paletteCollapsed ? 'w-14 px-2 py-2.5' : 'w-40 xl:w-56 px-3 py-2.5'
           }`}>
           <div className={`mb-2 flex items-center ${paletteCollapsed ? 'justify-center' : 'justify-between pl-1'}`}>
@@ -535,7 +537,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
             ))}
           </div>
         </aside>
-        <div className="workflow-canvas relative min-w-0 flex-1 bg-[#fafafb]" onDrop={drop} onDragOver={event => {
+        <div className="workflow-canvas relative min-w-0 flex-1 bg-[var(--bg-inspector)]" onDrop={drop} onDragOver={event => {
           if (!locked && event.dataTransfer.types.includes(dragType)) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
@@ -544,7 +546,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
           {!draft.nodes.length && <p className="pointer-events-none absolute inset-0 z-[1] grid place-items-center px-4 text-center text-xs text-zinc-400">
             {t('workflow.canvas.empty')}
           </p>}
-          <ReactFlow nodes={rfNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode="light"
+          <ReactFlow nodes={rfNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode={dark ? 'dark' : 'light'}
             proOptions={{ hideAttribution: true }}
             nodesDraggable={!locked} nodesConnectable={!locked} edgesReconnectable={false}
             connectOnClick={false} connectionMode={ConnectionMode.Strict} connectionRadius={34}
@@ -562,7 +564,7 @@ function WorkflowStudio({ initialPreset }: { initialPreset: WorkflowPreset }) {
             onPaneClick={() => { setSelection(undefined); setShowIssues(false); }}
             onNodesChange={handleNodesChange} onNodeDragStop={handleNodeDragStop} onConnect={connect}
             onDelete={({ nodes, edges }) => remove(new Set(nodes.map(node => node.id)), new Set(edges.map(edge => edge.id)))}>
-            <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#D8DBE2" />
+            <Background variant={BackgroundVariant.Dots} gap={18} size={1} color={dark ? '#34363d' : '#D8DBE2'} />
             <WorkflowAlignmentGuides guides={alignmentGuides} />
             <Controls showInteractive={false} />
             <MiniMap<CanvasNode> pannable zoomable nodeStrokeWidth={2} nodeBorderRadius={4} style={{ width: 132, height: 84 }}

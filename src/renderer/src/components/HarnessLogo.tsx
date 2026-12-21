@@ -112,19 +112,22 @@ const CustomApiMark: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
+/** Brand marks drawn in black: shown in white on the dark theme's tiles */
+const DARK_GLYPH = new Set<HarnessId>(['grok', 'qoder', 'zcode']);
+
 const CONTAINER_STYLE: Record<HarnessId, string> = {
-  codex: 'bg-white text-zinc-900 border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]',
-  antigravity: 'bg-white border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]',
-  claude: 'bg-[#FFF9F6] border-[#F0D9CE] shadow-[0_1px_2px_rgba(217,119,87,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
-  deepseek: 'bg-[#F5F8FF] border-[#D8E4FF] shadow-[0_1px_2px_rgba(77,107,254,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
-  workbuddy: 'bg-[#F0FDF9] border-[#C5F1E2] shadow-[0_1px_2px_rgba(14,199,168,0.12),inset_0_1px_0_rgba(255,255,255,0.85)]',
-  qoder: 'bg-[#F2FBF4] border-[#CBEBD3] shadow-[0_1px_2px_rgba(22,163,74,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
-  qodercn: 'bg-[#FFF5EE] border-[#FBD9C2] shadow-[0_1px_2px_rgba(234,88,12,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
-  zcode: 'bg-[#F3F6FF] border-[#D5DEFF] shadow-[0_1px_2px_rgba(47,91,234,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  codex: 'bg-white text-zinc-900 border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_var(--inset-highlight)]',
+  antigravity: 'bg-white border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_var(--inset-highlight)]',
+  claude: 'bg-[#FFF9F6] border-[#F0D9CE] shadow-[0_1px_2px_rgba(217,119,87,0.1),inset_0_1px_0_var(--inset-highlight)] dark:bg-[color-mix(in_oklab,#D97757_13%,#1d1e23)] dark:border-[color-mix(in_oklab,#D97757_30%,#1d1e23)]',
+  deepseek: 'bg-[#F5F8FF] border-[#D8E4FF] shadow-[0_1px_2px_rgba(77,107,254,0.1),inset_0_1px_0_var(--inset-highlight)] dark:bg-[color-mix(in_oklab,#4D6BFE_13%,#1d1e23)] dark:border-[color-mix(in_oklab,#4D6BFE_30%,#1d1e23)]',
+  workbuddy: 'bg-[#F0FDF9] border-[#C5F1E2] shadow-[0_1px_2px_rgba(14,199,168,0.12),inset_0_1px_0_var(--inset-highlight)] dark:bg-[color-mix(in_oklab,#0EC7A8_13%,#1d1e23)] dark:border-[color-mix(in_oklab,#0EC7A8_30%,#1d1e23)]',
+  qoder: 'bg-[#F2FBF4] border-[#CBEBD3] shadow-[0_1px_2px_rgba(22,163,74,0.1),inset_0_1px_0_var(--inset-highlight)] dark:bg-[color-mix(in_oklab,#16A34A_13%,#1d1e23)] dark:border-[color-mix(in_oklab,#16A34A_30%,#1d1e23)]',
+  qodercn: 'bg-[#FFF5EE] border-[#FBD9C2] shadow-[0_1px_2px_rgba(234,88,12,0.1),inset_0_1px_0_var(--inset-highlight)] dark:bg-[color-mix(in_oklab,#EA580C_13%,#1d1e23)] dark:border-[color-mix(in_oklab,#EA580C_30%,#1d1e23)]',
+  zcode: 'bg-[#F3F6FF] border-[#D5DEFF] shadow-[0_1px_2px_rgba(47,91,234,0.1),inset_0_1px_0_var(--inset-highlight)] dark:bg-[color-mix(in_oklab,#2F5BEA_13%,#1d1e23)] dark:border-[color-mix(in_oklab,#2F5BEA_30%,#1d1e23)]',
   kimi: 'bg-sky-50 text-sky-800 border-sky-200/80',
   qwen: 'bg-violet-50 text-violet-800 border-violet-200/80',
-  grok: 'bg-white border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]',
-  'custom-api': 'bg-teal-50/90 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.1),inset_0_1px_0_rgba(255,255,255,0.85)]',
+  grok: 'bg-white border-zinc-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.06),inset_0_1px_0_var(--inset-highlight)]',
+  'custom-api': 'bg-teal-50/90 border-teal-200/80 shadow-[0_1px_2px_rgba(13,148,136,0.1),inset_0_1px_0_var(--inset-highlight)]',
 };
 
 export const HarnessLogo: React.FC<HarnessLogoProps> = ({
@@ -138,7 +141,7 @@ export const HarnessLogo: React.FC<HarnessLogoProps> = ({
     brandImage ? (
       <img
         src={brandImage}
-        className={`${iconCls} object-contain ${harnessId === 'workbuddy' ? 'scale-110' : ''}`}
+        className={`${iconCls} object-contain ${harnessId === 'workbuddy' ? 'scale-110' : ''} ${DARK_GLYPH.has(harnessId) ? 'dark:invert' : ''}`}
         alt=""
         draggable={false}
       />

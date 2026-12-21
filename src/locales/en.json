@@ -829,6 +829,10 @@
     "feedback.error.empty": "Write something or attach a screenshot.",
     "feedback.error.busy": "Too many people are sending feedback right now. Try again later.",
     "feedback.error.rejected": "The server did not accept this feedback. Shorten it or remove some images and try again.",
-    "feedback.error.network": "Could not send. Check your connection and try again."
+    "feedback.error.network": "Could not send. Check your connection and try again.",
+    "theme.menuTitle": "Appearance",
+    "theme.system": "Use system setting",
+    "theme.light": "Light",
+    "theme.dark": "Dark"
   }
 }

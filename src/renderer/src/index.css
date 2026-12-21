@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* dark: utilities follow the app's appearance (the class on <html>), not only the system setting */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   /* Body, settings and options. English: Source Serif 4, a serif that stays clear at small sizes (bundled
      in main.tsx); Chinese text inside it falls back to Microsoft YaHei UI. The name stays --font-sans
@@ -113,6 +116,9 @@
   --focus-ring: rgba(37, 99, 235, 0.55);
   --field-focus-border: rgba(24, 24, 27, 0.34);
   --field-focus-halo: 0 0 0 3px rgba(24, 24, 27, 0.07);
+
+  /* The lit top edge of raised tiles and badges */
+  --inset-highlight: rgba(255, 255, 255, 0.88);
 
   --scrollbar-thumb: rgba(15, 23, 42, 0.14);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);

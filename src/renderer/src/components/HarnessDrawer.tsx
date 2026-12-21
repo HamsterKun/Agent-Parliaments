@@ -153,7 +153,7 @@ export const HarnessDrawer: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#FAFAFB]">
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[var(--bg-inspector)]">
           {optionsError && <p role="alert" className="text-xs text-rose-700">{optionsError}</p>}
           {harnesses.map((h) => {
             const installId = h.id === 'custom-api' ? undefined : h.id;

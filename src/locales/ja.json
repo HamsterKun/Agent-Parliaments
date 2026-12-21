@@ -808,6 +808,10 @@
     "feedback.error.empty": "内容を入力するか、スクリーンショットを添付してください。",
     "feedback.error.busy": "送信が混み合っています。しばらくしてからお試しください。",
     "feedback.error.rejected": "サーバーが受け付けませんでした。内容を短くするか画像を減らして再送してください。",
-    "feedback.error.network": "送信できませんでした。ネットワークを確認して再度お試しください。"
+    "feedback.error.network": "送信できませんでした。ネットワークを確認して再度お試しください。",
+    "theme.menuTitle": "外観",
+    "theme.system": "システムに合わせる",
+    "theme.light": "ライト",
+    "theme.dark": "ダーク"
   }
 }

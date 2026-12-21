@@ -5,6 +5,7 @@ import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
 import { LanguageMenu } from './components/LanguageMenu';
+import { ThemeMenu } from './components/ThemeMenu';
 import { WhatsNewDialog } from './components/WhatsNewDialog';
 import { FeedbackDialog, useFeedbackStore } from './components/FeedbackDialog';
 import { UpdateMenu } from './components/UpdateMenu';
@@ -130,7 +131,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#F4F5F7] text-[#18181B] overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[var(--bg-chrome)] text-[var(--ink)] overflow-hidden">
       <WhatsNewDialog />
       <FeedbackDialog />
       {/* Unified frameless title bar */}
@@ -150,6 +151,7 @@ export const App: React.FC = () => {
           </button>
           <UpdateMenu />
           <LanguageMenu />
+          <ThemeMenu />
           <StorageMenu />
           <button
             type="button"

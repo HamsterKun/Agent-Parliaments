@@ -277,7 +277,7 @@ const MessageRowView: React.FC<{
   if (msg.senderType === 'user') {
     return (
       <div className="flex justify-end py-2">
-        <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F5F6F8] border border-zinc-950/[0.06] shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-4 py-3 space-y-2">
+        <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F5F6F8] dark:bg-[#222328] border border-zinc-950/[0.06] shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-4 py-3 space-y-2">
           <div className="text-[10.5px] font-medium text-zinc-400 flex items-center justify-between gap-4">
             <span>{t('chat.yourInstruction')}</span>
             {msg.round > 0 && <span className="kbd-meta text-zinc-400">R{msg.round}</span>}
@@ -1123,7 +1123,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           )}
           {showCriteria && (
-            <div className="px-4 py-3 rounded-t-[15px] border-b border-zinc-200/65 bg-[#FAFAFB] space-y-2">
+            <div className="px-4 py-3 rounded-t-[15px] border-b border-zinc-200/65 bg-[var(--bg-inspector)] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-700">
                   <Target className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
@@ -1160,7 +1160,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
           {(pendingAttachments.length > 0 || stagingFiles) && (
             <div
-              className={`px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-[#FAFAFB] ${
+              className={`px-3.5 py-2.5 flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-[var(--bg-inspector)] ${
                 showCriteria ? '' : 'rounded-t-[15px]'
               }`}
             >

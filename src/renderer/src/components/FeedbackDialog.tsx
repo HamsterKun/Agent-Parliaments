@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
-import { CheckCircle2, ImagePlus, LoaderCircle, MessageSquareHeart, X } from 'lucide-react';
+import { CheckCircle2, ImagePlus, LoaderCircle, X } from 'lucide-react';
 import { create } from 'zustand';
 import type { FeedbackImage } from '@shared/types';
 import { useT } from '../store/useParliamentStore';
+import { AppLogo } from './AppLogo';
 
 const MAX_IMAGES = 4;
 const MAX_TEXT = 5000;
@@ -132,16 +133,15 @@ export function FeedbackDialog() {
       onClose={() => { hide(); if (state === 'sent') reset(); }}
       onCancel={event => { if (state === 'sending') event.preventDefault(); }}
       className="app-no-drag surface-float anim-pop-in m-auto w-[520px] max-w-[92vw] rounded-2xl text-zinc-900 backdrop:bg-zinc-950/15 backdrop:backdrop-blur-[3px]">
-      <header className="flex items-start gap-3 px-5 pt-5 pb-3">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-500 ring-1 ring-rose-100">
-          <MessageSquareHeart size={18} />
-        </span>
+      {/* Same header as the release notes dialog: the app's mark, its wordmark, then the title */}
+      <header className="flex items-center gap-3 px-5 pt-5 pb-4">
+        <AppLogo className="size-10 shrink-0" />
         <div className="min-w-0 flex-1">
-          <h2 id="feedback-title" className="text-[15px] font-semibold leading-snug">{t('feedback.title')}</h2>
-          <p className="mt-0.5 text-xs text-zinc-500">{t('feedback.subtitle')}</p>
+          <span className="brand-wordmark text-zinc-500">Agent Parliaments</span>
+          <h2 id="feedback-title" className="text-base font-semibold leading-snug tracking-[-0.01em]">{t('feedback.title')}</h2>
         </div>
         <button type="button" aria-label={t('common.close')} disabled={state === 'sending'} onClick={() => dialog.current?.close()}
-          className="cursor-pointer rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:cursor-default disabled:opacity-40">
+          className="cursor-pointer self-start rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:cursor-default disabled:opacity-40">
           <X size={15} />
         </button>
       </header>
@@ -201,7 +201,8 @@ export function FeedbackDialog() {
               <p role="alert" className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error || t('feedback.unavailable')}</p>
             )}
           </div>
-          <footer className="flex justify-end p-5 pt-4">
+          <footer className="flex items-center justify-between gap-3 p-5 pt-4">
+            <p className="min-w-0 text-[11.5px] text-zinc-500">{t('feedback.subtitle')}</p>
             <button type="button" onClick={() => void submit()} disabled={state === 'sending' || !available}
               className="btn-primary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60">
               {state === 'sending' && <LoaderCircle size={13} className="animate-spin" />}

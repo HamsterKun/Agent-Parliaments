@@ -808,6 +808,10 @@
     "feedback.error.empty": "请填写反馈内容，或附上一张截图。",
     "feedback.error.busy": "提交的人有点多，请稍后再试。",
     "feedback.error.rejected": "服务器没有接收这条反馈，请缩短内容或减少图片后重试。",
-    "feedback.error.network": "提交失败，请检查网络后重试。"
+    "feedback.error.network": "提交失败，请检查网络后重试。",
+    "theme.menuTitle": "外观",
+    "theme.system": "跟随系统",
+    "theme.light": "浅色",
+    "theme.dark": "深色"
   }
 }
