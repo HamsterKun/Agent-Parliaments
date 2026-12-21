@@ -30,7 +30,13 @@ function escapePowerShell(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/** An install with no progress for this long (no bytes, no new step) is stopped */
+export const INSTALL_IDLE_MINUTES = 10;
+
 export class HarnessInstaller {
+  /** How long an install may go without progress before it is stopped */
+  idleTimeoutMs = INSTALL_IDLE_MINUTES * 60_000;
+
   private readonly file: string;
   private directory: string;
   private installations: Catalog = {};
@@ -93,9 +99,21 @@ export class HarnessInstaller {
     this.assertAvailable();
     if (this.active) throw new Error(t('install.alreadyRunning'));
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)]);
-    const promise = this.installTo(id, this.directory, progress => notify({ id, ...progress }), signal)
-      .finally(() => { this.active = undefined; });
+    // No fixed time limit: a large engine (Antigravity is ~300 MB) on a slow link can take an hour and still
+    // finish. An install stops only when it has made no progress for a while.
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const progressed = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => controller.abort(new Error(t('install.noProgress', { minutes: INSTALL_IDLE_MINUTES }))),
+        this.idleTimeoutMs);
+    };
+    progressed();
+    const signal = controller.signal;
+    const promise = this.installTo(id, this.directory, progress => { progressed(); notify({ id, ...progress }); }, signal)
+      .finally(() => {
+        clearTimeout(idle);
+        this.active = undefined;
+      });
     this.active = { id, controller, promise };
     return promise;
   }

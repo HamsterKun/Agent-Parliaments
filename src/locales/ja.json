@@ -812,6 +812,7 @@
     "theme.menuTitle": "外観",
     "theme.system": "システムに合わせる",
     "theme.light": "ライト",
-    "theme.dark": "ダーク"
+    "theme.dark": "ダーク",
+    "install.noProgress": "{minutes} 分間進まなかったため、インストールを中止しました。回線が遅いか切断された可能性があります。ネットワークやプロキシを確認して再試行してください。"
   }
 }
