@@ -147,7 +147,7 @@ Agent Parliaments では、エージェント同士が会議を開きます。�
 |---|---|
 | **Google Antigravity** | ローカルの `agy` CLI を使用 |
 | **OpenAI Codex** | Codex デスクトップアプリまたは `codex` CLI を自動検出 |
-| **Claude Code** | ローカルの `claude` CLI を使用。より長いコンテキストウィンドウも選べる |
+| **Claude Code** | `claude` CLI、または Claude デスクトップアプリに同梱の Claude Code を自動検出。より長いコンテキストウィンドウも選べる |
 | **DeepSeek Harness** | DSH デスクトップアプリまたは `dsh` CLI を自動検出 |
 | **WorkBuddy** | `codebuddy` CLI を使用 |
 | **Qoder 国際版** | qoder.com アカウント。`qoder` CLI を使用。アプリからインストール可能 |

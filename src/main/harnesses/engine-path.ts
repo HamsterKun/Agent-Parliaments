@@ -32,7 +32,7 @@ export function remapPath(value: string, moves: Moves, directory?: [string, stri
 
 // The installer never adds to the global PATH. Update only existing user entries, never machine PATH.
 // Read the unexpanded registry value and preserve its type. Refuse to overwrite a concurrent edit.
-async function userPath(change?: { before: string; after: string }): Promise<string> {
+async function userPath(change?: { before: string; after: string }, timeout = 15_000): Promise<string> {
   const script = `
     $ErrorActionPreference = 'Stop'
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', ${change ? '$true' : '$false'})
@@ -58,10 +58,18 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
   const { stdout } = await promisify(execFile)(loginShell(), [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', encode(script),
   ], {
-    windowsHide: true, timeout: 15000,
+    windowsHide: true, timeout,
     env: { ...process.env, AP_PATH_WRITE: change ? '1' : '', AP_PATH_BEFORE: encode(change?.before ?? ''), AP_PATH_AFTER: encode(change?.after ?? '') },
   });
   return Buffer.from(stdout.trim(), 'base64').toString('utf16le');
+}
+
+// Explorer and already-running apps may still have the PATH from before a CLI was installed.
+export async function currentUserPath(): Promise<string[]> {
+  if (process.platform !== 'win32') return [];
+  const raw = await userPath(undefined, 3000).catch(() => '');
+  return raw.split(';').map(entry => entry.trim().replace(/^"|"$/g, '')
+    .replace(/%([^%]+)%/g, (token, key) => process.env[key] ?? token)).filter(entry => path.isAbsolute(entry));
 }
 
 export async function updateEnginePath(moves: Moves, directory?: [string, string]): Promise<() => Promise<void>> {

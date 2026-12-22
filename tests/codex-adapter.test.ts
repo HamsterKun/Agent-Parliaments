@@ -12,6 +12,18 @@ vi.mock('node:child_process', async importOriginal => {
 
 const realSpawn = (await vi.importActual<typeof import('node:child_process')>('node:child_process')).spawn;
 
+it('runs JS probes in Node mode under Electron while preserving the command environment', async () => {
+  const versions = process.versions;
+  Object.defineProperty(process, 'versions', { configurable: true, value: { ...versions, electron: 'test' } });
+  try {
+    const output = await runHarnessCommand({ file: process.execPath, args: [], env: { ...process.env, AP_TEST: 'ok' } },
+      ['-p', 'process.env.ELECTRON_RUN_AS_NODE + process.env.AP_TEST'], 5000);
+    expect(output.trim()).toBe('1ok');
+  } finally {
+    Object.defineProperty(process, 'versions', { configurable: true, value: versions });
+  }
+});
+
 const server = String.raw`
 const fs = require('node:fs');
 const rl = require('node:readline').createInterface({ input: process.stdin });

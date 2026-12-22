@@ -555,10 +555,7 @@ async function applyDshContextWindow(command: HarnessCommand, patch: string, plu
   const file = path.join(tmpdir(), `parliaments-dsh-context-${randomUUID()}.yml`);
   try {
     fs.writeFileSync(file, patch, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    const dumpCommand = process.versions.electron && command.file === process.execPath
-      ? { ...command, env: { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } }
-      : command;
-    const composed = await runHarnessCommand(dumpCommand, ['--profile', 'headless', '--patch', file, '--dump-config'], STARTUP_TIMEOUT, config.cwd);
+    const composed = await runHarnessCommand(command, ['--profile', 'headless', '--patch', file, '--dump-config'], STARTUP_TIMEOUT, config.cwd);
     // A Cordis overlay replaces the entire plugin config, so start from the composed route.
     return patch + dshContextOverlay(composed, pluginId, provider, config.modelId, config.contextWindow);
   } catch {

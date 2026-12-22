@@ -147,7 +147,7 @@ Agent Parliaments 让它们直接开会：每位成员先独立写方案，互�
 |---|---|
 | **Google Antigravity** | 使用本机的 `agy` 命令行 |
 | **OpenAI Codex** | 自动识别 Codex 桌面版或 `codex` 命令行 |
-| **Claude Code** | 使用本机的 `claude` 命令行，可选更长的上下文窗口 |
+| **Claude Code** | 自动识别 `claude` 命令行或 Claude 桌面版自带的 Claude Code，可选更长的上下文窗口 |
 | **DeepSeek Harness** | 自动识别 DSH 桌面版或 `dsh` 命令行 |
 | **WorkBuddy** | 使用 `codebuddy` 命令行 |
 | **Qoder国际版** | qoder.com 账号，使用 `qoder` 命令行，可在应用内一键安装 |

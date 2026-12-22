@@ -147,7 +147,7 @@ Configure every seat on its own: which agent, which model, how hard it thinks, a
 |---|---|
 | **Google Antigravity** | Uses the local `agy` CLI |
 | **OpenAI Codex** | Detects the Codex desktop app or the `codex` CLI |
-| **Claude Code** | Uses the local `claude` CLI, with an optional longer context window |
+| **Claude Code** | Detects the `claude` CLI or the Claude Code bundled with the Claude desktop app, with an optional longer context window |
 | **DeepSeek Harness** | Detects the DSH desktop app or the `dsh` CLI |
 | **WorkBuddy** | Uses the `codebuddy` CLI |
 | **Qoder** | International edition (qoder.com accounts), using the `qoder` CLI; installable from the app |

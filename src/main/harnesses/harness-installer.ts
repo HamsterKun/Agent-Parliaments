@@ -355,7 +355,7 @@ export class HarnessInstaller {
     if (!binaryPath || /codebuddy-lite-wb\.mjs$/i.test(binaryPath)) return undefined;
     const isNode = /\.[cm]?js$/i.test(binaryPath) || path.basename(binaryPath) === 'codebuddy';
     if (!isNode) return { binaryPath };
-    const nodePath = findOnPath('node') ??
+    const nodePath = findOnPath('node') ?? usableNode(this.sharedNodePath) ??
       (process.env.ProgramFiles ? existingExecutable(path.join(process.env.ProgramFiles, 'nodejs', 'node.exe')) : undefined);
     if (!nodePath) throw new Error(t('install.nodeRequired'));
     return { binaryPath, nodePath };
