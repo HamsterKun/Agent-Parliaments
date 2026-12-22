@@ -18,6 +18,7 @@ export function HarnessLoginDialog({ engine, onRefresh, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loginOpened, setLoginOpened] = useState(false);
+  const dsh = engine.id === 'deepseek';
   const sites = LOGIN_SITES[engine.id];
   const chinese = useParliamentStore(state => state.locale).startsWith('zh');
   // Chinese UI defaults to the mainland site (listed first), other languages to the international one
@@ -88,19 +89,29 @@ export function HarnessLoginDialog({ engine, onRefresh, onClose }: Props) {
           </fieldset>
         )}
         <p className="text-xs leading-relaxed text-zinc-600">{t(`install.loginInstructions.${engine.id}` as const)}</p>
+        {dsh && loginOpened && (
+          <p role="status" className="mt-3 rounded-lg bg-zinc-50 p-2.5 text-xs leading-relaxed text-zinc-600">
+            {t('install.dshPending')}
+          </p>
+        )}
 
         {error && <p role="alert" className="mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-rose-200/80 bg-rose-50/85 p-2.5 text-xs text-rose-800">{error}</p>}
 
         <footer className="mt-5 flex flex-wrap justify-end gap-2">
           <button type="button" className={secondaryButton} disabled={busy} onClick={onClose}>{t('install.loginLater')}</button>
-          {loginOpened && (
+          {loginOpened && !dsh && (
             <button type="button" className={secondaryButton} disabled={busy} onClick={() => void completeLogin()}>
               {t('install.refreshWhenDone')}
             </button>
           )}
-          <button type="button" autoFocus className={primaryButton} disabled={busy} onClick={() => void login()}>
-            <LogIn className="h-3.5 w-3.5" /> {loginOpened ? t('install.reopenLogin') : t('install.openLogin')}
+          <button type="button" autoFocus className={dsh && loginOpened ? secondaryButton : primaryButton} disabled={busy} onClick={() => void login()}>
+            <LogIn className="h-3.5 w-3.5" /> {dsh ? t('install.openDsh') : loginOpened ? t('install.reopenLogin') : t('install.openLogin')}
           </button>
+          {dsh && loginOpened && (
+            <button type="button" className={primaryButton} disabled={busy} onClick={() => void completeLogin()}>
+              {t('install.refreshDsh')}
+            </button>
+          )}
         </footer>
       </section>
     </div>
