@@ -816,6 +816,8 @@
     "theme.system": "跟随系统",
     "theme.light": "浅色",
     "theme.dark": "深色",
-    "install.noProgress": "安装已连续 {minutes} 分钟没有进展，已停止。可能是网络太慢或连接中断，请检查网络或代理后重试。"
+    "install.noProgress": "安装已连续 {minutes} 分钟没有进展，已停止。可能是网络太慢或连接中断，请检查网络或代理后重试。",
+    "snow.stop": "让雪停一停",
+    "snow.start": "再下一场雪"
   }
 }

@@ -837,6 +837,8 @@
     "theme.system": "Use system setting",
     "theme.light": "Light",
     "theme.dark": "Dark",
-    "install.noProgress": "The install made no progress for {minutes} minutes and was stopped. The connection may be too slow or have dropped; check your network or proxy and try again."
+    "install.noProgress": "The install made no progress for {minutes} minutes and was stopped. The connection may be too slow or have dropped; check your network or proxy and try again.",
+    "snow.stop": "Let the snow stop",
+    "snow.start": "Let it snow again"
   }
 }

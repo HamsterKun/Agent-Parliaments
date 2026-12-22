@@ -43,6 +43,7 @@ import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure'
 import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { RunStats, TurnMeta } from './RunStats';
 import { HarnessLogo } from './HarnessLogo';
+import { WinterScene } from './WinterScene';
 import { CheckBadge } from './CodeChangesView';
 import { FileTypeIcon } from './FileTypeIcon';
 import { DockStack } from './DockStack';
@@ -955,7 +956,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
         onScroll={handleMessagesScroll}
         className="flex-1 overflow-y-auto px-6"
       >
-        <div className="max-w-3xl mx-auto py-7">
+        <div className="max-w-3xl mx-auto pt-7 pb-13">
           {session.messages.length === 0 ? (
             /* Airy Empty Chamber Canvas (inspired by Codex Desktop) */
             <div className="py-12 flex flex-col items-center text-center anim-rise-in">
@@ -1045,10 +1046,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       </div>
       </div>
 
-      {/* Floating Light Composer Dock */}
-      <div className="px-6 pb-5 pt-2 shrink-0 bg-gradient-to-t from-white via-white to-white/0">
+      {/* Floating composer dock. It overlaps the messages by its top gap and the corner radius, so scrolled text
+          disappears behind the composer's edge instead of being cut off in the open above it. */}
+      <div className="relative -mt-6 px-6 pb-5 pt-2 shrink-0 bg-[linear-gradient(to_bottom,transparent_24px,var(--bg-sheet)_24px)]">
         {humanGate && (
-          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/85 bg-amber-50/85 shadow-[0_2px_8px_-2px_rgba(245,158,11,0.12)] px-4 py-3">
+          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/85 bg-amber-50 shadow-[0_2px_8px_-2px_rgba(245,158,11,0.12)] px-4 py-3">
             <div className="flex flex-1 min-w-40 items-start gap-2.5">
               <Flag className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
               <div className="min-w-0">
@@ -1065,7 +1067,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           </div>
         )}
         {showDirectHint && (
-          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex items-center gap-3 rounded-2xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-2.5">
+          <div role="status" className="anim-rise-in max-w-3xl mx-auto mb-2.5 flex items-center gap-3 rounded-2xl border border-sky-200/80 bg-sky-50 px-3.5 py-2.5">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white text-sky-600 ring-1 ring-sky-200/80">
               <MessageCircle className="h-3.5 w-3.5" />
             </span>
@@ -1319,6 +1321,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           </div>
           </div>
+          <WinterScene snowman={!humanGate && !showDirectHint} />
         </div>
       </div>
 

@@ -8,6 +8,8 @@ import { LanguageMenu } from './components/LanguageMenu';
 import { ThemeMenu } from './components/ThemeMenu';
 import { WhatsNewDialog } from './components/WhatsNewDialog';
 import { FeedbackDialog, useFeedbackStore } from './components/FeedbackDialog';
+import { WinterScene } from './components/WinterScene';
+import { TooltipLayer } from './components/TooltipLayer';
 import { UpdateMenu } from './components/UpdateMenu';
 import { StorageMenu } from './components/StorageMenu';
 import { Sidebar } from './components/Sidebar';
@@ -134,6 +136,7 @@ export const App: React.FC = () => {
     <div className="h-screen w-screen flex flex-col bg-[var(--bg-chrome)] text-[var(--ink)] overflow-hidden">
       <WhatsNewDialog />
       <FeedbackDialog />
+      <TooltipLayer />
       {/* Unified frameless title bar */}
       <div className="relative h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <div className="flex items-center gap-2">
@@ -298,7 +301,7 @@ export const App: React.FC = () => {
                       </button>
                     ))}
                   </div>
-                  <div className="composer-dock hero-composer w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
+                  <div className="composer-dock hero-composer relative w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
                     <input
                       ref={titleInputRef}
                       type="text"
@@ -315,6 +318,7 @@ export const App: React.FC = () => {
                       <span>{creating ? t('home.creating') : t(newKind === 'code' ? 'home.code.enter' : 'home.enter')}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
+                    <WinterScene />
                   </div>
                 </form>
               </div>

@@ -180,13 +180,13 @@ export const Sidebar: React.FC = () => {
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${phase.dot}`} />
             {session.kind === 'code' ? (
-              <CodeXml role="img" aria-label={t('sidebar.kind.code')} className="w-3.5 h-3.5 shrink-0 text-violet-600">
-                <title>{t('sidebar.kind.code')}</title>
-              </CodeXml>
+              <span role="img" aria-label={t('sidebar.kind.code')} title={t('sidebar.kind.code')} className="shrink-0 text-violet-600">
+                <CodeXml className="w-3.5 h-3.5" />
+              </span>
             ) : (
-              <MessagesSquare role="img" aria-label={t('sidebar.kind.discussion')} className="w-3.5 h-3.5 shrink-0 text-zinc-500">
-                <title>{t('sidebar.kind.discussion')}</title>
-              </MessagesSquare>
+              <span role="img" aria-label={t('sidebar.kind.discussion')} title={t('sidebar.kind.discussion')} className="shrink-0 text-zinc-500">
+                <MessagesSquare className="w-3.5 h-3.5" />
+              </span>
             )}
             <span className={`text-[13px] truncate tracking-[-0.01em] ${active ? 'text-zinc-950' : ''}`}>
               {session.title}
