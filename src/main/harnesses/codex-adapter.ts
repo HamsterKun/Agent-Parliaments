@@ -116,11 +116,16 @@ export async function decodeConsoleOutput(output: Buffer | string | undefined, p
   }
 }
 
+function harnessEnv(command: HarnessCommand) {
+  return process.versions.electron && command.file === process.execPath
+    ? { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : command.env;
+}
+
 export async function runHarnessCommand(command: HarnessCommand, args: string[], timeout: number, cwd?: string): Promise<string> {
   const launch = launchSpec(command, args);
   try {
     const { stdout } = await runFile(launch.file, launch.args,
-      { timeout, windowsHide: true, env: command.env, cwd, windowsVerbatimArguments: launch.verbatim, encoding: 'buffer' });
+      { timeout, windowsHide: true, env: harnessEnv(command), cwd, windowsVerbatimArguments: launch.verbatim, encoding: 'buffer' });
     return await decodeConsoleOutput(stdout);
   } catch (error) {
     const failure = error as Error & { stdout?: Buffer | string; stderr?: Buffer | string; cmd?: string };
@@ -138,8 +143,7 @@ export function spawnHarness(command: HarnessCommand, args: string[], cwd?: stri
   const launch = launchSpec(command, args);
   const child = spawn(launch.file, launch.args, {
     cwd, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32', windowsVerbatimArguments: launch.verbatim,
-    env: process.versions.electron && command.file === process.execPath
-      ? { ...(command.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : command.env,
+    env: harnessEnv(command),
   });
   childClosures.set(child, new Promise(resolve => child.once('close', resolve)));
   return child;
@@ -237,7 +241,7 @@ const PROBE_EXIT = 7;
 
 async function probeCodexSandbox(binaryPath: string, extra: string[]): Promise<{ ran: boolean; output: string }> {
   const command = codexCommand(binaryPath);
-  const env = command.file === process.execPath && process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : undefined;
+  const env = harnessEnv(command);
   try {
     const pending = runFile(command.file, [...command.args, 'sandbox', ...extra, 'cmd', '/d', '/c', `exit ${PROBE_EXIT}`],
       { timeout: 10_000, windowsHide: true, cwd: tmpdir(), env });

@@ -1,12 +1,18 @@
 import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { currentUserPath } from '../src/main/harnesses/engine-path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ClaudeAdapter, parseClaudeStreamLine } from '../src/main/harnesses/claude-adapter';
+import { ClaudeAdapter, desktopClaudeBinaries, parseClaudeStreamLine } from '../src/main/harnesses/claude-adapter';
 import {
   existingExecutable,
   findOnPath,
   runHarnessCommand,
   spawnHarness,
 } from '../src/main/harnesses/codex-adapter';
+
+vi.mock('../src/main/harnesses/engine-path', () => ({ currentUserPath: vi.fn(async () => [] as string[]) }));
 
 vi.mock('../src/main/harnesses/codex-adapter', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/main/harnesses/codex-adapter')>();
@@ -109,6 +115,29 @@ describe('Claude Code adapter', () => {
         JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['auth failed'] }),
       ),
     ).toEqual({ done: true, error: 'auth failed' });
+  });
+
+  it.runIf(process.platform === 'win32')('uses the refreshed user PATH for probe and auth after installation', async () => {
+    vi.stubEnv('CLAUDE_BINARY_PATH', undefined);
+    const dir = 'D:/CLI tools/new';
+    const binary = path.join(dir, 'claude.exe');
+    vi.mocked(currentUserPath).mockResolvedValue([dir]);
+    vi.mocked(existingExecutable).mockImplementation(file => file === binary ? binary : undefined);
+    vi.mocked(findOnPath).mockReturnValue(undefined);
+    vi.mocked(runHarnessCommand).mockResolvedValue('2.1.353');
+    await expect(adapter.probe()).resolves.toMatchObject({ availability: 'ready', binaryPath: binary });
+    await expect(adapter.checkAuth({ cwd: process.cwd() })).resolves.toBe('ready');
+    expect(runHarnessCommand).toHaveBeenLastCalledWith({ file: binary, args: [] }, ['auth', 'status'], expect.any(Number), process.cwd());
+  });
+
+  it.runIf(process.platform === 'win32')('finds a custom npm prefix without a PATH shim', async () => {
+    vi.stubEnv('CLAUDE_BINARY_PATH', undefined);
+    vi.stubEnv('NPM_CONFIG_PREFIX', 'D:/Custom npm');
+    const binary = path.join('D:/Custom npm', 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
+    vi.mocked(existingExecutable).mockImplementation(file => file === binary ? binary : undefined);
+    vi.mocked(runHarnessCommand).mockResolvedValue('2.1.353');
+    await expect(adapter.probe()).resolves.toMatchObject({ availability: 'ready', binaryPath: binary });
+    expect(runHarnessCommand).toHaveBeenCalledWith({ file: process.execPath, args: [binary] }, ['--version'], expect.any(Number));
   });
 
   it('returns missing with no models when uninstalled, and ready with canonical models when installed', async () => {
@@ -233,5 +262,59 @@ describe('Claude Code adapter', () => {
     ).resolves.toMatchObject({ aborted: true });
     await expect(handle.sendTurn('exit')).rejects.toThrow('not logged in');
     await handle.dispose();
+  });
+});
+
+describe('Claude desktop app', () => {
+  let local: string;
+  let roaming: string;
+  const put = (...parts: string[]) => {
+    const file = path.join(...parts, 'claude.exe');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'fixture', { mode: 0o755 });
+    return file;
+  };
+
+  beforeEach(() => {
+    const root = mkdtempSync(path.join(tmpdir(), 'parliament-claude-'));
+    local = path.join(root, 'Local');
+    roaming = path.join(root, 'Roaming');
+  });
+
+  afterEach(() => {
+    rmSync(path.dirname(local), { recursive: true, force: true });
+    vi.unstubAllEnvs();
+    vi.resetAllMocks();
+  });
+
+  it('lists its bundled CLIs newest version first, and never the desktop app itself', () => {
+    const data = path.join(local, 'Claude-Data', 'claude_abc', 'claude-code');
+    const old = put(data, '2.1.99', 'aaaa');
+    const latest = put(data, '2.1.354', 'bbbb');
+    const flat = put(roaming, 'Claude', 'claude-code', '2.1.100');
+    const redirected = put(local, 'Packages', 'Claude_abc', 'LocalCache', 'Roaming', 'Claude', 'claude-code', '2.1.101');
+    put(roaming, 'Claude');
+    put(data, 'downloading', 'cccc');
+    mkdirSync(path.join(data, '2.1.400', 'unfinished'), { recursive: true });
+    expect(desktopClaudeBinaries({ LOCALAPPDATA: local, APPDATA: roaming })).toEqual([latest, redirected, flat, old]);
+    expect(desktopClaudeBinaries({ LOCALAPPDATA: path.join(local, 'none') })).toEqual([]);
+    expect(desktopClaudeBinaries({})).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32')('is used only when no installed CLI is found', async () => {
+    const bundled = put(local, 'Claude-Data', 'claude_abc', 'claude-code', '2.1.354', 'bbbb');
+    vi.stubEnv('CLAUDE_BINARY_PATH', undefined);
+    vi.stubEnv('LOCALAPPDATA', local);
+    vi.stubEnv('APPDATA', roaming);
+    vi.mocked(currentUserPath).mockResolvedValue([]);
+    vi.mocked(findOnPath).mockReturnValue(undefined);
+    vi.mocked(runHarnessCommand).mockResolvedValue('2.1.354 (Claude Code)');
+    let installed: string | undefined;
+    vi.mocked(existingExecutable).mockImplementation(file => file && [bundled, installed].includes(file) ? file : undefined);
+    const adapter = new ClaudeAdapter();
+    await expect(adapter.probe()).resolves.toMatchObject({ availability: 'ready', binaryPath: bundled, version: '2.1.354 (Claude Code)' });
+
+    installed = path.join(roaming, 'npm', 'claude.cmd');
+    await expect(adapter.probe()).resolves.toMatchObject({ availability: 'ready', binaryPath: installed });
   });
 });

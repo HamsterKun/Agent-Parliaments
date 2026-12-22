@@ -3,6 +3,7 @@ import type {
   AttachmentStageResult,
   ChatAttachment,
   FeedbackInput,
+  ThemePreference,
   CodeChangesResult,
   CreateParliamentInput,
   CustomApiConfig,
@@ -77,6 +78,8 @@ export const IPC_CHANNELS = {
   UPDATE_STATE: 'parliaments:update:state',
   ANALYTICS: 'parliaments:analytics',
   FEEDBACK_AVAILABLE: 'parliaments:feedback:available',
+  THEME_GET: 'parliaments:theme:get',
+  THEME_SET: 'parliaments:theme:set',
   FEEDBACK_SUBMIT: 'parliaments:feedback:submit',
   WINDOW_ACTION: 'parliaments:window:action',
   APP_OPEN_SESSION: 'parliaments:app:open-session',
@@ -112,6 +115,8 @@ export interface ParliamentsApi {
   logRendererError(message: string, details?: string): void;
   /** Whether this build has a server to send feedback to */
   feedbackAvailable(): Promise<boolean>;
+  getTheme(): Promise<ThemePreference>;
+  setTheme(theme: ThemePreference): Promise<ThemePreference>;
   submitFeedback(input: FeedbackInput): Promise<void>;
   listWorkflows(): Promise<WorkflowPreset[]>;
   saveWorkflow(preset: SaveWorkflowInput): Promise<WorkflowPreset>;

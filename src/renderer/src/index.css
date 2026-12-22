@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* dark: utilities follow the app's appearance (the class on <html>), not only the system setting */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   /* Body, settings and options. English: Source Serif 4, a serif that stays clear at small sizes (bundled
      in main.tsx); Chinese text inside it falls back to Microsoft YaHei UI. The name stays --font-sans
@@ -113,6 +116,9 @@
   --focus-ring: rgba(37, 99, 235, 0.55);
   --field-focus-border: rgba(24, 24, 27, 0.34);
   --field-focus-halo: 0 0 0 3px rgba(24, 24, 27, 0.07);
+
+  /* The lit top edge of raised tiles and badges */
+  --inset-highlight: rgba(255, 255, 255, 0.88);
 
   --scrollbar-thumb: rgba(15, 23, 42, 0.14);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
@@ -572,6 +578,99 @@ body.is-resizing-x {
   box-shadow:
     0 0 0 4px rgba(24, 24, 27, 0.045),
     0 16px 40px -16px rgba(15, 23, 42, 0.2);
+}
+
+/* ---------- Tooltips (TooltipLayer.tsx) ---------- */
+
+.app-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  padding: 5px 9px;
+  max-width: min(320px, calc(100vw - 16px));
+  border-radius: 9px;
+  color: var(--color-zinc-700);
+  font-size: 11.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.app-tooltip:popover-open { animation: ap-fade-in 0.12s ease-out; }
+
+/* ---------- Winter easter egg (WinterScene.tsx) ----------
+   Snow needs some blue to show on white; on dark surfaces it can be nearly white. */
+:root {
+  --snow-flake: #9fc6f0;
+  --snow-top: #dcebfb;
+  --snow-base: #a9cdf2;
+}
+
+.dark,
+.hero-stage[data-kind="code"] {
+  --snow-flake: #dbe8f7;
+  --snow-top: #f1f6fc;
+  --snow-base: #a9c0da;
+}
+
+.snow-canvas {
+  position: absolute;
+  left: -1px;
+  width: calc(100% + 2px);
+  z-index: 11;
+  pointer-events: none;
+}
+
+/* Stands on the top edge, feet in the snow the canvas draws over it */
+.snowman {
+  position: absolute;
+  right: 26px;
+  bottom: calc(100% - 1px);
+  z-index: 10;
+  width: 38px;
+  cursor: pointer;
+  border-radius: 10px;
+}
+
+.snowman svg { display: block; width: 100%; overflow: visible; }
+.snowman-snow { fill: #ffffff; stroke: #b4d0ec; stroke-width: 1.1; }
+.dark .snowman-snow,
+.hero-stage[data-kind="code"] .snowman-snow { fill: #eef4fb; stroke: #9db6d1; }
+.snowman-hat { fill: #2b3040; }
+.dark .snowman-hat,
+.hero-stage[data-kind="code"] .snowman-hat { fill: #5d6885; }
+.snowman-stick { fill: none; stroke: #8a6547; stroke-width: 1.7; stroke-linecap: round; }
+.snowman-body { transform-origin: 22px 49px; }
+.snowman-arm { transform-origin: 31.5px 28.5px; }
+.snowman-eyes { transform-origin: 22px 18px; animation: ap-snowman-blink 5.5s infinite; }
+.snowman:hover .snowman-arm { transform: rotate(-14deg); transition: transform 0.2s var(--ease-out); }
+.snowman-wave .snowman-body { animation: ap-snowman-hop 0.5s var(--ease-out); }
+.snowman-wave .snowman-arm { animation: ap-snowman-wave 0.7s ease-in-out; }
+
+@keyframes ap-snowman-blink {
+  0%, 96%, 100% { transform: none; }
+  98% { transform: scaleY(0.1); }
+}
+
+@keyframes ap-snowman-hop {
+  0%, 100% { transform: none; }
+  30% { transform: translateY(-5px) scale(0.97, 1.04); }
+  65% { transform: scale(1.05, 0.94); }
+}
+
+@keyframes ap-snowman-wave {
+  0%, 100% { transform: none; }
+  20%, 60% { transform: rotate(-34deg); }
+  40%, 80% { transform: rotate(4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snowman-eyes,
+  .snowman-wave .snowman-body,
+  .snowman-wave .snowman-arm { animation: none; }
 }
 
 /* ---------- Home hero (App.tsx) ----------

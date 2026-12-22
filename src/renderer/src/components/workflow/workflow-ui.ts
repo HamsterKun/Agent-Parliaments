@@ -21,7 +21,7 @@ export const categoryStyle = {
   },
 };
 
-export const workflowIconBadge = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border shadow-[0_1px_2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.85)]';
+export const workflowIconBadge = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border shadow-[0_1px_2px_rgba(15,23,42,0.05),inset_0_1px_0_var(--inset-highlight)]';
 
 export const nodeIcons = {
   start: Play, finalize: Flag, blind_draft: MessageSquare, round_robin: ListOrdered, free_discussion: MessagesSquare, peer_critique: GitPullRequest,

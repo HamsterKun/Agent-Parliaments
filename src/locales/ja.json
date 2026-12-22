@@ -288,7 +288,10 @@
     "install.loginInstructions.antigravity": "Antigravity のターミナル画面でログイン方法を選び、ブラウザーで認可を完了してください。",
     "install.loginInstructions.codex": "開いたブラウザーで ChatGPT にログインし、ここに戻って更新してください。",
     "install.loginInstructions.claude": "Claude Code が開いたページでログインして認可し、ここに戻って更新してください。",
-    "install.loginInstructions.deepseek": "開いた DeepSeek Harness の画面でログインを完了してください。単体の CLI ではブラウザーでその画面が開きます。",
+    "install.loginInstructions.deepseek": "DSH の「設定 → アカウント」で「ログイン」を選ぶとブラウザー認証が始まります。アカウントが表示されている場合は、ここに戻って更新してください。",
+    "install.dshPending": "認証が完了するまで DSH と端末を開いたままにしてください。新しいタブがブロックされた場合は DSH の認証リンクを使用してください。",
+    "install.openDsh": "DSH を開く",
+    "install.refreshDsh": "完了して更新",
     "install.loginInstructions.workbuddy": "WorkBuddy のターミナルでログイン方法を選ぶか /login と入力し、ブラウザーで認可を完了してください。",
     "install.dialogTitleLogin": "{name} にログイン",
     "window.minimize": "最小化",
@@ -808,6 +811,13 @@
     "feedback.error.empty": "内容を入力するか、スクリーンショットを添付してください。",
     "feedback.error.busy": "送信が混み合っています。しばらくしてからお試しください。",
     "feedback.error.rejected": "サーバーが受け付けませんでした。内容を短くするか画像を減らして再送してください。",
-    "feedback.error.network": "送信できませんでした。ネットワークを確認して再度お試しください。"
+    "feedback.error.network": "送信できませんでした。ネットワークを確認して再度お試しください。",
+    "theme.menuTitle": "外観",
+    "theme.system": "システムに合わせる",
+    "theme.light": "ライト",
+    "theme.dark": "ダーク",
+    "install.noProgress": "{minutes} 分間進まなかったため、インストールを中止しました。回線が遅いか切断された可能性があります。ネットワークやプロキシを確認して再試行してください。",
+    "snow.stop": "雪を止める",
+    "snow.start": "もう一度雪を降らせる"
   }
 }

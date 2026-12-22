@@ -239,6 +239,35 @@ describe('managed harness installation', () => {
     expect(installer.get('claude')?.binaryPath).toContain(destination);
   });
 
+  it('lets a slow download run as long as it keeps moving, and stops one that makes no progress', async () => {
+    installer.idleTimeoutMs = 300;
+    vi.spyOn(HarnessDistributions.prototype, 'install').mockImplementationOnce(
+      async (_id, directory, _node, update, signal) => new Promise<string>((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        // A trickle: a little progress every 100 ms, for several times the idle limit in all
+        let bytes = 0;
+        const timer = setInterval(() => {
+          bytes += 1_000_000;
+          update({ phase: 'downloading', detail: 'agy', downloadedBytes: bytes, totalBytes: 12_000_000 });
+          if (bytes < 12_000_000) return;
+          clearInterval(timer);
+          const binary = path.join(directory, 'agy.exe');
+          void writeFile(binary, 'fixture', { mode: 0o755 }).then(() => resolve(binary));
+        }, 100);
+      }),
+    );
+    await installer.install('antigravity', vi.fn());
+    expect(installer.get('antigravity')?.binaryPath).toContain(destination);
+
+    vi.spyOn(HarnessDistributions.prototype, 'install').mockImplementationOnce(
+      async (_id, _directory, _node, _update, signal) => new Promise<string>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+    );
+    await expect(installer.install('claude', vi.fn())).rejects.toThrow('没有进展');
+    expect(installer.get('claude')).toBeUndefined();
+  });
+
   it("downloads Node from whichever source answers first, checked against nodejs.org's checksum", async () => {
     const name = `node-v24.24.0-win-${process.arch}.zip`;
     const digest = createHash('sha256').update('node archive').digest('hex');

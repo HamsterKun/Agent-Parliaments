@@ -32,6 +32,7 @@ import type { StorageService } from '../storage/storage-report';
 import { RELEASES_URL, type UpdateService } from '../updater';
 import type { startupAnalytics } from '../startup-analytics';
 import type { WhatsNew } from '../whats-new';
+import type { Appearance } from '../appearance';
 import type { UpdateState } from '../../shared/update';
 
 async function launchReply(operation: Promise<ParliamentSession>): Promise<SessionLaunchReply> {
@@ -68,8 +69,11 @@ export function registerIpcHandlers(
   updates: UpdateService,
   storage: StorageService,
   analytics: ReturnType<typeof startupAnalytics>,
+  appearance: Appearance,
   whatsNew?: WhatsNew,
 ): void {
+  handle(IPC_CHANNELS.THEME_GET, () => appearance.theme);
+  handle(IPC_CHANNELS.THEME_SET, (_event, theme: unknown) => appearance.set(theme));
   handle(IPC_CHANNELS.ANALYTICS, (_event, enabled?: boolean) => analytics.preference(enabled));
   handle(IPC_CHANNELS.FEEDBACK_AVAILABLE, () => analytics.feedbackAvailable);
   handle(IPC_CHANNELS.FEEDBACK_SUBMIT, (_event, input: unknown) => submitFeedback(input, {

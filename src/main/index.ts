@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, nativeImage, net, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, net, session, shell } from 'electron';
 import { HarnessRegistry } from './harnesses/registry';
 import { HarnessInstaller } from './harnesses/harness-installer';
 import { ParliamentOrchestrator } from './orchestrator/engine';
@@ -11,6 +11,7 @@ import { StorageService } from './storage/storage-report';
 import { autoUpdater } from 'electron-updater';
 import { broadcastHarnessStatus, broadcastStreamEvent, broadcastUpdateState, registerIpcHandlers } from './ipc/handlers';
 import { WhatsNew } from './whats-new';
+import { Appearance, WINDOW_BACKGROUND } from './appearance';
 import { UpdateService } from './updater';
 import { startupAnalytics } from './startup-analytics';
 import { AppTray } from './tray';
@@ -20,6 +21,7 @@ import { loadExternalLocalePacks } from './i18n/external-packs';
 import { DEFAULT_UI_LOCALE, startupLocale, setLocale } from '../shared/i18n';
 
 let mainWindow: BrowserWindow | null = null;
+let appearance: Appearance | null = null;
 let registry: HarnessRegistry | null = null;
 let orchestrator: ParliamentOrchestrator | null = null;
 let installer: HarnessInstaller | null = null;
@@ -51,6 +53,12 @@ function resolveAppIcon(): Electron.NativeImage | undefined {
   return undefined;
 }
 
+function titleBarOverlay() {
+  return appearance?.dark
+    ? { color: WINDOW_BACKGROUND.dark, symbolColor: '#C9CBD2', height: 38 }
+    : { color: WINDOW_BACKGROUND.light, symbolColor: '#3F444E', height: 38 };
+}
+
 function createMainWindow(): void {
   const appIcon = resolveAppIcon();
   mainWindow = new BrowserWindow({
@@ -59,12 +67,10 @@ function createMainWindow(): void {
     minWidth: 1080,
     minHeight: 680,
     icon: appIcon,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: appearance?.background ?? WINDOW_BACKGROUND.light,
     titleBarStyle: 'hidden',
     // Windows caption buttons must be part of the page so modal backdrops cover them.
-    ...(process.platform === 'win32' ? { frame: false } : {
-      titleBarOverlay: { color: '#F4F5F7', symbolColor: '#3F444E', height: 38 },
-    }),
+    ...(process.platform === 'win32' ? { frame: false } : { titleBarOverlay: titleBarOverlay() }),
     autoHideMenuBar: true,
     title: 'Agent Parliaments',
     webPreferences: {
@@ -165,6 +171,7 @@ app.whenReady().then(() => {
   });
   // Completely disable the default application menu so pressing Alt never pops up File/Edit/View
   Menu.setApplicationMenu(null);
+  appearance = new Appearance(app.getPath('userData'));
   const dataDir = path.join(app.getPath('userData'), 'parliaments-data');
   // The renderer supplies the saved preference before its first render.
   const packsDir = path.join(app.getPath('userData'), 'locales');
@@ -225,7 +232,13 @@ app.whenReady().then(() => {
       return { externalPacks, locale: setLocale(locale) };
     },
     packsDir,
-  }, updates, storage, analytics, whatsNew);
+  }, updates, storage, analytics, appearance, whatsNew);
+  // The window's own background (seen while it resizes or loads) and the macOS caption follow the theme
+  nativeTheme.on('updated', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.setBackgroundColor(appearance!.background);
+    if (process.platform !== 'win32') mainWindow.setTitleBarOverlay(titleBarOverlay());
+  });
   createMainWindow();
   updates.start();
   reportExit = analytics.exit;

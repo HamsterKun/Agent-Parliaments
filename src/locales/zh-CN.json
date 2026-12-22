@@ -288,7 +288,10 @@
     "install.loginInstructions.antigravity": "在 Antigravity 的终端窗口选择登录方式，然后在浏览器里完成授权。",
     "install.loginInstructions.codex": "在打开的浏览器中登录 ChatGPT，然后返回这里刷新。",
     "install.loginInstructions.claude": "在 Claude Code 打开的网页中登录并授权，然后返回这里刷新。",
-    "install.loginInstructions.deepseek": "在打开的 DeepSeek Harness 界面完成登录。独立 CLI 会通过浏览器打开该界面。",
+    "install.loginInstructions.deepseek": "打开 DSH 后，进入「设置 → 账号」，点击「登录」才会发起浏览器授权。若已显示你的账号，可直接返回刷新。",
+    "install.dshPending": "请保持 DSH 窗口和终端开启，直到授权完成。若浏览器拦截了新标签页，请使用 DSH 提供的授权链接。",
+    "install.openDsh": "打开 DSH",
+    "install.refreshDsh": "已完成，刷新引擎",
     "install.loginInstructions.workbuddy": "在 WorkBuddy 终端选择登录方式，或输入 /login，再在浏览器里完成授权。",
     "install.dialogTitleLogin": "登录 {name}",
     "window.minimize": "最小化",
@@ -808,6 +811,13 @@
     "feedback.error.empty": "请填写反馈内容，或附上一张截图。",
     "feedback.error.busy": "提交的人有点多，请稍后再试。",
     "feedback.error.rejected": "服务器没有接收这条反馈，请缩短内容或减少图片后重试。",
-    "feedback.error.network": "提交失败，请检查网络后重试。"
+    "feedback.error.network": "提交失败，请检查网络后重试。",
+    "theme.menuTitle": "外观",
+    "theme.system": "跟随系统",
+    "theme.light": "浅色",
+    "theme.dark": "深色",
+    "install.noProgress": "安装已连续 {minutes} 分钟没有进展，已停止。可能是网络太慢或连接中断，请检查网络或代理后重试。",
+    "snow.stop": "让雪停一停",
+    "snow.start": "再下一场雪"
   }
 }

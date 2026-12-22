@@ -31,7 +31,7 @@
 <td width="33%" valign="top">
 
 **大勢のエージェント、一つの答え**<br>
-Codex、Claude Code、Antigravity、DeepSeek などが、まず互いを見ずに案を書き、粗探しし合い、全員一致になるまで投票します。届くのは、どれか一つのモデルの思いつきではありません。
+Codex、Claude Code、Antigravity、DeepSeek、Kimi、Qwen、Grok などが、まず互いを見ずに案を書き、粗探しし合い、全員一致になるまで投票します。届くのは、どれか一つのモデルの思いつきではありません。
 
 </td>
 <td width="33%" valign="top">
@@ -130,6 +130,8 @@ Agent Parliaments では、エージェント同士が会議を開きます。�
 議論するのはエージェントたちですが、舵を握っているのはあなたです。
 
 - **いつでも割り込める**：議論の途中でも、要件の追加や方向修正、参考資料の添付ができます
+- **引用して質問**：成果物やコードの差分でテキストを選び、「引用して質問」を押すと、その箇所について質問できます。複数箇所をまとめて引用できます
+- **完成後のダイレクトチャット**：セッションが終わったら「ダイレクトチャット」に切り替えると、司会役が直接答えます。@ でメンバーを指名して個別に答えさせることもでき、会議をやり直す必要はありません
 - **一時停止と再開**：今の意見を確かめたいときは、いつでも一時停止できます
 - **早めに最終確定**：もう十分だと思ったら、司会役に仕上げを任せて完成させます
 - **いつでも停止**：ワンクリックで終了し、すべてのエージェントのプロセスをきれいに終了します
@@ -145,15 +147,18 @@ Agent Parliaments では、エージェント同士が会議を開きます。�
 |---|---|
 | **Google Antigravity** | ローカルの `agy` CLI を使用 |
 | **OpenAI Codex** | Codex デスクトップアプリまたは `codex` CLI を自動検出 |
-| **Claude Code** | ローカルの `claude` CLI を使用。より長いコンテキストウィンドウも選べる |
+| **Claude Code** | `claude` CLI、または Claude デスクトップアプリに同梱の Claude Code を自動検出。より長いコンテキストウィンドウも選べる |
 | **DeepSeek Harness** | DSH デスクトップアプリまたは `dsh` CLI を自動検出 |
 | **WorkBuddy** | `codebuddy` CLI を使用 |
 | **Qoder 国際版** | qoder.com アカウント。`qoder` CLI を使用。アプリからインストール可能 |
 | **Qoder 中国版** | qoder.cn アカウント（旧 Tongyi Lingma）。`qodercn` CLI を使用。アプリからインストール可能 |
-| **ZCode** | `zcode` CLI を使用。アプリからインストール可能。ログイン時に智譜 BigModel か Z.ai を選べる |
+| **ZCode** | `zcode` CLI を使用。ログイン時に智譜 BigModel か Z.ai を選べる |
+| **Kimi Code** | Moonshot AI の `kimi` CLI。Kimi アカウントでログインするか API キーを設定 |
+| **Qwen Code** | `qwen` CLI。Qwen アカウントでログインするか、モデルプロバイダーを設定 |
+| **Grok Build** | xAI の `grok` CLI。SuperGrok / X Premium+ でログインするか、xAI の API キーを使用 |
 | **カスタム API** | OpenAI 互換のモデルサービスなら何でも。URL とキーを入力するだけ |
 
-Codex、Claude Code、WorkBuddy は、同じセッションの中では前回の会話の続きから再開するので、毎回最初から読み直しません。左下で各エージェントの準備状況を確認できます。**エンジン** パネルでは、インストール場所と使えるモデルを確認でき、そのままログインもできます。**まだインストールしていないエージェントも、アプリ内からワンクリックで導入できます**。環境構築は不要です。
+カスタム API 以外は、すべてアプリ内からインストールできます。Codex、Claude Code、WorkBuddy、そして CLI が対応していれば Kimi Code、Qwen Code、Grok Build は、同じセッションの中では前回の会話の続きから再開するので、毎回最初から読み直しません。左下で各エージェントの準備状況を確認できます。**エンジン** パネルでは、インストール場所と使えるモデルを確認でき、そのままログインもできます。**まだインストールしていないエージェントも、アプリ内からワンクリックで導入できます**。環境構築は不要です。
 
 ![エンジンパネル](docs/screenshots/ja/engines.png)
 
@@ -165,7 +170,9 @@ Codex、Claude Code、WorkBuddy は、同じセッションの中では前回の
 
 現在は Windows に対応しています。[Releases](https://github.com/HamsterKun/Agent-Parliaments/releases/latest) から `Agent-Parliaments-x.y.z-Setup.exe` をダウンロードして実行するか、ソースから起動してください（下記参照）。
 
-画面は日本語・英語・簡体字中国語に対応しており、右上の言語ボタンで切り替えられます。インストール版は起動時と実行中に新しいバージョンを自動で確認します。更新があると右上に「新バージョン」の表示が出るので、開いて **ダウンロードして再起動** を選んでください。ダウンロードが終わるとアプリが再起動し、更新がインストールされます。
+画面は日本語・英語・簡体字中国語に対応しており、右上の言語ボタンで切り替えられます。インストール版は起動時と実行中に新しいバージョンを自動で確認します。更新があると右上に「新バージョン」の表示が出るので、開いて **ダウンロードして再起動** を選んでください。進行中のセッションがある場合は、終わるまで再起動を待ちます。アプリの終了時にインストールすることもできます。
+
+タイトルバーから、ライト・ダーク・システムに合わせる外観を切り替えられます。困ったことやアイデアがあれば、タイトルバーの **フィードバック** から教えてください。スクリーンショットはそのまま貼り付けられます。
 
 ### 初めて使うとき
 
@@ -179,7 +186,7 @@ Codex、Claude Code、WorkBuddy は、同じセッションの中では前回の
 
 <br>
 
-アプリ内のインストーラーは各社の公式配布元からダウンロードします。DeepSeek、WorkBuddy、Qoder 国際版、Qoder 中国版は、初めて必要になったときに用意されるアプリ管理下の Node.js を共有します。自分でインストールしたい場合は次のとおりです。
+アプリ内のインストーラーは各社の公式配布元からダウンロードします。DeepSeek、WorkBuddy、Qoder 国際版、Qoder 中国版、Kimi Code、Qwen Code は、初めて必要になったときに用意されるアプリ管理下の Node.js を共有します。自分でインストールしたい場合は次のとおりです。
 
 - **Codex**：Codex デスクトップアプリまたは `codex` CLI をインストールしてログインすれば、自動で検出されます。
 - **Antigravity**：PowerShell で次のコマンドを実行し、新しいターミナルで一度 `agy` を実行してログインします。
@@ -205,7 +212,23 @@ Codex、Claude Code、WorkBuddy は、同じセッションの中では前回の
   ```
 - **ZCode**：公式の Windows 版 CLI はありません。アプリ内インストールは、[ZCode の公式ソース](https://github.com/zai-org/ZCode)（Apache-2.0）から私たちがビルドした単一ファイル版で、本プロジェクトの Releases で公開し、ダウンロード時に SHA-256 を検証します。ビルド方法は `scripts/build-zcode-cli.mjs` にあります。ZCode リポジトリの手順で自分でビルドすることもできます。その後 `zcode login` でログインします。モデルは ZCode 側の設定で選びます。
 
-インストール後、エンジンパネルで **更新** をクリックしてください。エージェントが一般的でない場所にある場合は、`CODEX_BINARY_PATH`、`AGY_BINARY_PATH`、`CODEBUDDY_BINARY_PATH`、`QODER_BINARY_PATH`、`QODERCN_BINARY_PATH`、`ZCODE_BINARY_PATH` などの環境変数で場所を指定できます。
+- **Kimi Code**：npm でインストールして起動し、セッションで `/login` と入力して Kimi アカウントでログインするか API キーを設定します。Windows では Git for Windows が必要です。
+  ```powershell
+  npm.cmd install -g @moonshot-ai/kimi-code
+  kimi
+  ```
+- **Qwen Code**：npm でインストールして起動し、セッションで `/auth` と入力してログインします。
+  ```powershell
+  npm.cmd install -g @qwen-code/qwen-code
+  qwen
+  ```
+- **Grok Build**：npm でインストールし、`grok login` を実行してブラウザでログインします。`XAI_API_KEY` を設定すれば xAI の API キーも使えます。
+  ```powershell
+  npm.cmd install -g @xai-official/grok
+  grok login
+  ```
+
+インストール後、エンジンパネルで **更新** をクリックしてください。エージェントが一般的でない場所にある場合は、`CODEX_BINARY_PATH`、`CLAUDE_BINARY_PATH`、`AGY_BINARY_PATH`、`DSH_BINARY_PATH`、`CODEBUDDY_BINARY_PATH`、`QODER_BINARY_PATH`、`QODERCN_BINARY_PATH`、`ZCODE_BINARY_PATH` などの環境変数で場所を指定できます。Grok は `GROK_HOME` を参照します。
 
 </details>
 

@@ -190,6 +190,9 @@ export type ConversationMode = 'council' | 'direct';
 /** discussion: the council debates and delivers a document; code: it works on the files in the workspace */
 export type SessionKind = 'discussion' | 'code';
 
+/** The app's appearance: follow the system, or always light or dark */
+export type ThemePreference = 'system' | 'light' | 'dark';
+
 /** A screenshot attached to feedback: base64 data, without the data: prefix */
 export interface FeedbackImage {
   type: string;

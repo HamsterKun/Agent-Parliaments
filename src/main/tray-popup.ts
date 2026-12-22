@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, type Point } from 'electron';
+import { BrowserWindow, nativeTheme, screen, type Point } from 'electron';
 
 export interface TrayRow {
   title: string;
@@ -39,6 +39,17 @@ i{width:7px;height:7px;background:#a1a6b0;border-radius:50%;margin:0 5px;box-sha
 span{flex:1;overflow:hidden;text-overflow:ellipsis}
 small{max-width:48%;overflow:hidden;text-overflow:ellipsis;color:#646b79;font-size:11px}
 hr{border:none;height:1px;background:#eceef2;margin:5px 7px}
+@media (prefers-color-scheme:dark){
+body{background:#1d1e23;color:#e7e8eb}
+a:hover,a:focus-visible{background:#2a2b31}
+a:first-child svg{color:#7d9cf5}
+a:last-child:hover,a:last-child:focus-visible{color:#fda4af;background:#3a1f26}
+header{color:#a1a4ad;background:#25262c}
+i{background:#6f727c;box-shadow:0 0 0 3px #303238}
+.live i{background:#34d399;box-shadow:0 0 0 3px #1d3b31}
+small{color:#8a8d96}
+hr{background:#2e3036}
+}
 </style>
 <a href="${actionPrefix}show">${icon('M3 5h18v14H3z M3 9h18')}<span>${escape(menu.show)}</span></a>
 <header class="${menu.rows.length ? 'live' : ''}"><i></i><span>${escape(menu.status)}</span></header>
@@ -61,7 +72,7 @@ export function openTrayPopup(point: Point, menu: TrayContent, fallback: () => v
   const x = Math.max(area.x, Math.min(point.x - width / 2, area.x + area.width - width));
   const y = point.y - height >= area.y ? point.y - height : Math.min(point.y, area.y + area.height - height);
   const popup = new BrowserWindow({
-    width, height, x, y, show: false, frame: false, resizable: false, backgroundColor: '#ffffff',
+    width, height, x, y, show: false, frame: false, resizable: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d1e23' : '#ffffff',
     skipTaskbar: true, alwaysOnTop: true, hasShadow: true, roundedCorners: true, type: 'popup',
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });

@@ -46,8 +46,8 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({ data: { node },
   return (
     <div style={{ width: WORKFLOW_CARD_WIDTH }} className={`group relative rounded-2xl bg-white transition-shadow duration-150 ${
       selected
-        ? 'shadow-[0_0_0_1.5px_#18181b,0_0_0_4px_rgba(24,24,27,0.09),0_14px_30px_-10px_rgba(15,23,42,0.2)]'
-        : 'shadow-[0_0_0_1px_rgba(15,23,42,0.08),0_4px_14px_-4px_rgba(15,23,42,0.08),0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-[0_0_0_1px_rgba(15,23,42,0.14),0_10px_24px_-8px_rgba(15,23,42,0.14),0_2px_4px_rgba(15,23,42,0.05)]'
+        ? 'shadow-[0_0_0_1.5px_#18181b,0_0_0_4px_rgba(24,24,27,0.09),0_14px_30px_-10px_rgba(15,23,42,0.2)] dark:shadow-[0_0_0_1.5px_#e7e8eb,0_0_0_4px_rgba(255,255,255,0.08),0_14px_30px_-10px_rgba(0,0,0,0.6)]'
+        : 'shadow-[0_0_0_1px_rgba(15,23,42,0.08),0_4px_14px_-4px_rgba(15,23,42,0.08),0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-[0_0_0_1px_rgba(15,23,42,0.14),0_10px_24px_-8px_rgba(15,23,42,0.14),0_2px_4px_rgba(15,23,42,0.05)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_4px_14px_-4px_rgba(0,0,0,0.5)] dark:hover:shadow-[0_0_0_1px_rgba(255,255,255,0.15),0_10px_24px_-8px_rgba(0,0,0,0.6)]'
     }`}>
       <div className={`flex items-center gap-2.5 rounded-t-2xl border-b bg-linear-to-r px-3 py-2.5 ${style.header}`}>
         <span className={`${workflowIconBadge} ${style.icon}`}><Icon size={15} /></span>

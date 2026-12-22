@@ -130,7 +130,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-white">
-      <div className="px-4 py-2.5 border-b border-zinc-100/90 bg-[#FAFAFB] flex items-center justify-between gap-2">
+      <div className="px-4 py-2.5 border-b border-zinc-100/90 bg-[var(--bg-inspector)] flex items-center justify-between gap-2">
         <span className="min-w-0 truncate text-[11.5px] font-medium text-zinc-600 tabular-nums">
           {changes?.files.length
             ? t('code.changes.summary', { count: changes.files.length, added: changes.added, removed: changes.removed })

@@ -101,7 +101,7 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
     <aside className="w-52 xl:w-72 shrink-0 overflow-y-auto border-l border-zinc-100/90 bg-white p-3.5 xl:p-4" aria-label={t('workflow.inspector.label')}>
       <h2 className="mb-4 text-[12.5px] font-semibold tracking-[-0.01em] text-zinc-950">{node ? t('workflow.inspector.nodeProps') : edge ? t('workflow.inspector.edgeProps') : t('workflow.inspector.presetProps')}</h2>
       {metadata && Icon && (
-        <div className="mb-4 flex gap-2.5 rounded-xl border border-zinc-200/65 bg-[#FAFAFB] p-2.5">
+        <div className="mb-4 flex gap-2.5 rounded-xl border border-zinc-200/65 bg-[var(--bg-inspector)] p-2.5">
           <span className={`shrink-0 self-start rounded-lg border p-1.5 ${categoryStyle[metadata.category].icon}`}><Icon size={15} /></span>
           <div>
             <div className="text-[12px] font-semibold text-zinc-900">{metadata.title}</div>
@@ -109,7 +109,7 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
           </div>
         </div>
       )}
-      {edge && <p className="mb-4 break-words rounded-xl border border-zinc-200/65 bg-[#FAFAFB] px-3 py-2 text-[12px] font-medium text-zinc-700">
+      {edge && <p className="mb-4 break-words rounded-xl border border-zinc-200/65 bg-[var(--bg-inspector)] px-3 py-2 text-[12px] font-medium text-zinc-700">
         {source?.label} → {target?.label}
       </p>}
       <fieldset disabled={readOnly} className="min-w-0 space-y-4">
@@ -132,7 +132,7 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
               <textarea rows={4} className={workflowField} value={preset.description}
                 onChange={event => editPreset({ description: event.target.value })} />
             </Field>
-            <p className="rounded-xl border border-zinc-200/65 bg-[#FAFAFB] px-3 py-2 text-[11px] font-medium tabular-nums text-zinc-600">
+            <p className="rounded-xl border border-zinc-200/65 bg-[var(--bg-inspector)] px-3 py-2 text-[11px] font-medium tabular-nums text-zinc-600">
               {t('workflow.inspector.summary', { nodes: preset.nodes.length, edges: preset.edges.length, status: validation.valid ? t('workflow.status.valid') : t('workflow.status.needsFix') })}
             </p>
             {workflowKind(preset) === 'code' ? (
