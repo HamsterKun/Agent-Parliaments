@@ -272,7 +272,7 @@ select:not([multiple]):disabled {
 
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: #18181b;
+  accent-color: var(--color-zinc-900);
 }
 
 input[type="number"]::-webkit-inner-spin-button {

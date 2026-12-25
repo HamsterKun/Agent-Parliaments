@@ -11,6 +11,8 @@ import type {
   CustomApiTestResult,
   TextReference,
   DispatchPromptInput,
+  EngineExtension,
+  EngineExtensionSelection,
   HarnessId,
   HarnessStatus,
   ModelInfo,
@@ -60,6 +62,8 @@ export const IPC_CHANNELS = {
   DIALOG_SAVE_MARKDOWN: 'parliaments:dialog:save-markdown',
   ENGINES_MIGRATE: 'parliaments:engines:migrate',
   HARNESS_UNINSTALL: 'parliaments:harness:uninstall',
+  HARNESS_EXTENSIONS: 'parliaments:harness:extensions',
+  HARNESS_APPLY_EXTENSIONS: 'parliaments:harness:apply-extensions',
   STORAGE_REPORT: 'parliaments:storage:report',
   STORAGE_CLEAR: 'parliaments:storage:clear',
   STORAGE_OPEN: 'parliaments:storage:open',
@@ -127,6 +131,8 @@ export interface ParliamentsApi {
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
   harnessInstallOptions(): Promise<HarnessInstallOptions>;
   migrateEngines(): Promise<void>;
+  harnessExtensions(id: HarnessId): Promise<EngineExtension[]>;
+  applyHarnessExtensions(id: HarnessId, selection: EngineExtensionSelection): Promise<void>;
   uninstallHarness(id: InstallableHarnessId): Promise<boolean>;
   installHarness(id: InstallableHarnessId): Promise<HarnessStatus[]>;
   cancelHarnessInstall(id: InstallableHarnessId): Promise<void>;

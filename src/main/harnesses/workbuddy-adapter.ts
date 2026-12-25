@@ -7,7 +7,7 @@ import { StreamJsonSession } from './stream-json-session';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig } from './types';
 import type { HarnessAuthResult } from '../../shared/harness-install';
-import { checkCredentialTurn } from './auth-check';
+import { checkCredentialTurn, withoutMemoryPlugins } from './auth-check';
 
 import { t } from '../../shared/i18n';
 
@@ -196,7 +196,7 @@ export class WorkBuddyAdapter implements HarnessAdapter {
     const cli = this.findCli();
     if (!cli || (cli.embedded && !target.modelId.startsWith('custom-local:'))) return 'missing';
     return checkCredentialTurn(target, config => new StreamJsonSession(
-      this.id, this.name, cli.command, config, () => {}, undefined,
+      this.id, this.name, withoutMemoryPlugins(cli.command), config, () => {}, undefined,
       ['--tools', '', '--no-session-persistence', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'],
     ));
   }

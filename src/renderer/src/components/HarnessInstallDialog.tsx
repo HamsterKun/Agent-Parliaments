@@ -60,7 +60,7 @@ export function HarnessLoginDialog({ engine, onRefresh, onClose }: Props) {
         aria-labelledby="harness-install-title"
         className="anim-pop-in surface-float w-full max-w-md rounded-2xl p-5"
         onClick={event => event.stopPropagation()}
-        onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose(); }}
+        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); if (!busy) onClose(); } }}
       >
         <header className="mb-4 flex items-center gap-2.5">
           <HarnessLogo harnessId={engine.id} />

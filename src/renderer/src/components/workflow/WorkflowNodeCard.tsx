@@ -1,6 +1,6 @@
 import { memo } from 'react';
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { CHECK_DEFAULT_TIMEOUT_MINUTES, FREE_DISCUSSION_DEFAULT_MAX_PASSES, workflowNodeMetadata, type WorkflowNode } from '@shared/workflow';
+import { Handle, Position, useStore, type Node, type NodeProps } from '@xyflow/react';
+import { CHECK_DEFAULT_TIMEOUT_MINUTES, FREE_DISCUSSION_DEFAULT_MAX_PASSES, workflowKind, workflowNodeMetadata, type WorkflowKind, type WorkflowNode } from '@shared/workflow';
 import { t } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowIconBadge } from './workflow-ui';
 import { useT } from '../../store/useParliamentStore';
@@ -8,25 +8,25 @@ import { useT } from '../../store/useParliamentStore';
 export type CanvasNode = Node<{ node: WorkflowNode }, 'workflow'>;
 export const WORKFLOW_CARD_WIDTH = 236;
 
-function configBadges({ type, config }: WorkflowNode): string[] {
+function configBadges({ type, config }: WorkflowNode, kind: WorkflowKind): string[] {
   switch (type) {
     case 'start': return [t('workflow.badge.startFromTopic')];
     case 'finalize': return [t('workflow.badge.lockAndDeliver'), config.runModeratorSignoff === false ? t('workflow.badge.deliverDirectly') : t('workflow.badge.moderatorSignoff')];
     case 'consensus_vote': return [approvalLabels()[config.approvalRule ?? 'unanimous'], t('workflow.badge.voteDecision'),
-      ...(config.participants ? [participantLabels()[config.participants]] : [])];
+      ...(config.participants ? [participantLabels(kind)[config.participants]] : [])];
     case 'advance_vote': return [approvalLabels()[config.approvalRule ?? 'majority'], t('workflow.badge.advanceDecision'),
-      ...(config.participants ? [participantLabels()[config.participants]] : [])];
-    case 'implement': return [t('workflow.badge.writersInTurn'), participantLabels()[config.participants ?? 'writers']];
+      ...(config.participants ? [participantLabels(kind)[config.participants]] : [])];
+    case 'implement': return [t('workflow.badge.writersInTurn'), participantLabels(kind)[config.participants ?? 'writers']];
     case 'run_checks': return [config.command?.trim() || t('workflow.badge.autoDetectCommand'),
       t('workflow.badge.checkTimeout', { count: config.timeoutMinutes ?? CHECK_DEFAULT_TIMEOUT_MINUTES })];
-    case 'free_discussion': return [t('workflow.badge.speakWhenReady'), participantLabels()[config.participants ?? 'non_moderators'],
+    case 'free_discussion': return [t('workflow.badge.speakWhenReady'), participantLabels(kind)[config.participants ?? 'non_moderators'],
       t('workflow.badge.maxPasses', { count: config.maxPasses ?? FREE_DISCUSSION_DEFAULT_MAX_PASSES }), t('workflow.badge.outputsMemo')];
     case 'human_gate': return [t('workflow.badge.humanIntervention'), t('workflow.badge.pauseForDecision')];
     case 'adversarial_debate': return [t('workflow.badge.sequentialDebate'), t('workflow.participants.non_moderators'), t('workflow.badge.debateRounds', { count: config.debateExchanges ?? 1 })];
     case 'moderator_synthesize': return [t('workflow.badge.moderatorSeat'), config.updateDeliverable === false ? t('workflow.badge.summarizeOnly') : t('workflow.badge.updateDeliverable')];
     default:
       return [type === 'round_robin' || config.executionMode === 'sequential' ? t('workflow.execution.sequential') : t('workflow.execution.parallel'),
-        participantLabels()[config.participants ?? 'non_moderators']];
+        participantLabels(kind)[config.participants ?? 'non_moderators']];
   }
 }
 
@@ -38,6 +38,7 @@ const branchStyle = {
 
 export const WorkflowNodeCard = memo(function WorkflowNodeCard({ data: { node }, selected }: NodeProps<CanvasNode>) {
   useT(); // memoized by React Flow: re-render on language change
+  const kind = useStore(state => workflowKind({ nodes: state.nodes.map(item => (item as CanvasNode).data.node) }));
   const metadata = workflowNodeMetadata(node.type);
   const style = categoryStyle[metadata.category];
   const Icon = nodeIcons[node.type];
@@ -60,7 +61,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({ data: { node },
       </div>
       <div className="space-y-2 px-3 py-2.5">
         <div className="flex flex-wrap gap-1">
-          {configBadges(node).map(badge => (
+          {configBadges(node, kind).map(badge => (
             <span key={badge} className="rounded-full bg-zinc-100/85 ring-1 ring-inset ring-zinc-950/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-600">{badge}</span>
           ))}
         </div>

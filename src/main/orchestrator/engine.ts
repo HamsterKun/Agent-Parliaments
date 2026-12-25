@@ -12,6 +12,7 @@ import {
 } from '../../shared/workflow';
 import { detectCheckCommand, runCheckCommand, WorkspaceGit } from '../code/workspace-git';
 import { t } from '../../shared/i18n';
+import { canEditWorkspace } from '../../shared/code-seats';
 import { logger } from '../logger';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
@@ -60,14 +61,14 @@ const terminalPhases = new Set<ParliamentPhase>(['completed', 'stopped', 'error'
 const vacatedTurns = new WeakSet<ParliamentMessage>();
 
 /** Everything an agent session is created from; when it changes the session has to be replaced */
-function agentSignature(member: MemberConfig): string {
+function agentSignature(session: ParliamentSession, member: MemberConfig): string {
   return JSON.stringify([member.harnessId, member.modelId, member.effort, member.contextWindow, member.sandbox,
-    member.apiConfig?.baseUrl ?? '', member.apiConfig?.apiKey ?? '', systemInstructions(member)]);
+    member.apiConfig?.baseUrl ?? '', member.apiConfig?.apiKey ?? '', systemInstructions(member, session.kind)]);
 }
 
 /** What a seat's CLI conversation depends on: a conversation started under other settings is not continued */
 function threadKey(session: ParliamentSession, member: MemberConfig): string {
-  return JSON.stringify([agentSignature(member), session.kind ?? 'discussion', session.workspaceDir]);
+  return JSON.stringify([agentSignature(session, member), session.kind ?? 'discussion', session.workspaceDir]);
 }
 
 function defaultRole(isModerator: boolean): string {
@@ -323,6 +324,7 @@ export class ParliamentOrchestrator {
         role: m.role,
         isModerator: Boolean(m.isModerator),
         sandbox: m.sandbox,
+        ...(m.codePart ? { codePart: m.codePart } : {}),
         apiConfig: m.apiConfig
           ? {
               baseUrl: m.apiConfig.baseUrl.trim(),
@@ -938,8 +940,15 @@ export class ParliamentOrchestrator {
     const { session } = run;
     session.votes = {};
     this.sync(session);
+    // Seats that can run commands in a code session's workspace vote one after another, so their builds and tests
+    // do not get in each other's way; everyone else votes at the same time
+    let queue: Promise<unknown> = Promise.resolve();
     const votes = await Promise.all(voters.map(async (member): Promise<MemberVote | undefined> => {
-      const message = await this.turn(run, member, 'consensus_gate', prompt, 'vote');
+      const ask = () => this.turn(run, member, 'consensus_gate', prompt, 'vote');
+      const queued = session.kind === 'code' && canEditWorkspace(member);
+      const reply = queued ? queue.then(ask) : ask();
+      if (queued) queue = reply;
+      const message = await reply;
       run.abort.signal.throwIfAborted();
       if (vacatedTurns.has(message)) return undefined;
       const payload = (message.error ? null : parseMemberVote(message.content)) ?? {
@@ -987,7 +996,7 @@ export class ParliamentOrchestrator {
 
   private getAgent(run: Run, member: MemberConfig): Promise<HarnessAgentSession> {
     let pending = run.agents.get(member.id);
-    const signature = agentSignature(member);
+    const signature = agentSignature(run.session, member);
     if (pending && run.agentConfigs.get(member.id) !== signature) {
       // The seat was edited while paused (model, engine, effort, role...): its old CLI session is out of date
       const stale = pending;
@@ -1007,7 +1016,7 @@ export class ParliamentOrchestrator {
         effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, apiConfig: member.apiConfig,
         contextWindow: member.contextWindow,
         systemInstructions: systemInstructions(member, session.kind),
-        // A developer seat has to build and test, not just edit
+        // A developer has to build and test, not just edit; a reviewer is given write access to do the same
         ...(session.kind === 'code' && member.sandbox === 'workspace-write' ? { allowCommands: true } : {}),
       });
       run.agents.set(member.id, pending);

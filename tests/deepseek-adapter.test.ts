@@ -98,6 +98,50 @@ describe('DeepSeek Harness (dsh) adapter', () => {
       .resolves.toMatchObject({ status: 'login-required', detail: expect.any(String) });
     expect(spawnHarness).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['--permission-mode', 'read-only']),
       expect.stringContaining('parliaments-auth-'));
+    // The check is no conversation worth remembering
+    expect(vi.mocked(spawnHarness).mock.calls[0][0].env).toMatchObject({ OPENVIKING_BYPASS_SESSION: '1' });
+  });
+
+  const seat = { sessionKey: 's1', memberId: 'm1', memberName: 'DeepSeek', effort: 'high', sandbox: 'read-only', systemInstructions: '' } as const;
+  const writeProfile = (profile: string, file: string, content: string) => {
+    mkdirSync(path.join(dshHome, 'profiles', profile), { recursive: true });
+    writeFileSync(path.join(dshHome, 'profiles', profile, file), content, 'utf8');
+  };
+
+  it('runs a seat saved with the old DeepSeek Pro id under the id the API accepts', async () => {
+    const patches: string[] = [];
+    const launch = vi.mocked(spawnHarness).getMockImplementation()!;
+    vi.mocked(spawnHarness).mockImplementation((command, args, cwd) => {
+      patches.push(readFileSync(args[args.indexOf('--patch') + 1], 'utf8'));
+      return launch(command, args, cwd);
+    });
+    const handle = await adapter.createSession({ ...seat, modelId: 'deepseek-pro', cwd: dshHome });
+    await handle.sendTurn('hello');
+    expect(handle.modelId).toBe('deepseek-v4-pro');
+    expect(patches[0]).toContain('provider: "deepseek-account"\n    model: "deepseek-v4-pro"');
+    // A turn of the discussion itself may use the memory plugin
+    expect(vi.mocked(spawnHarness).mock.calls[0][0].env?.OPENVIKING_BYPASS_SESSION).toBeUndefined();
+  });
+
+  it('keeps a custom provider’s own model named deepseek-pro', async () => {
+    writeProfile('desktop', 'cordis.patch.yml', `
+- id: llm-pi-ai
+  config:
+    providers:
+      gateway:
+        models:
+          - id: deepseek-pro
+`);
+    const handle = await adapter.createSession({ ...seat, modelId: 'deepseek-pro', cwd: dshHome });
+    expect(handle.modelId).toBe('deepseek-pro');
+    expect(discoverDshCatalog(dshHome).providers.get('deepseek-pro')).toBe('gateway');
+  });
+
+  it('still takes the old id when DeepSeek V4 Pro is the DSH default, but not across accounts', async () => {
+    const byDefault = (provider: string) => parseDshConfigModels(
+      `- id: agent-default-model\n  config:\n    provider: ${provider}\n    model: deepseek-v4-pro\n`)[0].model;
+    expect(byDefault('deepseek-account')).toMatchObject({ displayName: 'DeepSeek V4 Pro', formerIds: ['deepseek-pro'] });
+    expect(byDefault('gateway').formerIds).toBeUndefined();
   });
 
   it('parses desktop cordis.patch.yml models, efforts, default model, and llm-pi-ai block', () => {
@@ -144,7 +188,7 @@ describe('DeepSeek Harness (dsh) adapter', () => {
     writeFileSync(path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), yaml, 'utf8');
     const catalog = discoverDshCatalog(dshHome);
     expect(catalog.models.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['deepseek-flash', 'claude-fable-5', 'deepseek-pro']),
+      expect.arrayContaining(['deepseek-flash', 'claude-fable-5', 'deepseek-v4-pro']),
     );
     expect(catalog.providers.get('claude-fable-5')).toBe('neko');
     expect(catalog.llmPiAiBlock).toContain('neko:');

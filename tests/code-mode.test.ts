@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { detectCheckCommand, runCheckCommand, WorkspaceGit } from '../src/main/code/workspace-git';
-import { nextCodeSeat } from '../src/shared/code-seats';
+import { codePartOf, nextCodeSeat } from '../src/shared/code-seats';
 import { builtInWorkflowPresets, CODE_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, validateWorkflowPreset, workflowKind } from '../src/shared/workflow';
 import { formatCodeContext, implementStagePrompt, moderatorSynthesizeStagePrompt, systemInstructions } from '../src/main/orchestrator/prompts';
 import type { MemberConfig, ParliamentSession } from '../src/shared/types';
@@ -117,7 +117,7 @@ describe('checks', () => {
 });
 
 describe('code seats and prompts', () => {
-  const seat = (isModerator: boolean, sandbox: MemberConfig['sandbox']) => ({ isModerator, sandbox });
+  const seat = (isModerator: boolean, sandbox: MemberConfig['sandbox']) => ({ isModerator, sandbox, role: '' });
 
   it('fills a code team in order: architect, developer, then reviewers', () => {
     expect(nextCodeSeat([])).toBe('architect');
@@ -133,6 +133,24 @@ describe('code seats and prompts', () => {
     expect(systemInstructions({ ...member, isModerator: true }, 'code')).toContain('architect');
     expect(systemInstructions({ ...member, sandbox: 'read-only' })).toContain('Keep the workspace read-only');
     expect(systemInstructions(member)).not.toContain('developer');
+  });
+
+  it('keeps a seat in its part whatever its file access', () => {
+    const seat = { displayName: 'A', role: '自己写的', isModerator: false, sandbox: 'workspace-write', harnessId: 'codex' } as MemberConfig;
+    expect(codePartOf({ ...seat, codePart: 'reviewer' })).toBe('reviewer');
+    expect(codePartOf({ ...seat, codePart: 'developer', sandbox: 'read-only' })).toBe('developer');
+    // Seats saved before the part existed: a default role name in any language, then the file access as before
+    expect(codePartOf({ ...seat, role: '审查者' })).toBe('reviewer');
+    expect(codePartOf({ ...seat, role: 'Reviewer' })).toBe('reviewer');
+    expect(codePartOf({ ...seat, role: '开发者', sandbox: 'read-only' })).toBe('developer');
+    expect(codePartOf(seat)).toBe('developer');
+    expect(codePartOf({ ...seat, sandbox: 'read-only' })).toBe('reviewer');
+
+    const writable = systemInstructions({ ...seat, codePart: 'reviewer' }, 'code');
+    expect(writable).toContain('You are a reviewer, not a developer');
+    expect(writable).toContain('run builds and tests');
+    expect(writable).not.toContain('read-only');
+    expect(systemInstructions({ ...seat, codePart: 'developer', harnessId: 'custom-api' }, 'code')).toContain('you cannot edit files');
   });
 
   it('formats the changes and checks the next prompts carry', () => {
@@ -274,6 +292,80 @@ describe('a code session', () => {
     await orchestrator.deleteSession(created.id);
     expect(existsSync(new ParliamentStore(data).codeHistoryPath(created.id))).toBe(false);
   }, 30_000);
+
+  /** Runs the built-in dev loop with an architect and these seats, and returns who took which step */
+  async function devLoop(name: string, seats: Partial<MemberConfig>[]) {
+    const data = path.join(root, name);
+    const work = path.join(root, `${name}-project`);
+    mkdirSync(work, { recursive: true });
+    const calls: string[] = [];
+    const running = new Set<string>();
+    let overlap = false;
+    let team = '';
+    const block = (fence: string, value: object) => ['```' + fence, JSON.stringify(value), '```'].join('\n');
+    const adapter: HarnessAdapter = {
+      id: 'codex', name: 'Scripted', shortName: 'Scripted',
+      async probe() { return { id: 'codex', name: 'Scripted', shortName: 'Scripted', availability: 'ready', models: [], checkedAt: Date.now() }; },
+      async createSession(config) {
+        return {
+          harnessId: 'codex', modelId: config.modelId, effort: config.effort, interrupt: async () => {}, dispose: async () => {},
+          async sendTurn(prompt) {
+            const task = /^Parliament task: (\w+)/.exec(prompt)?.[1] ?? '';
+            calls.push(`${task}:${config.memberName}`);
+            if (task === 'moderate') team = /# Team\n([\s\S]*?)\n\n/.exec(prompt)?.[1] ?? '';
+            if (task === 'code_review' && config.sandbox === 'workspace-write') {
+              if (running.size) overlap = true;
+              running.add(config.memberName);
+              await new Promise(resolve => setTimeout(resolve, 20));
+              running.delete(config.memberName);
+            }
+            const text = task === 'implement' ? '完成'
+              : task === 'moderate' ? block('parliament_control', { action: 'CONTINUE', summary: '计划', deliverableMarkdown: '# 计划' })
+              : task === 'finalize' ? block('parliament_control', { action: 'FINALIZE', summary: '已交付', deliverableMarkdown: '# 交付' })
+              : block('parliament_vote', { verdict: 'approve', summary: '通过', blockingObjections: [] });
+            return { text, thinking: '', toolEvents: [] };
+          },
+        };
+      },
+    };
+    orchestrator = new ParliamentOrchestrator(new HarnessRegistry([adapter]), new ParliamentStore(data), () => undefined, root, new WorkflowStore(data));
+    const base = { harnessId: 'codex', modelId: 'm', effort: 'low', role: 'x', isModerator: false, sandbox: 'read-only' } as const;
+    const { id } = await orchestrator.createSession({
+      kind: 'code', title: name, topic: 't', workspaceDir: work, moderatorIndex: 0, autoStart: true,
+      members: [{ ...base, displayName: '架构', isModerator: true }, ...seats.map(seat => ({ ...base, displayName: '', ...seat }))],
+    });
+    await vi.waitFor(() => expect(orchestrator!.getSession(id)!.phase).toBe('completed'), { timeout: 15_000, interval: 25 });
+    const who = (task: string) => calls.filter(call => call.startsWith(`${task}:`)).map(call => call.slice(task.length + 1));
+    return { implement: who('implement'), review: who('code_review'), overlap, team };
+  }
+
+  it('has reviewers with write access review, one after another, and never implement', async () => {
+    const run = await devLoop('writable-reviewers', [
+      { displayName: '开发', codePart: 'developer', sandbox: 'workspace-write' },
+      { displayName: '审查一', codePart: 'reviewer', sandbox: 'workspace-write' },
+      { displayName: '审查二', codePart: 'reviewer', sandbox: 'workspace-write' },
+      { displayName: '审查三', codePart: 'reviewer' },
+    ]);
+    expect(run.implement).toEqual(['开发']);
+    expect([...run.review].sort()).toEqual(['审查一', '审查三', '审查二'].sort());
+    expect(run.overlap).toBe(false);
+    expect(run.team).toContain('- Developer 1: 开发 (m)\n- Reviewer 1: 审查一 (m)');
+  }, 30_000);
+
+  it('has the architect review when the team has no reviewer, not the developers themselves', async () => {
+    const run = await devLoop('no-reviewer', [{ displayName: '开发', codePart: 'developer', sandbox: 'workspace-write' }]);
+    expect(run.implement).toEqual(['开发']);
+    expect(run.review).toEqual(['架构']);
+  }, 30_000);
+
+  it('saves a seat\'s part', async () => {
+    const data = path.join(root, 'part');
+    orchestrator = new ParliamentOrchestrator(new HarnessRegistry([]), new ParliamentStore(data), () => undefined, root, new WorkflowStore(data));
+    const created = await orchestrator.createSession({ kind: 'code', title: 'x' });
+    const seat = { harnessId: 'codex', modelId: 'm', effort: 'low', role: 'x', displayName: 'A', sandbox: 'workspace-write' } as const;
+    const updated = await orchestrator.updateSession(created.id, { members: [{ ...seat, isModerator: true }, { ...seat, isModerator: false, codePart: 'reviewer' }] });
+    expect(updated.members.map(member => member.codePart)).toEqual([undefined, 'reviewer']);
+  });
 
   it('starts new code sessions on the dev loop', async () => {
     const data = path.join(root, 'data2');

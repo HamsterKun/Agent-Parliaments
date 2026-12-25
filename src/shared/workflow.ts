@@ -17,7 +17,7 @@ export const CHECK_DEFAULT_TIMEOUT_MINUTES = 10;
 export const CHECK_MAX_TIMEOUT_MINUTES = 120;
 
 const configSchema = z.object({
-  /** writers: seats allowed to edit the workspace; reviewers: the other, read-only voting seats */
+  /** Code sessions: writers are the developer seats, reviewers the reviewer seats. Discussions: seats with and without write access */
   participants: z.enum(['non_moderators', 'all', 'moderator', 'role_match', 'writers', 'reviewers']).optional(),
   roleKeyword: z.string().optional(),
   executionMode: z.enum(['parallel', 'sequential']).optional(),
@@ -297,7 +297,7 @@ function buildBuiltInPresets(): WorkflowPreset[] {
   redBlue.edges.push({ id: 'human-rejected', source: redBlue.nodes[5].id, target: redBlue.nodes[3].id,
     sourceHandle: 'rejected', label: t('workflow.preset.redBlue.rejectedEdge'), maxTraversals: 3 });
 
-  // Code: the architect plans, writers implement, the app runs the checks, reviewers judge the real diff, and
+  // Code: the architect plans, developers implement, the app runs the checks, reviewers judge the real diff, and
   // anything sent back returns to the implementation step.
   const code = preset(CODE_WORKFLOW_ID, t('workflow.preset.code.name'), t('workflow.preset.code.desc'), [
     ['start'],

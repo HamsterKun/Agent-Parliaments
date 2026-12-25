@@ -1,5 +1,5 @@
 import { ChevronsRight, CodeXml, Flag, FlaskConical, GitPullRequest, Layers3, ListOrdered, MessageSquare, MessagesSquare, Play, Shield, UserCheck, Vote, WandSparkles } from 'lucide-react';
-import type { ApprovalRule, ParticipantScope } from '@shared/workflow';
+import type { ApprovalRule, ParticipantScope, WorkflowKind } from '@shared/workflow';
 import { t } from '@shared/i18n';
 
 export const categoryStyle = {
@@ -29,11 +29,14 @@ export const nodeIcons = {
   implement: CodeXml, run_checks: FlaskConical,
 };
 
-export function participantLabels(): Record<ParticipantScope, string> {
+/** In a code workflow, writers and reviewers are parts of the team; in a discussion, seats by their file access */
+export function participantLabels(kind: WorkflowKind = 'discussion'): Record<ParticipantScope, string> {
+  const code = kind === 'code';
   return {
     non_moderators: t('workflow.participants.non_moderators'), all: t('workflow.participants.all'),
     moderator: t('workflow.participants.moderator'), role_match: t('workflow.participants.role_match'),
-    writers: t('workflow.participants.writers'), reviewers: t('workflow.participants.reviewers'),
+    writers: t(code ? 'workflow.participants.developers' : 'workflow.participants.writers'),
+    reviewers: t(code ? 'workflow.participants.codeReviewers' : 'workflow.participants.reviewers'),
   };
 }
 

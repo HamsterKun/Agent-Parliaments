@@ -16,6 +16,7 @@ import type {
   CustomApiConfig,
   TextReference,
   DispatchPromptInput,
+  EngineExtensionSelection,
   HarnessId,
   HarnessStatus,
   ParliamentSession,
@@ -164,6 +165,17 @@ export function registerIpcHandlers(
       await registry.refresh(id);
     }
     return true;
+  });
+
+  handle(IPC_CHANNELS.HARNESS_EXTENSIONS, (_event, id: HarnessId) => registry.getAdapter(id).listExtensions?.() ?? []);
+  handle(IPC_CHANNELS.HARNESS_APPLY_EXTENSIONS, async (_event, id: HarnessId, selection: EngineExtensionSelection) => {
+    installer.assertAvailable();
+    if (orchestrator.listSessions().some(isSessionRunning)) throw new Error(t('storage.engineBusy'));
+    try {
+      await registry.getAdapter(id).applyExtensions?.(selection);
+    } finally {
+      void registry.refresh(id).catch(error => logger.warn('ipc', `Re-checking ${id} after a plugin change failed`, error));
+    }
   });
 
   handle(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS, () => installer.options());

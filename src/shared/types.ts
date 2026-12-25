@@ -21,6 +21,8 @@ export type CustomApiTestResult =
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
 export type SandboxMode = 'read-only' | 'workspace-write';
+/** What a voting seat does in a code session; the moderator is always the architect */
+export type CodePart = 'developer' | 'reviewer';
 
 export type ContextWindowOptions = { minimum: number } | { choices: number[] };
 
@@ -31,9 +33,33 @@ export interface ModelInfo {
   defaultEffort?: EffortLevel;
   description?: string;
   contextWindow?: ContextWindowOptions;
+  /** Ids this model used to be listed under: seats saved with one of them mean this model */
+  formerIds?: string[];
+}
+
+/** The listed model a seat's saved id stands for: the exact id, else the model that took over an older one */
+export function findModel(models: ModelInfo[] | undefined, id: string): ModelInfo | undefined {
+  return models?.find(model => model.id === id) ?? models?.find(model => model.formerIds?.includes(id));
 }
 
 export type HarnessAvailability = 'ready' | 'missing' | 'coming_soon' | 'error';
+
+/** A plugin or skill the user has for an engine, and whether council turns load it */
+export interface EngineExtension {
+  kind: 'plugin' | 'skill';
+  name: string;
+  version?: string;
+  description?: string;
+  /** Where the user added it; `shared` reaches council turns by itself, `council` is only there */
+  source: 'desktop' | 'web' | 'shared' | 'council';
+  enabled: boolean;
+}
+
+/** Names of the plugins and skills council turns should load */
+export interface EngineExtensionSelection {
+  plugins: string[];
+  skills: string[];
+}
 
 export interface HarnessStatus {
   id: HarnessId;
@@ -46,6 +72,8 @@ export interface HarnessStatus {
   models: ModelInfo[];
   contextWindow?: ContextWindowOptions;
   installHint?: string;
+  /** Set by engines whose plugins and skills can be managed here: how many the user has that council turns do not load */
+  extensionsAvailable?: number;
   error?: string;
   checkedAt: number;
 }
@@ -60,6 +88,8 @@ export interface MemberConfig {
   role: string;
   isModerator: boolean;
   sandbox: SandboxMode;
+  /** Code sessions: the seat's part, whatever its file access (see `codePartOf`) */
+  codePart?: CodePart;
   apiConfig?: CustomApiConfig;
   customInstructions?: string;
 }
