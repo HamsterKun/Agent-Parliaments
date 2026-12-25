@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { DEFAULT_SCHEMA, Type, dump, load } from 'js-yaml';
-import type { EffortLevel, HarnessStatus, ModelInfo, ToolActivity } from '../../shared/types';
+import { dump, load } from 'js-yaml';
+import { findModel, type EffortLevel, type EngineExtension, type EngineExtensionSelection, type HarnessStatus, type ModelInfo, type ToolActivity } from '../../shared/types';
 import {
   asEffort,
   asRecord,
@@ -18,11 +18,13 @@ import {
   spawnHarness,
   type HarnessCommand,
 } from './codex-adapter';
+import { dshHomeDir, dshSchema, extractDshEntryBlock } from './dsh-config';
+import { applyDshExtensions, dshSkillPatch, listDshExtensions } from './dsh-extensions';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { t } from '../../shared/i18n';
 import { logger } from '../logger';
 import type { HarnessAuthResult } from '../../shared/harness-install';
-import { checkCredentialTurn } from './auth-check';
+import { checkCredentialTurn, withoutMemoryPlugins } from './auth-check';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
@@ -56,8 +58,10 @@ const DEFAULT_DSH_MODELS: DshModelEntry[] = [
   {
     provider: 'deepseek-account',
     model: {
-      id: 'deepseek-pro',
-      displayName: 'DeepSeek Pro',
+      id: 'deepseek-v4-pro',
+      displayName: 'DeepSeek V4 Pro',
+      // Listed under this name up to v1.5.7, which the DeepSeek API refuses
+      formerIds: ['deepseek-pro'],
       efforts: ['low', 'medium', 'high'],
       defaultEffort: 'high',
       description: 'DeepSeek Account flagship reasoning model',
@@ -167,27 +171,6 @@ export function extractLlmPiAiPatchBlock(yamlContent: string): string | undefine
   return extractDshEntryBlock(yamlContent, 'llm-pi-ai');
 }
 
-function extractDshEntryBlock(yamlContent: string, id: string): string | undefined {
-  const lines = yamlContent.split(/\r?\n/);
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (/^-\s+id\s*:\s*['"]?([\w-]+)['"]?\s*$/.exec(lines[i])?.[1] === id) {
-      start = i;
-      break;
-    }
-  }
-  if (start < 0) return undefined;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^-\s+/.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  const block = lines.slice(start, end).join('\n').trim();
-  return block || undefined;
-}
-
 /**
  * Parses configured providers/models (including reasoningEfforts) and agent-default-model
  * from DSH `$DSH_HOME` YAML config / cordis.patch.yml files.
@@ -219,17 +202,14 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
     }
   }
   if (defaultModel) {
-    const friendly =
-      defaultModel === 'deepseek-flash'
-        ? 'DeepSeek Flash'
-        : defaultModel === 'deepseek-pro'
-          ? 'DeepSeek Pro'
-          : defaultModel;
+    const builtIn = DEFAULT_DSH_MODELS.find(entry => entry.model.id === defaultModel);
     results.set(defaultModel, {
       provider: defaultProvider,
       model: {
         id: defaultModel,
-        displayName: friendly,
+        displayName: builtIn?.model.displayName ?? defaultModel,
+        // Only on the same account: an old seat must not move to another provider's model unasked
+        ...(builtIn?.model.formerIds && builtIn.provider === defaultProvider ? { formerIds: builtIn.model.formerIds } : {}),
         efforts: ['low', 'medium', 'high'],
         defaultEffort: /pro|reason|r1|r2/i.test(defaultModel) ? 'high' : 'medium',
         description: defaultProvider ? `DSH default (${defaultProvider})` : undefined,
@@ -410,8 +390,6 @@ export function parseDshConfigModels(yamlContent: string): DshModelEntry[] {
   return [...results.values()];
 }
 
-const dshHomeDir = () => process.env.DSH_HOME || path.join(homedir(), '.dsh');
-
 /** Provider IDs declared in an llm-pi-ai block, for the log */
 function providerNames(block: string): string[] {
   const lines = block.split(/\r?\n/);
@@ -431,7 +409,7 @@ function providerNames(block: string): string[] {
   return names;
 }
 
-export function discoverDshCatalog(dshHome = process.env.DSH_HOME || path.join(homedir(), '.dsh')): {
+export function discoverDshCatalog(dshHome = dshHomeDir()): {
   models: ModelInfo[];
   providers: Map<string, string>;
   llmPiAiBlock?: string;
@@ -512,18 +490,6 @@ export function buildDshRuntimePatchYaml(options: {
 
   return `${blocks.join('\n')}\n`;
 }
-
-// Cordis expressions must round-trip as tagged strings; only DSH interprets them.
-class DshExpression {
-  constructor(readonly source: string) {}
-}
-
-const dshSchema = DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', {
-  kind: 'scalar',
-  instanceOf: DshExpression,
-  construct: (source: string) => new DshExpression(source),
-  represent: expression => (expression as DshExpression).source,
-}));
 
 function dshContextPlugin(provider: string | undefined, customBlock: string | undefined) {
   if (provider === 'deepseek-account') return 'llm-deepseek-account';
@@ -891,13 +857,18 @@ export class DeepSeekAdapter implements HarnessAdapter {
       ...base,
       version,
       availability: 'ready',
+      extensionsAvailable: listDshExtensions().filter(extension => !extension.enabled).length,
       models: catalog.models.map(model => dshContextPlugin(catalog.providers.get(model.id), catalog.llmPiAiBlock)
         ? { ...model, contextWindow: { minimum: 1 } }
         : model),
     };
   }
 
-  async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
+  createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
+    return this.openSession(config, command => command);
+  }
+
+  private async openSession(config: HarnessSessionConfig, prepare: (command: HarnessCommand) => HarnessCommand): Promise<HarnessAgentSession> {
     const binary = await this.findBinary();
     if (!binary) throw new Error('DeepSeek Harness (dsh) executable not found');
     if (this.modelProviders.size === 0) {
@@ -911,16 +882,18 @@ export class DeepSeekAdapter implements HarnessAdapter {
       const catalog = discoverDshCatalog();
       this.modelProviders = catalog.providers;
       this.llmPiAiBlock = catalog.llmPiAiBlock;
+      const model = findModel(catalog.models, config.modelId);
+      if (model && model.id !== config.modelId) config = { ...config, modelId: model.id };
       provider = catalog.providers.get(config.modelId);
-      if (!provider && !catalog.models.some(model => model.id === config.modelId)) {
+      if (!provider && !model) {
         // Without a provider DSH would send the model to its default account, which then answers with a
         // misleading "model not activated" error: say what is actually wrong instead.
         logger.error('dsh', `Model ${config.modelId} is not configured in DeepSeek Harness`, { configDir: dshHomeDir() });
         throw new Error(t('error.dsh.unknownModel', { model: config.modelId }));
       }
     }
-    const command = dshCommand(binary, this.managed?.()?.nodePath);
-    let runtimePatch = buildDshRuntimePatchYaml({ modelId: config.modelId, provider, llmPiAiBlock: this.llmPiAiBlock });
+    const command = prepare(dshCommand(binary, this.managed?.()?.nodePath));
+    let runtimePatch = buildDshRuntimePatchYaml({ modelId: config.modelId, provider, llmPiAiBlock: this.llmPiAiBlock }) + dshSkillPatch();
     if (config.contextWindow !== undefined) {
       const pluginId = dshContextPlugin(provider, this.llmPiAiBlock);
       if (!provider || !pluginId) throw new Error(t('error.member.contextWindowUnsupported'));
@@ -938,9 +911,19 @@ export class DeepSeekAdapter implements HarnessAdapter {
     return session;
   }
 
+  async listExtensions(): Promise<EngineExtension[]> {
+    return listDshExtensions();
+  }
+
+  async applyExtensions(selection: EngineExtensionSelection): Promise<void> {
+    const binary = await this.findBinary();
+    if (!binary) throw new Error(installHint());
+    await applyDshExtensions(dshCommand(binary, this.managed?.()?.nodePath), selection);
+  }
+
   async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthResult> {
     if (!await this.findBinary(STARTUP_TIMEOUT, true)) return 'missing';
-    return checkCredentialTurn(target, config => this.createSession(config));
+    return checkCredentialTurn(target, config => this.openSession(config, withoutMemoryPlugins));
   }
 
   async dispose(): Promise<void> {

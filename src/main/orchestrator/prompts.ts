@@ -3,6 +3,7 @@ import type {
   ChatAttachment, CodeChanges, CodeCheckResult, MemberConfig, ParliamentMessage, ParliamentSession, SessionKind,
 } from '../../shared/types';
 import type { ApprovalRule, WorkflowNode, WorkflowNodeConfig } from '../../shared/workflow';
+import { canEditWorkspace, codePartOf } from '../../shared/code-seats';
 
 type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize' | 'round_robin' | 'red_team' | 'blue_team' | 'custom_stage'
   | 'free_discussion' | 'advance_vote' | 'direct_reply' | 'implement' | 'code_review';
@@ -106,15 +107,24 @@ function transcript(messages: ParliamentMessage[]): string {
     .map(message => `## ${message.senderName}\n${message.content}`).join('\n\n');
 }
 
-/** What each seat does in a code session: its part follows from its seat and its file access, not from its role's wording */
+/** What each seat does in a code session: its part follows from its seat, and its file access says how it may go about it */
 function codeSeatInstructions(member: MemberConfig): string {
   if (member.isModerator) {
     return 'This is a software project. You are its architect: you read the code, plan the work, integrate the feedback and sign off the delivery. You do not edit files yourself.';
   }
-  if (member.sandbox === 'workspace-write') {
+  const canWrite = canEditWorkspace(member);
+  if (codePartOf(member) === 'developer') {
+    if (!canWrite) return 'This is a software project. You are a developer with read-only access: you cannot edit files, so give the exact changes to make in your reply.';
     return [
       'This is a software project. You are a developer: you implement the plan directly in the workspace, editing files and running builds and tests as needed.',
       'Make focused changes that follow the project\'s existing conventions. Do not commit, push, switch branches or rewrite git history: the app tracks your changes itself.',
+    ].join(' ');
+  }
+  if (canWrite) {
+    return [
+      'This is a software project. You are a reviewer, not a developer: you judge the actual code changes, not descriptions of them.',
+      'Base your review on the diff and the check results the app provides, open files in the workspace when the diff is not enough, and run builds and tests when that settles a question.',
+      'Your write access is only for running them. Do not edit the project\'s files or fix problems yourself: report them, and the developers will fix them. Do not commit, push or switch branches.',
     ].join(' ');
   }
   return [

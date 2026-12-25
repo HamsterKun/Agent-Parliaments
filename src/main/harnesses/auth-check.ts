@@ -3,10 +3,19 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { HarnessAuthResult } from '../../shared/harness-install';
+import type { HarnessCommand } from './codex-adapter';
 import type { HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig } from './types';
 
 export const AUTH_TIMEOUT_MS = 15_000;
 export const LOGIN_REQUIRED = /\b(?:ACCOUNT_SIGN_IN_REQUIRED|MISSING_CREDENTIALS?|UNAUTHENTICATED|unauthorized|401|invalid[_ -](?:api[_ -]key|token)|authentication required|not (?:logged|signed) in|signed out|no (?:active )?(?:auth(?:entication)?|credentials)|please (?:sign|log) in|please (?:run|use) \/login)\b/i;
+
+/**
+ * The check is a real turn, so a memory plugin in the CLI would recall for it and file it as a conversation.
+ * OpenViking's plugins, shared by most of these CLIs, skip a session started with this variable.
+ */
+export function withoutMemoryPlugins(command: HarnessCommand): HarnessCommand {
+  return { ...command, env: { ...(command.env ?? process.env), OPENVIKING_BYPASS_SESSION: '1' } };
+}
 
 /** For CLIs without an auth status command, check the selected model in an empty workspace. */
 export async function checkCredentialTurn(

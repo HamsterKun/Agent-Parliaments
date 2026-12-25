@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 import { CodeXml, Trash2 } from 'lucide-react';
-import { CHECK_DEFAULT_TIMEOUT_MINUTES, CHECK_MAX_TIMEOUT_MINUTES, FREE_DISCUSSION_DEFAULT_MAX_PASSES, FREE_DISCUSSION_MAX_PASSES_LIMIT, workflowKind, workflowNodeMetadata, type WorkflowEdge, type WorkflowNode, type WorkflowNodeConfig, type WorkflowPreset, type WorkflowValidationResult } from '@shared/workflow';
+import { CHECK_DEFAULT_TIMEOUT_MINUTES, CHECK_MAX_TIMEOUT_MINUTES, FREE_DISCUSSION_DEFAULT_MAX_PASSES, FREE_DISCUSSION_MAX_PASSES_LIMIT, workflowKind, workflowNodeMetadata, type WorkflowEdge, type WorkflowKind, type WorkflowNode, type WorkflowNodeConfig, type WorkflowPreset, type WorkflowValidationResult } from '@shared/workflow';
 import type { MessageKey } from '@shared/i18n';
 import { approvalLabels, categoryStyle, nodeIcons, participantLabels, workflowDangerButton, workflowField } from './workflow-ui';
 import { useT } from '../../store/useParliamentStore';
@@ -113,7 +113,7 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
         {source?.label} → {target?.label}
       </p>}
       <fieldset disabled={readOnly} className="min-w-0 space-y-4">
-        {node ? <NodeFields node={node} readOnly={readOnly} edit={editNode} /> : edge ? (
+        {node ? <NodeFields node={node} kind={workflowKind(preset)} readOnly={readOnly} edit={editNode} /> : edge ? (
           <>
             <Field label={t('workflow.inspector.edgeLabel')}>
               <input className={workflowField} value={edge.label ?? ''} onChange={event => editEdge({ ...edge, label: event.target.value })} />
@@ -152,7 +152,7 @@ export function WorkflowInspector({ preset, node, edge, validation, readOnly, ed
   );
 }
 
-function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: boolean; edit: (node: WorkflowNode) => void }) {
+function NodeFields({ node, kind, readOnly, edit }: { node: WorkflowNode; kind: WorkflowKind; readOnly: boolean; edit: (node: WorkflowNode) => void }) {
   const t = useT();
   const { type, config } = node;
   const participants = type === 'blind_draft' || type === 'round_robin' || type === 'free_discussion' || type === 'peer_critique' || type === 'custom_stage'
@@ -164,7 +164,7 @@ function NodeFields({ node, readOnly, edit }: { node: WorkflowNode; readOnly: bo
       <Field label={t('workflow.inspector.nodeLabel')}>
         <input className={workflowField} value={node.label} onChange={event => edit({ ...node, label: event.target.value })} />
       </Field>
-      {(participants || gate) && <Choice label={t('workflow.inspector.participants')} value={config.participants ?? (type === 'implement' ? 'writers' : 'non_moderators')} options={participantLabels()}
+      {(participants || gate) && <Choice label={t('workflow.inspector.participants')} value={config.participants ?? (type === 'implement' ? 'writers' : 'non_moderators')} options={participantLabels(kind)}
         change={value => update({ participants: value })} />}
       {(participants || gate) && config.participants === 'role_match' && <Field label={t('workflow.inspector.roleKeyword')}>
         <input className={workflowField} placeholder={t('workflow.inspector.commaSeparated')} value={config.roleKeyword ?? ''}

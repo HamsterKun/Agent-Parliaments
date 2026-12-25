@@ -7,6 +7,7 @@ import {
 } from '../../shared/workflow';
 import { parseFloorTurn, parseModeratorDecision } from './parser';
 import { t } from '../../shared/i18n';
+import { canEditWorkspace, codePartOf } from '../../shared/code-seats';
 import {
   advanceVotePrompt, blindDraftStagePrompt, customStagePrompt, freeDiscussionPrompt, type OpenFloorState, debateBluePrompt, debateRedPrompt, expandWorkflowPrompt,
   finalizeStagePrompt, implementStagePrompt, moderatorSynthesizeStagePrompt, peerCritiqueStagePrompt, roundRobinPrompt, voteStagePrompt, type CodeTeam, type ProtocolKind,
@@ -150,17 +151,24 @@ export class WorkflowRunner {
         const matched = matchMembers(this.session.members, node.config.roleKeyword ?? '');
         return matched.length ? matched : this.voters;
       }
-      // Seats choose their part by their file access; with none of the kind, every voter takes it
+      // With none of the kind, every voter takes it
       case 'writers': {
-        const writers = this.voters.filter(member => member.sandbox === 'workspace-write');
+        const writers = this.voters.filter(member => this.writes(member));
         return writers.length ? writers : this.voters;
       }
+      // Except that developers never review their own code: without a reviewer, the architect does it
       case 'reviewers': {
-        const reviewers = this.voters.filter(member => member.sandbox !== 'workspace-write');
-        return reviewers.length ? reviewers : this.voters;
+        const reviewers = this.voters.filter(member => !this.writes(member));
+        if (reviewers.length) return reviewers;
+        return this.session.kind === 'code' ? [this.moderator] : this.voters;
       }
       default: return this.voters;
     }
+  }
+
+  /** In a code session a seat's part decides, not its file access: a reviewer may have write access to run the tests */
+  private writes(member: MemberConfig): boolean {
+    return this.session.kind === 'code' ? codePartOf(member) === 'developer' : member.sandbox === 'workspace-write';
   }
 
   /**
@@ -211,7 +219,7 @@ export class WorkflowRunner {
         const messages: ParliamentMessage[] = [];
         const developers = this.participants(node);
         for (const [index, member] of developers.entries()) {
-          const prompt = implementStagePrompt(session, last, messages, member.sandbox === 'workspace-write', custom, { index, count: developers.length });
+          const prompt = implementStagePrompt(session, last, messages, canEditWorkspace(member), custom, { index, count: developers.length });
           messages.push(...this.spoken([await execution.turn(member, 'critique_refine', prompt)]));
           await execution.prepare?.();
         }

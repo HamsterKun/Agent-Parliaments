@@ -6,7 +6,7 @@ import type { HarnessAuthResult } from '../../shared/harness-install';
 import { t } from '../../shared/i18n';
 import type { ChatAttachment, EffortLevel, HarnessStatus, ToolActivity } from '../../shared/types';
 import { logger } from '../logger';
-import { checkCredentialTurn } from './auth-check';
+import { checkCredentialTurn, withoutMemoryPlugins } from './auth-check';
 import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { runOneShotTurn, scriptBehindShim, sessionIdOf } from './oneshot-turn';
@@ -369,7 +369,7 @@ export class ZCodeAdapter implements HarnessAdapter {
   async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthResult> {
     const cli = this.findCli();
     if (!cli) return 'missing';
-    const result = await checkCredentialTurn(target, config => new ZCodeSession(cli.command, config, () => {}));
+    const result = await checkCredentialTurn(target, config => new ZCodeSession(withoutMemoryPlugins(cli.command), config, () => {}));
     // ZCode's "no model" error means nobody signed in: the shared check doesn't know that wording
     return typeof result === 'object' && result.status === 'unverified' && LOGIN_REQUIRED.test(result.detail ?? '')
       ? { ...result, status: 'login-required' }

@@ -2,6 +2,8 @@ import type {
   ChatAttachment,
   CustomApiConfig,
   EffortLevel,
+  EngineExtension,
+  EngineExtensionSelection,
   HarnessId,
   HarnessStatus,
   MemberConfig,
@@ -71,5 +73,8 @@ export interface HarnessAdapter {
   checkAuth?(target: HarnessAuthTarget): Promise<HarnessAuthResult>;
   readonly authPerModel?: boolean;
   createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession>;
+  /** Plugins and skills the user has for this engine; only engines that keep them apart from council turns have these */
+  listExtensions?(): Promise<EngineExtension[]>;
+  applyExtensions?(selection: EngineExtensionSelection): Promise<void>;
   dispose?(): Promise<void>;
 }

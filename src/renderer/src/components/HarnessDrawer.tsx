@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { CircleAlert, Trash2, Download, LoaderCircle, LogIn, RotateCw, X, RefreshCw, Terminal } from 'lucide-react';
+import { CircleAlert, Puzzle, Trash2, Download, LoaderCircle, LogIn, RotateCw, X, RefreshCw, Terminal } from 'lucide-react';
 import { ONE_CLICK_INSTALLABLE, type HarnessInstallOptions, type InstallableHarnessId } from '@shared/harness-install';
+import type { HarnessId } from '@shared/types';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { installPercent, isInstallBusy, useInstallStore, type InstallJob } from '../store/useInstallStore';
 import { AVAILABILITY_DOT } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
+import { EngineExtensionsDialog } from './EngineExtensionsDialog';
 import { HarnessLoginDialog } from './HarnessInstallDialog';
 
 /** Background install shown in place of the card's install/login button */
@@ -95,6 +97,7 @@ export const HarnessDrawer: React.FC = () => {
   };
   const finishedInstalls = Object.values(jobs).filter(job => job?.state === 'done').length;
   const [dialog, setDialog] = useState<{ id: InstallableHarnessId; name: string }>();
+  const [extensionsOf, setExtensionsOf] = useState<{ id: HarnessId; name: string }>();
 
   useEffect(() => {
     if (!harnessDrawerOpen) return;
@@ -107,15 +110,15 @@ export const HarnessDrawer: React.FC = () => {
     return () => { current = false; };
   }, [harnessDrawerOpen, finishedInstalls]);
 
-  // The login dialog handles its own Esc first.
+  // The dialogs opened from here handle their own Esc first.
   useEffect(() => {
-    if (!harnessDrawerOpen || dialog) return;
+    if (!harnessDrawerOpen || dialog || extensionsOf) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) setHarnessDrawerOpen(false);
     };
     document.addEventListener('keydown', closeOnEscape);
     return () => document.removeEventListener('keydown', closeOnEscape);
-  }, [harnessDrawerOpen, dialog, setHarnessDrawerOpen]);
+  }, [harnessDrawerOpen, dialog, extensionsOf, setHarnessDrawerOpen]);
 
   if (!harnessDrawerOpen) return null;
 
@@ -243,7 +246,7 @@ export const HarnessDrawer: React.FC = () => {
 
                 {job && showJob ? (
                   <InstallJobView job={job} />
-                ) : installId && (canInstall || canLogin || managed) && (
+                ) : installId && (canInstall || canLogin || managed || h.extensionsAvailable !== undefined) && (
                   <>
                     {job?.state === 'done' && (
                       <div className="flex items-center gap-2 text-[11.5px] text-emerald-700">
@@ -251,7 +254,7 @@ export const HarnessDrawer: React.FC = () => {
                         <button type="button" aria-label={t('common.close')} onClick={() => dismiss(installId)} className="cursor-pointer"><X size={12} /></button>
                       </div>
                     )}
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {(canLogin || canInstall) && (
                         <button type="button" disabled={!!removing}
                           title={canInstall && installId === 'zcode' ? t('install.zcodeNote') : undefined}
@@ -263,6 +266,17 @@ export const HarnessDrawer: React.FC = () => {
                           className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer">
                           {canLogin ? <LogIn size={14} /> : <Download size={14} />}
                           {canLogin ? t('engines.login') : t('engines.installCli')}
+                        </button>
+                      )}
+                      {isConnected && h.extensionsAvailable !== undefined && (
+                        <button type="button" disabled={!!removing} onClick={() => setExtensionsOf({ id: h.id, name: h.name })}
+                          title={h.extensionsAvailable ? t('engines.extensions.pending', { count: h.extensionsAvailable }) : undefined}
+                          className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                          <Puzzle size={14} />
+                          {t('engines.extensions.manage')}
+                          {h.extensionsAvailable > 0 && (
+                            <span className="kbd-meta rounded-full bg-amber-100 px-1.5 text-[10px] leading-4 text-amber-800">{h.extensionsAvailable}</span>
+                          )}
                         </button>
                       )}
                       {managed && (
@@ -295,6 +309,7 @@ export const HarnessDrawer: React.FC = () => {
           })}
         </div>
       </div>
+      {extensionsOf && <EngineExtensionsDialog key={extensionsOf.id} engine={extensionsOf} onClose={() => setExtensionsOf(undefined)} />}
       {dialog && options && (
         <HarnessLoginDialog
           key={dialog.id}

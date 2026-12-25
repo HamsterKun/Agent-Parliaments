@@ -26,6 +26,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  CodePart,
   ContextWindowOptions,
   CustomApiConfig,
   CustomApiTestResult,
@@ -39,14 +40,15 @@ import type {
   UpdateParliamentInput,
 } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
+import { findModel } from '@shared/types';
 import { EFFORT_SHORT, HARNESS_VISUAL } from '../theme';
-import { t } from '@shared/i18n';
+import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { HarnessLogo } from './HarnessLogo';
 import { Quotable, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
 import { CodeChangesView } from './CodeChangesView';
-import { CODE_SEATS, nextCodeSeat } from '@shared/code-seats';
+import { CODE_SEATS, canEditWorkspace, codePartOf, isDefaultCodeRole, nextCodeSeat } from '@shared/code-seats';
 import { SelectMenu } from './SelectMenu';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 import { memberUsage, usageTooltip } from './RunStats';
@@ -529,7 +531,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
       : session.deliverable;
 
   const nonModerators = session.members.filter((m) => !m.isModerator);
-  const approvedCount = nonModerators.filter(
+  const missingPart = (['developer', 'reviewer'] as const).find((part) => !nonModerators.some((m) => codePartOf(m) === part));
+  // The moderator only votes when a step names them, such as the architect reviewing for a team without a reviewer
+  const electorate = session.votes[session.moderatorId] ? session.members.filter((m) => session.votes[m.id]) : nonModerators;
+  const approvedCount = electorate.filter(
     (m) => session.votes[m.id]?.verdict === 'approve',
   ).length;
   // The latest round of votes came from an advance vote (move on vs. refine), not the final consensus vote
@@ -556,7 +561,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     const updated = await updateMembers(current => {
       const isModerator = current.members.length === 0;
       // A code team fills its parts in order: architect, developer, then reviewers
-      const seat = isCode ? CODE_SEATS[nextCodeSeat(current.members)] : undefined;
+      const part = isCode ? nextCodeSeat(current.members) : undefined;
+      const seat = part && CODE_SEATS[part];
       return { members: [...current.members, {
         displayName: picked.shortName,
         harnessId: picked.id,
@@ -565,6 +571,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
         role: seat ? t(seat.role) : t(isModerator ? 'member.defaultModeratorRole' : 'member.defaultRole'),
         isModerator,
         sandbox: seat?.sandbox ?? 'read-only',
+        ...(part && part !== 'architect' ? { codePart: part } : {}),
         apiConfig: def.apiConfig,
       }] };
     });
@@ -590,6 +597,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
         return {
           displayName: harness.shortName, harnessId: harness.id, modelId: model.modelId, effort: model.effort,
           role: t(CODE_SEATS[part].role), isModerator: index === 0, sandbox: CODE_SEATS[part].sandbox, apiConfig: model.apiConfig,
+          ...(part !== 'architect' ? { codePart: part } : {}),
         };
       });
       await updateMembers(() => ({ members: team }));
@@ -628,6 +636,13 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
       moderatorId: current.moderatorId,
     }));
   };
+
+  /** A new part brings its usual file access, and its role name unless the user wrote their own */
+  const handleSetCodePart = (member: MemberConfig, part: CodePart) => handleUpdateMember(member.id, {
+    codePart: part,
+    sandbox: CODE_SEATS[part].sandbox,
+    ...(isDefaultCodeRole(member.role) ? { role: t(CODE_SEATS[part].role) } : {}),
+  });
 
   const handleSetModerator = async (memberId: string) => {
     if (!canEditMembers || memberId === session.moderatorId) return;
@@ -788,14 +803,14 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-500 font-medium">{t(advanceRound ? 'artifact.advanceProgress' : 'artifact.consensusProgress')}</span>
                   <span className="kbd-meta text-[11px] font-medium text-emerald-700">
-                    {t(advanceRound ? 'artifact.advanceCount' : 'artifact.approvedCount', { approved: approvedCount, total: nonModerators.length })}
+                    {t(advanceRound ? 'artifact.advanceCount' : 'artifact.approvedCount', { approved: approvedCount, total: electorate.length })}
                   </span>
                 </div>
                 <div className="h-[3px] w-full rounded-full bg-zinc-100 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-emerald-500 transition-all duration-300"
                     style={{
-                      width: `${nonModerators.length > 0 ? Math.min(100, Math.round((approvedCount / nonModerators.length) * 100)) : 0}%`,
+                      width: `${electorate.length > 0 ? Math.min(100, Math.round((approvedCount / electorate.length) * 100)) : 0}%`,
                     }}
                   />
                 </div>
@@ -839,9 +854,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 const visual = HARNESS_VISUAL[member.harnessId];
                 const harness = getHarness(member.harnessId);
                 const modelObj =
-                  harness?.models.find((x) => x.id === member.modelId) ?? harness?.models[0];
+                  findModel(harness?.models, member.modelId) ?? harness?.models[0];
                 const contextWindow = harness?.availability === 'ready'
-                  ? harness.models.find(model => model.id === member.modelId)?.contextWindow ?? harness.contextWindow
+                  ? findModel(harness.models, member.modelId)?.contextWindow ?? harness.contextWindow
                   : undefined;
                 const efforts: EffortLevel[] = modelObj?.efforts?.length
                   ? modelObj.efforts
@@ -853,6 +868,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 const customApiIncomplete =
                   isCustomApi && (!member.apiConfig?.baseUrl?.trim() || !member.modelId?.trim());
                 const apiHost = isCustomApi ? formatApiHost(member.apiConfig?.baseUrl) : '';
+                const part = isCode && !member.isModerator ? codePartOf(member) : undefined;
+                const canWrite = canEditWorkspace(member);
+                const partHint: MessageKey | undefined = part === 'reviewer' && canWrite ? 'member.code.reviewerWritableHint'
+                  : part === 'developer' && !canWrite ? 'member.code.developerReadOnlyHint' : undefined;
 
                 return (
                   <div
@@ -886,6 +905,11 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               {t('chat.moderator')}
                             </span>
                           )}
+                          {part && !isDefaultCodeRole(member.role) && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-100/90 text-zinc-600 shrink-0">
+                              {t(CODE_SEATS[part].role)}
+                            </span>
+                          )}
                         </div>
 
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500 truncate">
@@ -902,7 +926,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           ) : (
                             <>
                               <span className="truncate font-medium text-zinc-700">
-                                {member.modelId || t('artifact.member.noModel')}
+                                {findModel(harness?.models, member.modelId)?.id ?? (member.modelId || t('artifact.member.noModel'))}
                               </span>
                               {!isCustomApi ? (
                                 <span className="kbd-meta px-1.5 py-px rounded bg-zinc-100/90 text-[9.5px] font-medium text-zinc-600 shrink-0">
@@ -1068,7 +1092,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               </label>
                               <SelectMenu
                                 ariaLabel={t('common.model')}
-                                value={member.modelId}
+                                value={findModel(harness?.models, member.modelId)?.id ?? member.modelId}
                                 onChange={(nextModelId) => {
                                   const nextModel = harness?.models.find(
                                     (x) => x.id === nextModelId,
@@ -1135,6 +1159,30 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           />
                         )}
 
+                        {part && (
+                          <div>
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                              {t('member.code.part')}
+                            </label>
+                            <div role="group" aria-label={t('member.code.part')} className="segmented grid grid-cols-2 gap-1 p-0.5 rounded-lg">
+                              {(['developer', 'reviewer'] as const).map((option) => (
+                                <button
+                                  key={option}
+                                  type="button"
+                                  aria-pressed={part === option}
+                                  onClick={() => part !== option && void handleSetCodePart(member, option)}
+                                  className={levelButtonClass(part === option)}
+                                >
+                                  {t(CODE_SEATS[option].role)}
+                                </button>
+                              ))}
+                            </div>
+                            {partHint && (
+                              <p className="mt-1.5 text-[10.5px] leading-relaxed text-zinc-500">{t(partHint)}</p>
+                            )}
+                          </div>
+                        )}
+
                         <div>
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
                             {t('artifact.member.role')}
@@ -1160,7 +1208,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   key={sb.id}
                                   type="button"
                                   onClick={() =>
-                                    void handleUpdateMember(member.id, { sandbox: sb.id })
+                                    // Keeps the part as shown: file access must not move a seat to another one
+                                    void handleUpdateMember(member.id, { sandbox: sb.id, ...(part ? { codePart: part } : {}) })
                                   }
                                   className={`px-2.5 py-1 rounded-md text-[10.5px] transition-all cursor-pointer ${
                                     member.sandbox === sb.id
@@ -1206,6 +1255,11 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           {session.members.length === 1 && (
             <div className="rounded-xl bg-amber-50/85 border border-amber-200/80 px-3 py-2.5 text-[11px] text-amber-800">
               {t('artifact.oneMemberHint')}
+            </div>
+          )}
+          {isCode && session.members.length > 1 && missingPart && (
+            <div className="rounded-xl bg-amber-50/85 border border-amber-200/80 px-3 py-2.5 text-[11px] leading-relaxed text-amber-800">
+              {t(missingPart === 'developer' ? 'member.code.noDeveloperHint' : 'member.code.noReviewerHint')}
             </div>
           )}
         </div>

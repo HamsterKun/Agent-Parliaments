@@ -5,7 +5,7 @@ import type { HarnessAuthResult } from '../../shared/harness-install';
 import { t } from '../../shared/i18n';
 import type { ChatAttachment, EffortLevel, HarnessStatus, ModelInfo } from '../../shared/types';
 import { logger } from '../logger';
-import { checkCredentialTurn } from './auth-check';
+import { checkCredentialTurn, withoutMemoryPlugins } from './auth-check';
 import { asRecord, existingExecutable, findOnPath, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { runOneShotTurn, scriptBehindShim, sessionIdOf } from './oneshot-turn';
@@ -279,7 +279,7 @@ export class QoderAdapter implements HarnessAdapter {
   async checkAuth(target: HarnessAuthTarget): Promise<HarnessAuthResult> {
     const cli = this.findCli();
     if (!cli) return 'missing';
-    return checkCredentialTurn(target, config => new QoderSession(cli.command, config, () => {}, this.edition));
+    return checkCredentialTurn(target, config => new QoderSession(withoutMemoryPlugins(cli.command), config, () => {}, this.edition));
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {
