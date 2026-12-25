@@ -1,27 +1,27 @@
 {
-  "version": "1.5.7",
+  "version": "1.5.8",
   "zh-CN": [
-    "新增深色主题：在标题栏点「外观」图标，可选浅色、深色或跟随系统，选择会保留到下次启动。",
-    "自动识别 Claude 桌面版自带的 Claude Code，装了桌面版就不用再单独安装命令行；也能找到用 WinGet、pnpm、Bun、Scoop 等方式安装的 Claude Code。",
-    "引擎安装不再有 20 分钟的时间限制，网速慢也能把 Antigravity 这样的大安装包下完。进度会显示已下载的大小，长时间没有进展时会说明原因。",
-    "DeepSeek Harness 的登录步骤更清楚：提示在哪里登录，完成后可一键刷新引擎。",
-    "悬停提示、反馈窗口的样式与界面统一；聊天内容会滑到输入框后面，不再在输入框上方被切断。",
-    "冬季小彩蛋：12 月到次年 2 月，输入框上会下一场小雪。点一下小雪人，可以让雪停下或重新下起来。"
+    "代码模式的席位新增「分工」选项，可选开发者或审查者，不再由「只读 / 可写」决定。修复了审查者开了可写就被派去写代码的问题：现在可写的审查者照常审查，还能运行测试和构建来核实改动。",
+    "代码团队里没有审查者时，改由架构师审查，开发者不再审查自己的代码；缺少开发者或审查者时，席位列表会提醒。",
+    "「引擎」面板里的 DeepSeek Harness 新增「管理插件 / Skill」：列出你在桌面端和网页端安装的插件和 Skill，勾选后就能在议会里使用。",
+    "修复了 DeepSeek V4 Pro 模型名不正确、无法调用的问题，已有的席位会自动使用正确的名称。",
+    "启动检查会让 OpenViking 等记忆插件跳过记录；深色主题下的勾选框更清楚。",
+    "圣诞快乐！🎄"
   ],
   "en": [
-    "New dark theme: use the Appearance icon in the title bar to choose light, dark or your system's setting. Your choice is kept for the next launch.",
-    "The Claude Code bundled with the Claude desktop app is now detected, so there is no separate CLI to install if you have the desktop app. Claude Code installed with WinGet, pnpm, Bun or Scoop is found too.",
-    "Engine installs no longer have a 20-minute limit, so large downloads such as Antigravity can finish on a slow connection. Progress shows how much has been downloaded, and an install that stops making progress says why.",
-    "Signing in to DeepSeek Harness is clearer: the dialog says where to sign in and lets you refresh the engines when you are done.",
-    "Tooltips and the feedback window now match the rest of the interface, and chat messages slide behind the input box instead of being cut off above it.",
-    "A winter surprise: from December to February, light snow falls on the input box. Click the snowman to stop it or start it again."
+    "Seats in code mode have a new Part setting, Developer or Reviewer, which no longer depends on read-only or writable access. This fixes reviewers with write access being sent to write code: they now review as usual, and can run tests and builds to verify the changes.",
+    "When a code team has no reviewer, the architect reviews the code, so developers no longer review their own work. The seat list tells you when a developer or reviewer is missing.",
+    "DeepSeek Harness in the Engines panel has a new “Plugins & skills” button: it lists the plugins and skills you installed in the desktop and web versions, and the ones you tick can be used in the council.",
+    "Fixed the DeepSeek V4 Pro model name, which was wrong and could not be called. Existing seats switch to the right name on their own.",
+    "Startup checks now ask memory plugins such as OpenViking not to record them, and checkboxes are easier to see in the dark theme.",
+    "Merry Christmas! 🎄"
   ],
   "ja": [
-    "ダークテーマを追加しました。タイトルバーの「外観」アイコンから、ライト・ダーク・システムに合わせるを選べます。選択は次回の起動時にも引き継がれます。",
-    "Claude デスクトップアプリに同梱の Claude Code を自動検出します。デスクトップアプリがあれば、CLI を別途インストールする必要はありません。WinGet、pnpm、Bun、Scoop などでインストールした Claude Code も検出します。",
-    "エンジンのインストールにあった 20 分の制限をなくしました。回線が遅くても、Antigravity のような大きなファイルを最後までダウンロードできます。進捗にダウンロード済みのサイズを表示し、長時間進まない場合は理由を示します。",
-    "DeepSeek Harness のログイン手順をわかりやすくしました。ログインする場所を案内し、完了後にワンクリックでエンジンを更新できます。",
-    "ツールチップとフィードバックウィンドウの見た目を画面全体に合わせました。チャットの内容は入力欄の上で途切れず、入力欄の後ろへ滑り込みます。",
-    "冬のお楽しみ：12 月から 2 月まで、入力欄に小雪が降ります。雪だるまをクリックすると、雪を止めたり、また降らせたりできます。"
+    "コードモードの席に「担当」を追加しました。開発者かレビュアーを選べ、「読み取り専用 / 書き込み可」では決まらなくなりました。書き込み可のレビュアーが実装に回されていた問題を修正し、通常どおりレビューしながら、テストやビルドを実行して変更を確認できます。",
+    "コードチームにレビュアーがいない場合はアーキテクトがレビューし、開発者が自分のコードをレビューすることはなくなりました。開発者やレビュアーが足りないときは、席の一覧でお知らせします。",
+    "「エンジン」パネルの DeepSeek Harness に「プラグイン / スキル」ボタンを追加しました。デスクトップ版と Web 版でインストールしたプラグインとスキルが一覧に表示され、チェックを入れると議会で使えます。",
+    "DeepSeek V4 Pro のモデル名が正しくなく、呼び出せなかった問題を修正しました。既存の席は自動的に正しい名前を使います。",
+    "起動時の確認では、OpenViking などのメモリプラグインに記録しないよう伝えます。ダークテーマのチェックボックスも見やすくしました。",
+    "メリークリスマス！🎄"
   ]
 }
