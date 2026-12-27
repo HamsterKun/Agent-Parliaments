@@ -1,27 +1,30 @@
 {
-  "version": "1.5.8",
+  "version": "1.6.0",
   "zh-CN": [
-    "代码模式的席位新增「分工」选项，可选开发者或审查者，不再由「只读 / 可写」决定。修复了审查者开了可写就被派去写代码的问题：现在可写的审查者照常审查，还能运行测试和构建来核实改动。",
-    "代码团队里没有审查者时，改由架构师审查，开发者不再审查自己的代码；缺少开发者或审查者时，席位列表会提醒。",
-    "「引擎」面板里的 DeepSeek Harness 新增「管理插件 / Skill」：列出你在桌面端和网页端安装的插件和 Skill，勾选后就能在议会里使用。",
-    "修复了 DeepSeek V4 Pro 模型名不正确、无法调用的问题，已有的席位会自动使用正确的名称。",
-    "启动检查会让 OpenViking 等记忆插件跳过记录；深色主题下的勾选框更清楚。",
-    "圣诞快乐！🎄"
+    "全新的群聊模式 GroupChats：点左上角就能在议会和群聊之间切换。给每个 Agent 一个职位，他们看着群成员名单，自己判断该 @ 谁，写文档、写代码、聊想法都行。",
+    "你可以随时 @ 任何成员、插话，或者拉新成员进群。没被 @ 的成员不说话、不花 Token；被叫到的成员只会收到上次发言之后的新消息。成员改动过的文件能看差异，也能一键撤销。",
+    "关掉这个窗口后，会带你玩一场模拟群聊，不启动引擎、不花 Token。以后在群聊首页也能再玩。",
+    "可以看到还剩多少额度了：「引擎」面板和成员卡片上会显示剩余额度和恢复时间，支持 Codex、Claude Code、Antigravity、Grok、Qoder，以及自定义 API 里 DeepSeek、OpenRouter、Moonshot 的余额。引擎没提供的不显示。",
+    "额度用完不再一遍遍报错：议会会自动暂停，告诉你是谁用完了。换个引擎或等额度恢复后点继续，会从断掉的那一步接着来。同一成员连续失败 3 次也会暂停。",
+    "Antigravity、DeepSeek、Qoder、ZCode 重启应用后也能接着用原来的对话；Codex 一次回复里的多条消息不再粘在一起。",
+    "顶栏的主题按钮改成太阳或月亮，一眼就能看懂。"
   ],
   "en": [
-    "Seats in code mode have a new Part setting, Developer or Reviewer, which no longer depends on read-only or writable access. This fixes reviewers with write access being sent to write code: they now review as usual, and can run tests and builds to verify the changes.",
-    "When a code team has no reviewer, the architect reviews the code, so developers no longer review their own work. The seat list tells you when a developer or reviewer is missing.",
-    "DeepSeek Harness in the Engines panel has a new “Plugins & skills” button: it lists the plugins and skills you installed in the desktop and web versions, and the ones you tick can be used in the council.",
-    "Fixed the DeepSeek V4 Pro model name, which was wrong and could not be called. Existing seats switch to the right name on their own.",
-    "Startup checks now ask memory plugins such as OpenViking not to record them, and checkboxes are easier to see in the dark theme.",
-    "Merry Christmas! 🎄"
+    "New: GroupChats. Switch between councils and group chats from the top left corner. Give each agent a position, and they read the member list and decide for themselves whom to @. Use it for documents, code or talking ideas over.",
+    "@ any member, jump in or bring someone new into the group at any time. Members nobody calls stay quiet and spend no tokens, and those who are called only get what is new since they last spoke. You can review the files members change, and undo it all in one click.",
+    "Close this window and you'll be shown around with a simulated chat. It starts no engine and spends no tokens, and you can play it again from the group chat home page.",
+    "See how much quota you have left: the Engines panel and the member cards show what remains and when it resets, for Codex, Claude Code, Antigravity, Grok and Qoder, plus DeepSeek, OpenRouter and Moonshot balances for custom APIs. Engines that don't report it show nothing.",
+    "Running out of quota no longer fails over and over: the council pauses and tells you who ran out. Switch the engine or wait for the reset, then resume to pick up from the same step. It also pauses when a member fails three times in a row.",
+    "Antigravity, DeepSeek, Qoder and ZCode now carry on in the same conversation after the app restarts, and separate messages in one Codex reply no longer run together.",
+    "The theme button in the title bar is now a sun or a moon, so it's clear what it does."
   ],
   "ja": [
-    "コードモードの席に「担当」を追加しました。開発者かレビュアーを選べ、「読み取り専用 / 書き込み可」では決まらなくなりました。書き込み可のレビュアーが実装に回されていた問題を修正し、通常どおりレビューしながら、テストやビルドを実行して変更を確認できます。",
-    "コードチームにレビュアーがいない場合はアーキテクトがレビューし、開発者が自分のコードをレビューすることはなくなりました。開発者やレビュアーが足りないときは、席の一覧でお知らせします。",
-    "「エンジン」パネルの DeepSeek Harness に「プラグイン / スキル」ボタンを追加しました。デスクトップ版と Web 版でインストールしたプラグインとスキルが一覧に表示され、チェックを入れると議会で使えます。",
-    "DeepSeek V4 Pro のモデル名が正しくなく、呼び出せなかった問題を修正しました。既存の席は自動的に正しい名前を使います。",
-    "起動時の確認では、OpenViking などのメモリプラグインに記録しないよう伝えます。ダークテーマのチェックボックスも見やすくしました。",
-    "メリークリスマス！🎄"
+    "新しいグループチャットモード「GroupChats」：左上から議会とグループチャットを切り替えられます。Agent ごとに役職を決めると、メンバー一覧を見て誰を @ するか自分で判断します。文書作成にも、コードにも、アイデアの相談にも使えます。",
+    "いつでもメンバーを @ したり、割り込んだり、新しいメンバーを追加したりできます。呼ばれていないメンバーは発言せず、トークンも使いません。呼ばれたメンバーに届くのは、前回の発言以降の新しいメッセージだけです。メンバーが変更したファイルは差分を確認でき、ワンクリックで元に戻せます。",
+    "このウィンドウを閉じると、模擬チャットでご案内します。エンジンは起動せず、トークンも使いません。グループチャットのホーム画面からいつでももう一度体験できます。",
+    "残りの利用枠が分かるようになりました：「エンジン」パネルとメンバーカードに、残量と回復時刻を表示します。Codex、Claude Code、Antigravity、Grok、Qoder に加え、カスタム API の DeepSeek、OpenRouter、Moonshot の残高に対応しています。エンジンが情報を提供しない場合は表示されません。",
+    "利用枠を使い切っても、エラーを繰り返さなくなりました：議会は自動で一時停止し、誰の枠がなくなったかをお知らせします。エンジンを変更するか、回復を待ってから再開すると、同じステップから続きます。同じメンバーが 3 回続けて失敗したときも一時停止します。",
+    "Antigravity、DeepSeek、Qoder、ZCode は、アプリを再起動しても同じ会話を続けられるようになりました。Codex の 1 回の返信に含まれる複数のメッセージがつながって表示される問題も修正しました。",
+    "タイトルバーのテーマボタンを太陽と月のアイコンに変更し、分かりやすくしました。"
   ]
 }
