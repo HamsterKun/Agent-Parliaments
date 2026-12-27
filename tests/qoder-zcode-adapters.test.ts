@@ -105,6 +105,18 @@ describe('Qoder adapter', () => {
     expect(two.argv.slice(-2)).toEqual(['--resume', 'q-session-1']);
   });
 
+  it('reopens an earlier session by id, and begins a new one when that fails outright', async () => {
+    writeFileSync(log, '');
+    const open = (resumeId: string) => new QoderSession({ file: node, args: [path.join(dir, 'qoder.cjs')] }, config({ resumeId }), () => {});
+    await open('q-session-1').sendTurn('Again', { restartPrompt: 'never sent' });
+    expect(calls().map(call => [call.stdin, call.argv.includes('--resume')])).toEqual([['Again', true]]);
+    writeFileSync(log, '');
+    const lost = open('gone');
+    await expect(lost.sendTurn('CRASH', { restartPrompt: 'Everything' })).resolves.toMatchObject({ text: 'Hello from Qoder' });
+    expect(calls().map(call => [call.stdin, call.argv.includes('--resume')])).toEqual([['CRASH', true], ['Everything', false]]);
+    expect(lost.resumeId).toBe('q-session-1');
+  });
+
   it('lets writers edit and passes attachments by path', () => {
     const session = new QoderSession({ file: node, args: [] }, config({ sandbox: 'workspace-write', modelId: '', contextWindow: 400_000 }), () => {});
     const args = session.argsFor([{ id: 'a', kind: 'document', name: 'spec.md', path: 'C:\\spec.md', size: 1, mimeType: 'text/markdown' }]);

@@ -16,7 +16,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-export const BRAND_KEYS = ['home.heading', 'home.code.heading', 'chat.empty.heading', 'chat.code.empty.heading'];
+export const BRAND_KEYS = ['home.heading', 'home.code.heading', 'home.group.heading', 'chat.empty.heading', 'chat.code.empty.heading', 'chat.group.empty.heading'];
 export const BRAND_FONTS = [
   { locale: 'zh-CN', family: 'Ma Shan Zheng', file: 'ma-shan-zheng-brand' },
   { locale: 'ja', family: 'Yuji Boku', file: 'yuji-boku-brand' },

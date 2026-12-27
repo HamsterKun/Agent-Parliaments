@@ -103,6 +103,8 @@ export type ParliamentPhase =
   | 'finalizing'
   /** Direct chat after a run: one member answers the user without starting the council */
   | 'direct_reply'
+  /** Group chat: members are replying, one after another */
+  | 'group_chat'
   | 'completed'
   | 'paused'
   | 'stopped'
@@ -182,6 +184,8 @@ export interface ParliamentMessage {
   modelId?: string;
   effort?: EffortLevel;
   isModerator?: boolean;
+  /** Group chat: the sender's position when they wrote this */
+  role?: string;
   content: string;
   thinking: string;
   toolEvents: ToolActivity[];
@@ -190,6 +194,10 @@ export interface ParliamentMessage {
   floor?: FloorMarker;
   streaming?: boolean;
   error?: string;
+  /** The turn failed because the engine's account has nothing left */
+  quota?: { resetsAt?: number };
+  /** A notice from the app that needs the user to do something */
+  attention?: boolean;
   /** Tokens the engine reported for this turn */
   usage?: TokenUsage;
   /** A check run by the app in a code session */
@@ -217,8 +225,11 @@ export interface PendingHumanGate {
 /** council: a message starts the workflow; direct: after a run, the moderator (or an @-mentioned member) just answers */
 export type ConversationMode = 'council' | 'direct';
 
-/** discussion: the council debates and delivers a document; code: it works on the files in the workspace */
-export type SessionKind = 'discussion' | 'code';
+/**
+ * discussion: the council debates and delivers a document; code: it works on the files in the workspace;
+ * group: no workflow, members talk freely and call each other with @Name
+ */
+export type SessionKind = 'discussion' | 'code' | 'group';
 
 /** The app's appearance: follow the system, or always light or dark */
 export type ThemePreference = 'system' | 'light' | 'dark';
@@ -287,14 +298,32 @@ export interface AgentThread {
   key: string;
   /** The CLI's own id for the conversation (Codex thread, Claude Code session) */
   id: string;
+  /** Group chat: the last message this conversation has been given, so the next turn only sends what came after it */
+  seen?: string;
+  /** Group chat: the member's settings and folder when it last spoke here, to tell it what has changed since */
+  setup?: string;
+  dir?: string;
+  /** Group chat: turns in a row that failed here; a conversation that keeps failing is given up */
+  failures?: number;
+}
+
+/** Group chat: a member whose turn to speak is coming up */
+export interface GroupCall {
+  memberId: string;
+  /** The member who called them; absent when it was the user */
+  by?: string;
+  /** Nobody was named: the message goes to the member who takes those */
+  unaddressed?: boolean;
 }
 
 export interface ParliamentSession {
   /** Absent on sessions made before code mode: a discussion */
   kind?: SessionKind;
   code?: CodeSessionState;
-  /** Each seat's CLI conversation, by member id */
+  /** Each seat's CLI conversation, by member id (in a group: by member and engine) */
   agentThreads?: Record<string, AgentThread>;
+  /** Group chat: who speaks next, in order. `maxRounds` is how many turns members may pass among themselves */
+  groupQueue?: GroupCall[];
   workflowId?: string;
   conversationMode?: ConversationMode;
   workflowSnapshot?: WorkflowPreset;

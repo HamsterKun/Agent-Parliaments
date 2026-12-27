@@ -25,6 +25,7 @@ import { t } from '../../shared/i18n';
 import { logger } from '../logger';
 import type { HarnessAuthResult } from '../../shared/harness-install';
 import { checkCredentialTurn, withoutMemoryPlugins } from './auth-check';
+import { Reopened } from './reopened';
 import type {
   HarnessAdapter,
   HarnessAgentSession,
@@ -606,6 +607,7 @@ export function parseDshJsonLine(line: string): DshJsonEvent | null {
 class DeepSeekSession implements HarnessAgentSession {
   readonly harnessId = 'deepseek';
   private dshSessionId?: string;
+  private readonly reopened: Reopened;
   private activeChild?: ReturnType<typeof spawnHarness>;
   private activeAbort?: () => void;
   private disposed = false;
@@ -617,7 +619,14 @@ class DeepSeekSession implements HarnessAgentSession {
     private readonly llmPiAiBlock: string | undefined,
     private readonly runtimePatch: string,
     private readonly onDispose: () => void,
-  ) {}
+  ) {
+    this.dshSessionId = config.resumeId;
+    this.reopened = new Reopened(config.resumeId, () => { this.dshSessionId = undefined; });
+  }
+
+  get resumeId() {
+    return this.dshSessionId;
+  }
 
   get modelId() {
     return this.config.modelId;
@@ -627,9 +636,13 @@ class DeepSeekSession implements HarnessAgentSession {
     return this.config.effort;
   }
 
-  async sendTurn(
+  sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+    return this.reopened.send(prompt, callbacks, signal, (text, watched) => this.runTurn(text, watched, signal));
+  }
+
+  private async runTurn(
     prompt: string,
-    callbacks: TurnCallbacks = {},
+    callbacks: TurnCallbacks,
     signal?: AbortSignal,
   ): Promise<TurnResult> {
     if (this.disposed) throw new Error('DeepSeek Harness session closed');

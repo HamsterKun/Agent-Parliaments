@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileCode2, FlaskConical, GitCompareArrows, LoaderCircle, RefreshCw, RotateCcw } from 'lucide-react';
 import type { CodeChangedFile, CodeChangesResult, CodeCheckResult, ParliamentSession } from '@shared/types';
+import { demoFor } from '../demo/group-demo';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { Quotable, useReferences } from './References';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
@@ -77,7 +78,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
     const id = ++request.current;
     setLoading(true);
     try {
-      const next = await window.parliaments.codeChanges(session.id);
+      const next = demoFor(session.id)?.changes() ?? await window.parliaments.codeChanges(session.id);
       if (id === request.current) setResult(next);
     } catch (error) {
       if (id === request.current) setResult({ state: 'unavailable', reason: error instanceof Error ? error.message : String(error) });
@@ -111,7 +112,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
   const revert = async () => {
     setConfirming(false);
     try {
-      const { files } = await window.parliaments.revertCodeChanges(session.id);
+      const { files } = demoFor(session.id)?.revert() ?? await window.parliaments.revertCodeChanges(session.id);
       setNotice(t('code.changes.reverted', { count: files }));
       setExpanded(new Set());
     } catch (error) {
@@ -134,7 +135,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
         <span className="min-w-0 truncate text-[11.5px] font-medium text-zinc-600 tabular-nums">
           {changes?.files.length
             ? t('code.changes.summary', { count: changes.files.length, added: changes.added, removed: changes.removed })
-            : t('code.tab')}
+            : t(session.kind === 'group' ? 'artifact.group.changes' : 'code.tab')}
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <button type="button" onClick={() => void load()} disabled={loading} title={t('code.changes.refresh')} aria-label={t('code.changes.refresh')}

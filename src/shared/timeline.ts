@@ -23,7 +23,7 @@ const PREVIEW_LENGTH = 160;
 /** The timeline is rebuilt while a reply streams; finished messages keep their object identity, so their preview is reused. */
 const previewCache = new WeakMap<ParliamentMessage, string>();
 
-function cachedPreview(message: ParliamentMessage): string {
+export function cachedPreview(message: ParliamentMessage): string {
   let preview = previewCache.get(message);
   if (preview === undefined) {
     preview = previewText(message.content);
@@ -56,7 +56,7 @@ export function buildTimeline(messages: ParliamentMessage[]): TimelineSegment[] 
     const preview = message.floor?.kind === 'pass' ? '' : cachedPreview(message);
     const sender = message.senderType === 'agent' ? message.senderName : undefined;
 
-    if (message.senderType === 'user' || message.phase === 'direct_reply') {
+    if (message.senderType === 'user' || message.phase === 'direct_reply' || (message.phase === 'group_chat' && sender)) {
       stageKey = undefined;
       const kind = message.senderType === 'user' ? 'user' : 'direct';
       segments.push({

@@ -4,8 +4,10 @@
   "keys": [
     "home.heading",
     "home.code.heading",
+    "home.group.heading",
     "chat.empty.heading",
-    "chat.code.empty.heading"
+    "chat.code.empty.heading",
+    "chat.group.empty.heading"
   ],
-  "text": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzうかきげしすにまょよをチムー一上会何招発磨緒議開集？"
+  "text": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzうかきげしすにまょよらをグチプムルー一上会何待招発磨緒話議開集？"
 }

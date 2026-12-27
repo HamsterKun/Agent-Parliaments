@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, nativeImage, nativeTheme, net, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, net, Notification, session, shell } from 'electron';
+import type { ParliamentSession } from '../shared/types';
 import { HarnessRegistry } from './harnesses/registry';
 import { HarnessInstaller } from './harnesses/harness-installer';
 import { ParliamentOrchestrator } from './orchestrator/engine';
@@ -127,6 +128,14 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
+/** A session that stops and waits for the user says so through the system when its window is not the one in front */
+function notifyAway(session: ParliamentSession, text: string): void {
+  if (mainWindow?.isFocused() || !Notification.isSupported()) return;
+  const notification = new Notification({ title: session.title, body: text });
+  notification.on('click', () => openSessionFromTray(session.id));
+  notification.show();
+}
+
 function openSessionFromTray(sessionId: string): void {
   const fresh = !mainWindow || mainWindow.isDestroyed();
   showMainWindow();
@@ -194,6 +203,7 @@ app.whenReady().then(() => {
     },
     process.cwd(),
     workflowStore,
+    notifyAway,
   );
 
   // Checks GitHub Releases for a newer version; dev builds report 'unsupported' and never check

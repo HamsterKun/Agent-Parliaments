@@ -1,4 +1,5 @@
-import type { HarnessId, HarnessStatus, MemberConfig } from '../../shared/types';
+import type { CustomApiConfig, HarnessId, HarnessStatus, MemberConfig } from '../../shared/types';
+import type { EngineQuota } from '../../shared/quota';
 import { getLocale, t } from '../../shared/i18n';
 import { logger } from '../logger';
 import { AntigravityAdapter } from './agy-adapter';
@@ -8,6 +9,7 @@ import { CustomApiAdapter } from './custom-api-adapter';
 import { DeepSeekAdapter } from './deepseek-adapter';
 import type { ManagedHarness } from './harness-distributions';
 import type { HarnessAuthIssue, HarnessAuthResult, InstallableHarnessId } from '../../shared/harness-install';
+import { readCustomApiQuota } from './quota';
 import type { HarnessAdapter } from './types';
 import { WorkBuddyAdapter } from './workbuddy-adapter';
 import { QODER_EDITIONS, QoderAdapter } from './qoder-adapter';
@@ -20,6 +22,10 @@ export class HarnessAuthError extends Error {
   }
 }
 
+/** How long a reading of an account's quota stands; asking for a fresh one still does not start a CLI every second */
+const QUOTA_KEEP_MS = 60_000;
+const QUOTA_FRESH_MS = 5_000;
+
 export class HarnessRegistry {
   private readonly adapters: Map<HarnessId, HarnessAdapter>;
   /** Probe results with the UI language they were produced in: names, descriptions, hints and
@@ -27,6 +33,7 @@ export class HarnessRegistry {
   private readonly statuses = new Map<HarnessId, { status: HarnessStatus; locale: string }>();
   private readonly probes = new Map<HarnessId, Promise<HarnessStatus>>();
   private readonly authChecks = new Map<string, Promise<HarnessAuthResult>>();
+  private readonly quotas = new Map<string, { at: number; value: Promise<EngineQuota | undefined> }>();
 
   constructor(
     adapters?: HarnessAdapter[],
@@ -106,6 +113,24 @@ export class HarnessRegistry {
       else issues.push(result);
     }
     if (issues.length) throw new HarnessAuthError(issues);
+  }
+
+  /**
+   * What is left on an engine's account (or behind a custom API seat's key), or undefined where that cannot be told:
+   * a failure to read it is logged, never shown. Reading starts the engine's CLI, so a reading is kept for a while.
+   */
+  quota(id: HarnessId, api?: CustomApiConfig, fresh = false): Promise<EngineQuota | undefined> {
+    const key = id === 'custom-api' ? JSON.stringify([id, api?.baseUrl, api?.apiKey]) : id;
+    const known = this.quotas.get(key);
+    if (known && Date.now() - known.at < (fresh ? QUOTA_FRESH_MS : QUOTA_KEEP_MS)) return known.value;
+    const adapter = this.getAdapter(id);
+    const value = Promise.resolve().then(() => (id === 'custom-api' ? api && readCustomApiQuota(api) : adapter.readQuota?.()))
+      .catch(error => {
+        logger.info('quota', `${adapter.name} did not report what is left`, error instanceof Error ? error.message : String(error));
+        return undefined;
+      });
+    this.quotas.set(key, { at: Date.now(), value });
+    return value;
   }
 
   private async probe(adapter: HarnessAdapter, forceRefresh: boolean): Promise<HarnessStatus> {

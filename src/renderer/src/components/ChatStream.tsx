@@ -13,6 +13,7 @@ import {
   Flag,
   NotebookPen,
   FolderOpen,
+  Hourglass,
   MessageCircle,
   Paperclip,
   Pause,
@@ -23,6 +24,7 @@ import {
   Square,
   Target,
   Upload,
+  UsersRound,
   X,
 } from 'lucide-react';
 import { isDragMimeLikelySupported } from '@shared/attachments';
@@ -36,13 +38,16 @@ import type {
   ParliamentSession,
 } from '@shared/types';
 import { useParliamentStore } from '../store/useParliamentStore';
-import { EFFORT_SHORT, PHASE_VISUAL, formatShortPath } from '../theme';
+import { EFFORT_SHORT, formatShortPath, phaseVisual as phaseVisualOf } from '../theme';
 import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
 import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure';
 import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { RunStats, TurnMeta } from './RunStats';
 import { HarnessLogo } from './HarnessLogo';
+import { isDemo } from '../demo/group-demo';
+import { useTourStore } from '../store/useTourStore';
+import { QuotaFailure } from './Quota';
 import { WinterScene } from './WinterScene';
 import { CheckBadge } from './CodeChangesView';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -51,7 +56,8 @@ import { ReferenceTags, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
 import { TerminalOutput } from './TerminalOutput';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
-import { findMentionedMember, mentionQueryAt } from '@shared/mentions';
+import { findMentionedMember, findMentionedMembers, mentionQueryAt, mentionsEveryone } from '@shared/mentions';
+import { GROUP_RELAY_LIMITS, isGroup } from '@shared/group';
 
 interface ChatStreamProps {
   session: ParliamentSession;
@@ -76,6 +82,19 @@ const CODE_STARTER_PROMPTS: Array<{ title: MessageKey; text: MessageKey }> = [
   { title: 'chat.code.starter.bugfix.title', text: 'chat.code.starter.bugfix.text' },
   { title: 'chat.code.starter.tests.title', text: 'chat.code.starter.tests.text' },
 ];
+
+const GROUP_STARTER_PROMPTS: Array<{ title: MessageKey; text: MessageKey }> = [
+  { title: 'chat.group.starter.doc.title', text: 'chat.group.starter.doc.text' },
+  { title: 'chat.group.starter.code.title', text: 'chat.group.starter.code.text' },
+  { title: 'chat.group.starter.idea.title', text: 'chat.group.starter.idea.text' },
+];
+
+/** One entry of the "@" picker: a member, or the whole group */
+interface MentionOption {
+  id: string;
+  name: string;
+  member?: MemberConfig;
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -188,7 +207,9 @@ const AttachmentCard: React.FC<{
 const MessageRowView: React.FC<{
   msg: ParliamentMessage;
   onPreviewImage: (att: ChatAttachment) => void;
-}> = ({ msg, onPreviewImage }) => {
+  /** Group chat: the members' names, one per line, so a call to one of them stands out */
+  mentionNames?: string;
+}> = ({ msg, onPreviewImage, mentionNames }) => {
   const t = useT();
   // Reasoning stays folded, even while it streams: the pill's live dot and character count show progress
   const [thinkingOpen, setThinkingOpen] = useState(false);
@@ -263,6 +284,16 @@ const MessageRowView: React.FC<{
     );
   }
 
+  // Worth more than the thin line other notices get, since it says what to do next
+  if (msg.senderType === 'system' && msg.attention) {
+    return (
+      <div role="status" className="my-5 flex items-start gap-2.5 rounded-2xl border border-amber-200/85 bg-amber-50/85 px-4 py-3 text-[12.5px] leading-relaxed text-amber-950">
+        <Hourglass className="mt-[3px] h-4 w-4 shrink-0 text-amber-600" />
+        <span className="min-w-0 break-words">{msg.content}</span>
+      </div>
+    );
+  }
+
   if (msg.senderType === 'system') {
     return (
       <div className="flex items-center gap-3 my-5">
@@ -279,10 +310,10 @@ const MessageRowView: React.FC<{
     return (
       <div className="flex justify-end py-2">
         <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F5F6F8] dark:bg-[#222328] border border-zinc-950/[0.06] shadow-[0_1px_2px_rgba(15,23,42,0.03)] px-4 py-3 space-y-2">
-          <div className="text-[10.5px] font-medium text-zinc-400 flex items-center justify-between gap-4">
+          {mentionNames === undefined && <div className="text-[10.5px] font-medium text-zinc-400 flex items-center justify-between gap-4">
             <span>{t('chat.yourInstruction')}</span>
             {msg.round > 0 && <span className="kbd-meta text-zinc-400">R{msg.round}</span>}
-          </div>
+          </div>}
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {msg.attachments.map((att) => (
@@ -291,7 +322,7 @@ const MessageRowView: React.FC<{
             </div>
           )}
           {msg.references?.length ? <ReferenceTags items={msg.references} /> : null}
-          {msg.content.trim() && <MarkdownView content={msg.content} />}
+          {msg.content.trim() && <MarkdownView content={msg.content} mentionNames={mentionNames} />}
         </div>
       </div>
     );
@@ -322,6 +353,11 @@ const MessageRowView: React.FC<{
                   {t('chat.moderator')}
                 </span>
               )}
+              {msg.role && (
+                <span className="max-w-60 truncate text-[10.5px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-100/90 text-zinc-600">
+                  {msg.role}
+                </span>
+              )}
               {msg.modelId && (
                 <span className="text-[11px] kbd-meta text-zinc-400">
                   {msg.modelId}
@@ -337,7 +373,7 @@ const MessageRowView: React.FC<{
                 </span>
               )}
               <TurnMeta message={msg} />
-              <span className="text-[10.5px] leading-none text-zinc-400 tabular-nums">R{msg.round}</span>
+              {msg.phase !== 'group_chat' && <span className="text-[10.5px] leading-none text-zinc-400 tabular-nums">R{msg.round}</span>}
               {msg.streaming && (
                 <span className="inline-flex items-center gap-1.5 text-zinc-700 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
@@ -362,7 +398,7 @@ const MessageRowView: React.FC<{
 
           {/* Message Content (strips leaked raw vote/control JSON blocks cleanly) */}
           {msg.content ? (
-            <MarkdownView content={msg.content} hideProtocolOnly={Boolean(msg.vote)} />
+            <MarkdownView content={msg.content} hideProtocolOnly={Boolean(msg.vote)} mentionNames={mentionNames} />
           ) : msg.streaming && !msg.thinking ? (
             <div className="text-xs text-zinc-400 animate-pulse">{t('chat.connecting')}</div>
           ) : null}
@@ -402,7 +438,8 @@ const MessageRowView: React.FC<{
             </div>
           )}
 
-          {msg.error && (
+          {msg.error && msg.quota && <QuotaFailure name={msg.senderName} resetsAt={msg.quota.resetsAt} error={msg.error} />}
+          {msg.error && !msg.quota && (
             <div className="text-xs text-rose-700 bg-rose-50/85 border border-rose-200/80 rounded-xl px-3.5 py-2.5">
               {msg.error}
             </div>
@@ -425,11 +462,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     stopSession,
     forceFinalizeSession,
     resolveHumanGate,
+    closeDemo,
   } = useParliamentStore();
+  const demo = isDemo(session.id);
   const t = useT();
 
   const [input, setInput] = useState('');
-  /** The "@query" being typed (direct chat only) and the highlighted member in the picker */
+  /** The "@query" being typed (direct and group chat) and the highlighted member in the picker */
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -450,6 +489,15 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   useLayoutEffect(() => {
     if (draft.length) textareaRef.current?.focus();
   }, [draft]);
+  const tourDraft = useTourStore((state) => state.draft);
+  const touring = useTourStore((state) => state.step !== null) && demo;
+  useEffect(() => {
+    if (!demo || !tourDraft) return;
+    setInput(tourDraft.text);
+    setMention(null);
+    // Written by the tour, for the user to send as it is or change
+    if (useTourStore.getState().step === 'mention') textareaRef.current?.focus();
+  }, [demo, tourDraft]);
   const dragCounterRef = useRef(0);
   const shouldAutoFollowRef = useRef(true);
   const prevStreamStateRef = useRef({
@@ -528,7 +576,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     shouldAutoFollowRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
+  const group = isGroup(session);
   const isRunning = [
+    'group_chat',
     'briefing',
     'blind_draft',
     'critique_refine',
@@ -537,10 +587,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   ].includes(session.phase);
   const isTerminal =
     session.phase === 'completed' || session.phase === 'stopped' || session.phase === 'error';
-  const phaseVisual = PHASE_VISUAL[session.phase];
+  const phaseVisual = phaseVisualOf(session);
   const humanGate = session.phase === 'paused' ? session.pendingHumanGate : null;
   const usesGraph = Boolean(session.workflowSnapshot && session.workflowSnapshot.id !== DEFAULT_WORKFLOW_ID);
-  const rosterReady = session.members.length >= 2;
+  const minMembers = group ? 1 : 2;
+  const rosterReady = session.members.length >= minMembers;
   const isDirectReply = session.phase === 'direct_reply';
   const showCompletion = session.phase === 'completed' || (isDirectReply && Boolean(session.finalSummary));
   const completionAnchor = session.messages.reduce((last, message, index) => message.phase === 'direct_reply' ? last : index, -1);
@@ -571,7 +622,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const unconfiguredCustomApi = session.members.find(
     (m) => m.harnessId === 'custom-api' && (!m.apiConfig?.baseUrl?.trim() || !m.modelId?.trim()),
   );
-  const toolbarHintShown = session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi));
+  // A group can talk while one member still lacks a model; only calling that member is refused
+  const blockedByApi = !group && Boolean(unconfiguredCustomApi);
+  const toolbarHintShown = session.phase === 'idle' && (!rosterReady || blockedByApi);
 
   const handleTitleCommit = async () => {
     setEditingTitle(false);
@@ -591,7 +644,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   };
 
   const handleCycleRounds = async () => {
-    const presets = [3, 5, 8, 12];
+    const presets = group ? GROUP_RELAY_LIMITS : [3, 5, 8, 12];
     const next = presets.find((n) => n > session.maxRounds) ?? presets[0];
     await updateSession(session.id, { maxRounds: next });
   };
@@ -613,7 +666,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   };
 
   const stageDomFiles = async (files: File[]) => {
-    if (!files.length || stagingFiles) return;
+    if (!files.length || stagingFiles || demo) return;
     setStagingFiles(true);
     try {
       const inputs: AttachmentStageInput[] = [];
@@ -765,22 +818,40 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   const [directHintDismissed, setDirectHintDismissed] = useState(false);
   const showDirectHint = directMode && !directHintDismissed && !session.messages.some((m) => m.phase === 'direct_reply');
   const directTarget = directMode ? findMentionedMember(input, session.members) ?? moderator : undefined;
-  const mentionCandidates = directMode && mention
-    ? session.members.filter((m) => m.displayName.toLowerCase().includes(mention.query.toLowerCase()))
+  const canMention = directMode || group;
+  const mentionOptions: MentionOption[] = [
+    ...session.members.map((m) => ({ id: m.id, name: m.displayName, member: m })),
+    ...(group && session.members.length > 1 ? [{ id: 'everyone', name: t('chat.group.everyone') }] : []),
+  ];
+  // In a group, typing a position finds whoever holds it
+  const mentionCandidates = canMention && mention
+    ? mentionOptions.filter(({ name, member }) => {
+        const query = mention.query.toLowerCase();
+        return name.toLowerCase().includes(query) || (group && member?.role.toLowerCase().includes(query));
+      })
     : [];
   const mentionOpen = mentionCandidates.length > 0;
+  const lead = moderator;
+  const groupTargets = !group || !session.members.length ? []
+    : mentionsEveryone(input) ? session.members
+      : findMentionedMembers(input, session.members).length ? findMentionedMembers(input, session.members) : [lead];
+  const targetNames = groupTargets.length > 1 && groupTargets.length === session.members.length
+    ? t('chat.group.everyone') : groupTargets.map((m) => m.displayName).join(t('session.listSeparator'));
+  const mentionNames = group ? session.members.map((m) => m.displayName).join('\n') : undefined;
+  const upNext = group && (isRunning || session.phase === 'paused')
+    ? (session.groupQueue ?? []).flatMap((call) => session.members.find((m) => m.id === call.memberId) ?? []) : [];
 
   const trackMention = (value: string, caret: number | null) => {
-    const next = directMode && caret !== null ? mentionQueryAt(value, caret) : null;
+    const next = canMention && caret !== null ? mentionQueryAt(value, caret) : null;
     setMention((prev) => (prev?.start === next?.start && prev?.query === next?.query ? prev : next));
     if (!next || next.start !== mention?.start) setMentionIndex(0);
   };
 
-  const pickMention = (member: MemberConfig) => {
+  const pickMention = (option: MentionOption) => {
     const el = textareaRef.current;
     if (!mention || !el) return;
     const end = mention.start + 1 + mention.query.length;
-    const inserted = `@${member.displayName} `;
+    const inserted = `@${option.name} `;
     const value = input.slice(0, mention.start) + inserted + input.slice(end).replace(/^ /, '');
     setInput(value);
     setMention(null);
@@ -792,8 +863,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   };
 
   const isCode = session.kind === 'code';
-  const sendLabel =
-    session.phase === 'idle'
+  const starters = group ? GROUP_STARTER_PROMPTS : isCode ? CODE_STARTER_PROMPTS : STARTER_PROMPTS;
+  const sendLabel = group ? t('chat.group.send')
+    : session.phase === 'idle'
       ? t(isCode ? 'chat.code.send.start' : 'chat.send.start')
       : directMode
         ? t('chat.send.ask')
@@ -850,6 +922,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               <CodeXml className="w-3.5 h-3.5" />
             </span>
           )}
+          {group && (
+            <span aria-label={t('sidebar.kind.group')}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-emerald-200/80 bg-emerald-50 text-emerald-600">
+              <UsersRound className="w-3.5 h-3.5" />
+            </span>
+          )}
           {editingTitle ? (
             <input
               autoFocus
@@ -869,7 +947,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             <button
               type="button"
               onClick={() => setEditingTitle(true)}
-              title={t('chat.renameTitle')}
+              title={t(group ? 'chat.group.renameTitle' : 'chat.renameTitle')}
               className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-950 hover:bg-zinc-100/80 px-1.5 -ml-1.5 py-0.5 rounded-md transition-colors truncate cursor-pointer"
             >
               {session.title}
@@ -900,6 +978,16 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
         {/* Live Session Controls, with the run's time and usage at their left */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {demo && (
+            <>
+              <span title={t('demo.badge.title')} className="rounded-full border border-sky-200/80 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800">
+                {t('demo.badge')}
+              </span>
+              <button type="button" onClick={closeDemo} className="btn-secondary rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                {t('tour.exit')}
+              </button>
+            </>
+          )}
           <RunStats session={session} divider={isRunning} />
           {isRunning && (
             <>
@@ -911,14 +999,14 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <Pause className="w-3.5 h-3.5" />
                 {t('chat.pause')}
               </button>
-              <button
+              {!group && <button
                 type="button"
                 onClick={() => void forceFinalizeSession(session.id)}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50/90 hover:bg-amber-100/80 border border-amber-200/80 text-xs font-medium text-amber-800 transition-colors cursor-pointer"
               >
                 <Flag className="w-3.5 h-3.5" />
                 {t('chat.forceFinalize')}
-              </button>
+              </button>}
             </>
           )}
           {session.phase === 'paused' && !humanGate && (
@@ -928,7 +1016,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
-              {t('chat.resume')}
+              {t(group ? 'chat.group.resume' : 'chat.resume')}
             </button>
           )}
           {(isRunning || isDirectReply || session.phase === 'paused') && (
@@ -968,10 +1056,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                     size="xl"
                   />
                 ))}
-                {Array.from({ length: Math.max(0, 2 - session.members.length) }).map((_, idx) => (
+                {Array.from({ length: Math.max(0, minMembers - session.members.length) }).map((_, idx) => (
                   <div
                     key={`placeholder-${idx}`}
-                    title={t('chat.memberPlaceholder')}
+                    title={t(group ? 'chat.group.memberPlaceholder' : 'chat.memberPlaceholder')}
                     className="w-14 h-14 rounded-[19px] border-[1.5px] border-dashed border-zinc-300/90 bg-zinc-50/90 text-zinc-400 inline-flex items-center justify-center shrink-0 select-none"
                   >
                     <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6" aria-hidden="true">
@@ -989,15 +1077,15 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               </DockStack>
 
               <h3 className="text-[25px] text-zinc-950">
-                <span className="brand-display">{t(isCode ? 'chat.code.empty.heading' : 'chat.empty.heading')}</span>
+                <span className="brand-display">{t(group ? 'chat.group.empty.heading' : isCode ? 'chat.code.empty.heading' : 'chat.empty.heading')}</span>
               </h3>
               <p className="text-[13.5px] text-zinc-500 max-w-lg mt-2.5 leading-[1.7]">
-                {t(isCode ? 'chat.code.empty.subtitle' : 'chat.empty.subtitle')}
+                {t(group ? 'chat.group.empty.subtitle' : isCode ? 'chat.code.empty.subtitle' : 'chat.empty.subtitle')}
               </p>
 
               {/* Starter Prompt Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full mt-9 text-left">
-                {(isCode ? CODE_STARTER_PROMPTS : STARTER_PROMPTS).map((item) => (
+                {starters.map((item) => (
                   <button
                     key={item.title}
                     type="button"
@@ -1026,12 +1114,23 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <React.Fragment key={msg.id}>
                   <div {...{ [anchorAttribute]: msg.id }} aria-hidden="true" className="h-0" />
                   <div className="chat-row">
-                    <MessageRow msg={msg} onPreviewImage={setLightboxImage} />
+                    <MessageRow msg={msg} onPreviewImage={setLightboxImage} mentionNames={mentionNames} />
                   </div>
                   {/* The run's outcome sits right after the run; direct follow-up questions come below it */}
                   {showCompletion && index === completionAnchor && completionCard}
                 </React.Fragment>
               ))}
+
+              {upNext.length > 0 && (
+                <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-4 text-[11.5px] text-zinc-500">
+                  <span>{t('chat.group.next')}</span>
+                  {upNext.map((m) => (
+                    <span key={m.id} className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
+                      <HarnessLogo harnessId={m.harnessId} size="xs" />{m.displayName}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {session.phase === 'error' && session.error && (
                 <div className="mt-5 rounded-2xl bg-rose-50/85 border border-rose-200/80 p-4 text-xs text-rose-700">
@@ -1092,32 +1191,36 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </button>
           </div>
         )}
-        <div className="relative max-w-3xl mx-auto composer-dock rounded-2xl">
+        <div data-tour="composer" className="relative max-w-3xl mx-auto composer-dock rounded-2xl">
           {mentionOpen && (
             <div
               role="listbox"
-              aria-label={t('chat.mention.title')}
-              className="anim-pop-in surface-float absolute bottom-full left-3 z-30 mb-2 w-64 rounded-2xl p-1.5"
+              aria-label={t(group ? 'chat.group.mentionTitle' : 'chat.mention.title')}
+              className="anim-pop-in surface-float absolute bottom-full left-3 z-30 mb-2 max-h-72 w-72 overflow-y-auto rounded-2xl p-1.5"
             >
-              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-zinc-400">{t('chat.mention.title')}</div>
-              {mentionCandidates.map((m, idx) => (
+              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-zinc-400">{t(group ? 'chat.group.mentionTitle' : 'chat.mention.title')}</div>
+              {mentionCandidates.map((option, idx) => (
                 <button
-                  key={m.id}
+                  key={option.id}
                   type="button"
                   role="option"
                   aria-selected={idx === mentionIndex}
                   onMouseDown={(e) => e.preventDefault()}
                   onMouseEnter={() => setMentionIndex(idx)}
-                  onClick={() => pickMention(m)}
+                  onClick={() => pickMention(option)}
                   className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors cursor-pointer ${
                     idx === mentionIndex ? 'bg-zinc-100/80' : ''
                   }`}
                 >
-                  <HarnessLogo harnessId={m.harnessId} size="xs" />
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-900">{m.displayName}</span>
-                  {m.id === session.moderatorId && (
+                  {option.member ? <HarnessLogo harnessId={option.member.harnessId} size="xs" />
+                    : <UsersRound className="h-5 w-5 shrink-0 p-0.5 text-zinc-500" />}
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-900">{option.name}</span>
+                  {group && option.member && (
+                    <span className="max-w-28 shrink-0 truncate text-[11px] text-zinc-500">{option.member.role}</span>
+                  )}
+                  {option.id === session.moderatorId && (
                     <span className="shrink-0 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200/70">
-                      {t('chat.mention.moderator')}
+                      {t(group ? 'chat.group.lead' : 'chat.mention.moderator')}
                     </span>
                   )}
                 </button>
@@ -1205,7 +1308,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
-              session.phase === 'idle'
+              group ? t(isRunning ? 'chat.group.placeholder.running' : 'chat.group.placeholder.idle')
+              : session.phase === 'idle'
                 ? t(isCode ? 'chat.code.placeholder.idle' : 'chat.placeholder.idle')
                 : directMode
                   ? t('chat.placeholder.direct')
@@ -1223,7 +1327,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           <div className="@container">
           <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              <button
+              {!demo && <button
                 type="button"
                 onClick={() => void handlePickFiles()}
                 disabled={stagingFiles}
@@ -1231,9 +1335,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 className="chip h-7 w-7 inline-flex items-center justify-center rounded-lg disabled:opacity-40 cursor-pointer shrink-0"
               >
                 <Paperclip className="w-3.5 h-3.5" />
-              </button>
+              </button>}
 
-              <button
+              {!demo && <button
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || t('chat.chooseWorkspace')}
@@ -1244,20 +1348,20 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <span className="max-w-[160px] truncate @max-[46rem]:hidden">
                   {workspaceName}
                 </span>
-              </button>
+              </button>}
 
               <button
                 type="button"
                 onClick={() => void handleCycleRounds()}
-                title={usesGraph ? t('chat.limit.toggleGraph') : t('chat.limit.toggleRounds')}
+                title={t(group ? 'chat.group.relayTitle' : usesGraph ? 'chat.limit.toggleGraph' : 'chat.limit.toggleRounds')}
                 className="chip h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums cursor-pointer shrink-0"
               >
                 <Repeat className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
-                <span className="@max-[46rem]:hidden">{usesGraph ? t('chat.limit.graph', { count: session.maxRounds }) : t('chat.limit.rounds', { count: session.maxRounds })}</span>
-                <span className="hidden @max-[46rem]:inline">{usesGraph ? t('chat.limit.graphShort', { count: session.maxRounds }) : t('chat.limit.roundsShort', { count: session.maxRounds })}</span>
+                <span className="@max-[46rem]:hidden">{t(group ? 'chat.group.relay' : usesGraph ? 'chat.limit.graph' : 'chat.limit.rounds', { count: session.maxRounds })}</span>
+                <span className="hidden @max-[46rem]:inline">{t(group ? 'chat.group.relayShort' : usesGraph ? 'chat.limit.graphShort' : 'chat.limit.roundsShort', { count: session.maxRounds })}</span>
               </button>
 
-              <button
+              {!group && <button
                 type="button"
                 onClick={() => setShowCriteria((v) => !v)}
                 title={t('chat.criteria.short')}
@@ -1268,27 +1372,38 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               >
                 <Target className={`w-3.5 h-3.5 shrink-0 ${showCriteria ? 'text-white/80' : 'text-zinc-400'}`} />
                 <span className="@max-[46rem]:hidden">{t('chat.criteria.short')}</span>
-              </button>
-              <WorkflowPresetPicker session={session} disabled={isRunning || isDirectReply} directAvailable={isTerminal} />
+              </button>}
+              {!group && <WorkflowPresetPicker session={session} disabled={isRunning || isDirectReply} directAvailable={isTerminal} />}
             </div>
 
             <div className="ml-auto flex items-center gap-2 shrink-0">
               {session.phase === 'idle' && !rosterReady && (
                 <span
-                  title={t('chat.needMembers.title')}
+                  title={t(group ? 'chat.group.needMembers.title' : 'chat.needMembers.title')}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
-                  {t('chat.needMembers')}
+                  {t(group ? 'chat.group.needMembers' : 'chat.needMembers')}
                 </span>
               )}
-              {session.phase === 'idle' && rosterReady && unconfiguredCustomApi && (
+              {session.phase === 'idle' && rosterReady && blockedByApi && unconfiguredCustomApi && (
                 <span
                   title={t('chat.customApiIncomplete.title', { name: unconfiguredCustomApi.displayName })}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50/90 border border-amber-200/80 text-[11px] font-medium text-amber-800 whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" />
                   {t('chat.customApiIncomplete')}
+                </span>
+              )}
+              {groupTargets.length > 0 && (
+                <span
+                  title={t('chat.group.targetTitle', { names: targetNames })}
+                  className="inline-flex max-w-60 items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/80 py-0.5 pl-0.5 pr-2 text-[11px] font-medium text-sky-800 whitespace-nowrap"
+                >
+                  <span className="flex shrink-0 -space-x-1.5">
+                    {groupTargets.slice(0, 3).map((m) => <HarnessLogo key={m.id} harnessId={m.harnessId} size="xs" />)}
+                  </span>
+                  <span className="truncate @max-[29rem]:hidden">{t('chat.group.target', { names: targetNames })}</span>
                 </span>
               )}
               {directTarget && (
@@ -1302,13 +1417,14 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               )}
               <button
                 type="button"
+                data-tour="send"
                 onClick={() => void handleSend()}
                 disabled={
                   (!input.trim() && !draft.length && pendingAttachments.length === 0) ||
                   isDirectReply ||
                   sending ||
                   stagingFiles ||
-                  (session.phase === 'idle' && (!rosterReady || Boolean(unconfiguredCustomApi)))
+                  (group ? !rosterReady : session.phase === 'idle' && (!rosterReady || blockedByApi))
                 }
                 title={sending ? t('chat.sending') : sendLabel}
                 aria-label={sending ? t('chat.sending') : sendLabel}
@@ -1321,7 +1437,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           </div>
           </div>
-          <WinterScene snowman={!humanGate && !showDirectHint} />
+          <WinterScene snowman={!humanGate && !showDirectHint && !touring} />
         </div>
       </div>
 

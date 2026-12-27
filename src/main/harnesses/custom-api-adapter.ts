@@ -2,6 +2,7 @@ import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 import fs from 'node:fs';
 import type { ChatAttachment, CustomApiConfig, CustomApiModelList, CustomApiTestResult, HarnessStatus, ModelInfo } from '../../shared/types';
 import { asRecord, firstString } from './codex-adapter';
+import { QuotaError } from './quota';
 import { t } from '../../shared/i18n';
 import type {
   HarnessAdapter,
@@ -363,7 +364,9 @@ class CustomApiSession implements HarnessAgentSession {
       });
 
       if (!response.ok) {
-        throw new Error(t('error.customApi.requestFailed', { detail: await readErrorSummary(response) }));
+        const message = t('error.customApi.requestFailed', { detail: await readErrorSummary(response) });
+        // 402 is "payment required": the prepaid balance is used up
+        throw response.status === 402 ? new QuotaError(message) : new Error(message);
       }
 
       const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';

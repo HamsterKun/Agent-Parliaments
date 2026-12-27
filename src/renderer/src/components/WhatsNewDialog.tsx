@@ -3,6 +3,7 @@ import { ExternalLink, X } from 'lucide-react';
 import notes from '../release-notes.json';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { AppLogo } from './AppLogo';
+import { tourAfterUpdate } from '../store/useTourStore';
 import { useFeedbackStore } from './FeedbackDialog';
 
 /** Set once the feedback dialog has followed a release's notes: it is offered after an update only once */
@@ -38,7 +39,9 @@ export function WhatsNewDialog() {
   return (
     <dialog ref={dialog} aria-labelledby="whats-new-title" onClose={() => {
       setVersion(null);
-      if (localStorage.getItem(FEEDBACK_AFTER_UPDATE_KEY)) return;
+      // Only people who used the app before this update get here: a new install has no notes to show
+      // One thing at a time: with the tour, feedback is asked for after the next update instead
+      if (tourAfterUpdate() || localStorage.getItem(FEEDBACK_AFTER_UPDATE_KEY)) return;
       localStorage.setItem(FEEDBACK_AFTER_UPDATE_KEY, version);
       useFeedbackStore.getState().show();
     }}

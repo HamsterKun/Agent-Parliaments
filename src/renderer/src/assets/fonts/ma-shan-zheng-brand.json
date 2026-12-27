@@ -4,8 +4,10 @@
   "keys": [
     "home.heading",
     "home.code.heading",
+    "home.group.heading",
     "chat.empty.heading",
-    "chat.code.empty.heading"
+    "chat.code.empty.heading",
+    "chat.group.empty.heading"
   ],
-  "text": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz一么什们任会你做务发召开我打的磨组要议起集？"
+  "text": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz一么什们任会你做务发召开我打把拉点的磨组群聊要议起进里集？"
 }

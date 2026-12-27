@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, CodeXml, LoaderCircle, MessageSquareHeart, MessagesSquare, Minus, Square, PanelRight, SlidersHorizontal, X } from 'lucide-react';
-import type { SessionKind } from '@shared/types';
 import { useParliamentStore, useT } from './store/useParliamentStore';
 import { installPercent, useInstallStore } from './store/useInstallStore';
 import { formatClockTime } from './i18n';
@@ -20,14 +19,19 @@ import { HarnessDrawer } from './components/HarnessDrawer';
 import { DockReward } from './components/DockReward';
 import { ScrambleText } from './components/ScrambleText';
 import { DockStack } from './components/DockStack';
-import { AppLogo } from './components/AppLogo';
+import { GroupTour } from './components/GroupTour';
+import { ModeSwitch } from './components/ModeSwitch';
+import { useTourStore } from './store/useTourStore';
 import { WorkflowEditor } from './components/workflow/WorkflowEditor';
 import { WorkflowConfirmDialog } from './components/workflow/WorkflowConfirmDialog';
 
 const HOME_KIND_KEY = 'ap.home.kind';
+/** What a council can be opened as; group chats have a home page of their own */
+type CouncilKind = 'discussion' | 'code';
 
 export const App: React.FC = () => {
   const {
+    mode,
     sessions,
     activeSessionId,
     activeView,
@@ -51,21 +55,36 @@ export const App: React.FC = () => {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [newTitle, setNewTitle] = useState('');
   // What the home page creates next; remembered, since people tend to stay in one mode
-  const [newKind, setNewKind] = useState<SessionKind>(() =>
+  const [newKind, setNewKind] = useState<CouncilKind>(() =>
     (localStorage.getItem(HOME_KIND_KEY) === 'code' ? 'code' : 'discussion'));
   // The title only animates on a switch, not when the page first appears in a mode
   const [kindSwitched, setKindSwitched] = useState(false);
   // The engine logos glitch like a TV changing channel on every switch (restarted if one is still running)
   const logosRef = useRef<HTMLDivElement>(null);
-  const chooseKind = (kind: SessionKind) => {
+  const glitchLogos = () => {
+    const logos = logosRef.current;
+    if (!logos || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    logos.classList.remove('glitching');
+    void logos.offsetWidth;
+    logos.classList.add('glitching');
+  };
+  const group = mode === 'group';
+  const homeKind = group ? 'group' : newKind;
+  const homeText = group ? 'home.group' : newKind === 'code' ? 'home.code' : 'home';
+  // Councils and group chats switch like the two council kinds do
+  const shownMode = useRef(mode);
+  const modeSwitched = shownMode.current !== mode;
+  useEffect(() => {
+    if (shownMode.current === mode) return;
+    shownMode.current = mode;
+    setKindSwitched(true);
+    glitchLogos();
+    titleInputRef.current?.focus();
+  }, [mode]);
+  const chooseKind = (kind: CouncilKind) => {
     if (kind !== newKind) {
       setKindSwitched(true);
-      const logos = logosRef.current;
-      if (logos && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        logos.classList.remove('glitching');
-        void logos.offsetWidth;
-        logos.classList.add('glitching');
-      }
+      glitchLogos();
     }
     setNewKind(kind);
     localStorage.setItem(HOME_KIND_KEY, kind);
@@ -74,7 +93,7 @@ export const App: React.FC = () => {
   const [creating, setCreating] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   // The mode switch's highlight slides between the two options; measured, since the labels differ in width
-  const modeTabs = useRef<Partial<Record<SessionKind, HTMLButtonElement | null>>>({});
+  const modeTabs = useRef<Partial<Record<CouncilKind, HTMLButtonElement | null>>>({});
   const [modePill, setModePill] = useState<{ left: number; width: number }>();
   const locale = useParliamentStore(state => state.locale);
   useLayoutEffect(() => {
@@ -86,7 +105,7 @@ export const App: React.FC = () => {
     const observer = new ResizeObserver(measure);
     Object.values(modeTabs.current).forEach(element => element && observer.observe(element));
     return () => observer.disconnect();
-  }, [newKind, locale, activeSessionId, activeView]);
+  }, [newKind, mode, locale, activeSessionId, activeView]);
 
   useEffect(() => {
     const unsubscribe = subscribeStream();
@@ -116,11 +135,11 @@ export const App: React.FC = () => {
     if (creating) return;
     const title =
       newTitle.trim() ||
-      t('app.newSessionTitle', { time: formatClockTime(new Date()) });
+      t(group ? 'app.newGroupTitle' : 'app.newSessionTitle', { time: formatClockTime(new Date()) });
     setCreating(true);
     try {
       await createSession({
-        kind: newKind,
+        kind: homeKind,
         title,
         members: [],
         moderatorIndex: 0,
@@ -137,14 +156,10 @@ export const App: React.FC = () => {
       <WhatsNewDialog />
       <FeedbackDialog />
       <TooltipLayer />
+      <GroupTour />
       {/* Unified frameless title bar */}
       <div className="relative h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
-        <div className="flex items-center gap-2">
-          <AppLogo className="w-[22px] h-[22px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.08)]" />
-          <span className="brand-wordmark text-zinc-900">
-            Agent Parliaments
-          </span>
-        </div>
+        <ModeSwitch />
 
         <div className="flex items-center gap-1 app-no-drag">
           <button type="button" onClick={() => useFeedbackStore.getState().show()} title={t('feedback.openTitle')}
@@ -179,7 +194,9 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setInspectorOpen((v) => !v)}
-              title={inspectorOpen ? t('app.inspector.collapse') : t('app.inspector.expand')}
+              title={t(inspectorOpen
+                ? group ? 'app.inspector.group.collapse' : 'app.inspector.collapse'
+                : group ? 'app.inspector.group.expand' : 'app.inspector.expand')}
               className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                 inspectorOpen
                   ? 'bg-white text-zinc-900 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)]'
@@ -235,7 +252,7 @@ export const App: React.FC = () => {
           ) : (
             /* Home / New Chamber Start Page — always reachable via the sidebar's "new chamber" item */
             <main
-              data-kind={newKind}
+              data-kind={homeKind}
               className="hero-stage relative flex-1 flex flex-col items-center justify-center p-10 text-center overflow-hidden"
             >
               {/* Discussion: soft breathing light. Code: a quiet graphite backdrop that dissolves in over it. */}
@@ -266,23 +283,24 @@ export const App: React.FC = () => {
                 </DockStack>
                 </div>
 
-                <div key={newKind} className={`${kindSwitched ? 'hero-swap ' : ''}flex flex-col items-center`}>
+                <div key={homeKind} className={`${kindSwitched || modeSwitched ? 'hero-swap ' : ''}flex flex-col items-center`}>
                   <h2 className="hero-heading text-[27px] text-zinc-950"><span className="brand-display">
                     {/* Entering code mode the title decodes into place; going back it simply fades in */}
-                    {newKind === 'code' && kindSwitched ? <ScrambleText text={t('home.code.heading')} /> : t(newKind === 'code' ? 'home.code.heading' : 'home.heading')}
-                    {newKind === 'code' && <span aria-hidden="true" className="hero-caret" />}
+                    {homeKind === 'code' && kindSwitched ? <ScrambleText text={t('home.code.heading')} /> : t(`${homeText}.heading`)}
+                    {homeKind === 'code' && <span aria-hidden="true" className="hero-caret" />}
                   </span></h2>
                   <p className="hero-subtitle text-[13.5px] text-zinc-500 max-w-[448px] mt-2.5 leading-[1.7]">
-                    {t(newKind === 'code' ? 'home.code.subtitle' : 'home.subtitle')}
+                    {t(`${homeText}.subtitle`)}
                   </p>
                 </div>
 
                 {/* Inline Start-Page Quick-Create Bar */}
                 <form
                   onSubmit={handleQuickCreate}
-                  className="w-full max-w-[500px] mt-8 flex flex-col items-center gap-3"
+                  // Without the discussion/code switch, the snowman on the composer needs the room it took
+                  className={`w-full max-w-[500px] ${group ? 'mt-15' : 'mt-8'} flex flex-col items-center gap-3`}
                 >
-                  <div role="radiogroup" aria-label={t('home.mode.label')} className="segmented hero-segmented relative flex items-center p-0.5 rounded-xl">
+                  {!group && <div role="radiogroup" aria-label={t('home.mode.label')} className="segmented hero-segmented relative flex items-center p-0.5 rounded-xl">
                     {modePill && (
                       <span aria-hidden="true" className="hero-pill" style={{ width: modePill.width, transform: `translateX(${modePill.left}px)` }} />
                     )}
@@ -300,14 +318,14 @@ export const App: React.FC = () => {
                         {t(label)}
                       </button>
                     ))}
-                  </div>
-                  <div className="composer-dock hero-composer relative w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
+                  </div>}
+                  <div data-tour="home-composer" className="composer-dock hero-composer relative w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
                     <input
                       ref={titleInputRef}
                       type="text"
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder={t(newKind === 'code' ? 'home.code.titlePlaceholder' : 'home.titlePlaceholder')}
+                      placeholder={t(`${homeText}.titlePlaceholder`)}
                       className="hero-input flex-1 bg-transparent py-2 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
                     />
                     <button
@@ -315,11 +333,17 @@ export const App: React.FC = () => {
                       disabled={creating}
                       className="btn-primary hero-submit relative isolate inline-flex items-center gap-1.5 px-[15px] py-[7px] rounded-xl text-xs font-medium shrink-0 cursor-pointer"
                     >
-                      <span>{creating ? t('home.creating') : t(newKind === 'code' ? 'home.code.enter' : 'home.enter')}</span>
+                      <span>{creating ? t('home.creating') : t(`${homeText}.enter`)}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                     <WinterScene />
                   </div>
+                  {group && (
+                    <button type="button" onClick={() => { useParliamentStore.getState().openDemo(); useTourStore.getState().begin('send'); }}
+                      className="mt-1 rounded-lg px-2.5 py-1 text-[12px] text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline cursor-pointer">
+                      {t('tour.replay')}
+                    </button>
+                  )}
                 </form>
               </div>
             </main>

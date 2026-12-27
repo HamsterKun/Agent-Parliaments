@@ -1,3 +1,4 @@
+import { QuotaError } from './quota';
 import { readTokenUsage, type TokenUsage } from '../../shared/usage';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -180,6 +181,20 @@ export interface StreamJsonAccumulator {
   streamedTools: boolean;
 }
 
+/** `rate_limit_event`: sent when a plan's limit refuses a request (and, with other statuses, on the way there) */
+function refusedByLimit(line: string): { resetsAt?: number } | undefined {
+  if (!line.includes('rate_limit_event')) return undefined;
+  try {
+    const message = asRecord(JSON.parse(line));
+    const info = asRecord(message.rate_limit_info);
+    if (message.type !== 'rate_limit_event' || info.status !== 'rejected') return undefined;
+    const at = typeof info.resetsAt === 'number' ? info.resetsAt : undefined;
+    return { resetsAt: at === undefined ? undefined : at < 1e11 ? at * 1000 : at };
+  } catch {
+    return undefined;
+  }
+}
+
 interface StreamJsonTurn extends StreamJsonAccumulator {
   callbacks: TurnCallbacks;
   finish: (error?: Error) => void;
@@ -246,6 +261,10 @@ export class StreamJsonSession implements HarnessAgentSession {
   /** The running CLI was asked to continue a conversation and has not confirmed it yet */
   private resuming = false;
   private pendingPayload?: string;
+  /** The turn's prompt for a conversation that has to be begun again */
+  private restartPayload?: string;
+  /** Claude Code said the account's allowance is used up, and until when */
+  private refused?: { resetsAt?: number };
 
   constructor(
     readonly harnessId: HarnessId,
@@ -305,7 +324,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       if (this.child !== child) return;
       if (this.resuming && this.active && this.pendingPayload !== undefined) {
         // The earlier conversation is gone (cleared, or kept by another machine): carry on in a new one
-        const payload = this.pendingPayload;
+        const payload = this.restartPayload ?? this.pendingPayload;
         this.sessionId = undefined;
         this.child = undefined;
         void killHarnessTree(child).finally(() => child.stdin.destroy());
@@ -323,6 +342,7 @@ export class StreamJsonSession implements HarnessAgentSession {
 
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
       if (this.child !== child) return;
+      this.refused = refusedByLimit(line) ?? this.refused;
       const event = parseStreamJsonLine(line, this.name);
       if (event?.sessionId) {
         this.sessionId = event.sessionId;
@@ -352,7 +372,8 @@ export class StreamJsonSession implements HarnessAgentSession {
 
   private diagnostic(message: string): Error {
     const stderr = this.stderr.trim();
-    return new Error(this.formatError(stderr ? `${message}\n${stderr}` : message));
+    const text = this.formatError(stderr ? `${message}\n${stderr}` : message);
+    return this.refused ? new QuotaError(text, this.refused.resetsAt) : new Error(text);
   }
 
   private onEvent(active: StreamJsonTurn, event: StreamJsonEvent): void {
@@ -377,6 +398,7 @@ export class StreamJsonSession implements HarnessAgentSession {
     if (signal?.aborted) return { ...result, aborted: true };
 
     const child = this.child ?? this.launch();
+    this.refused = undefined;
     const payload = buildUserPayload(prompt, attachments);
     const abort = () => {
       void this.interrupt();
@@ -406,6 +428,8 @@ export class StreamJsonSession implements HarnessAgentSession {
 
       signal?.addEventListener('abort', abort, { once: true });
       this.pendingPayload = `${JSON.stringify(payload)}\n`;
+      this.restartPayload = callbacks.restartPrompt === undefined ? undefined
+        : `${JSON.stringify(buildUserPayload(callbacks.restartPrompt, attachments))}\n`;
       child.stdin.write(this.pendingPayload);
     });
   }

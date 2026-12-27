@@ -8,6 +8,7 @@ export const RUNNING_PHASES: readonly ParliamentPhase[] = [
   'consensus_gate',
   'finalizing',
   'direct_reply',
+  'group_chat',
 ];
 
 export function isSessionRunning(session: Pick<ParliamentSession, 'phase'>): boolean {

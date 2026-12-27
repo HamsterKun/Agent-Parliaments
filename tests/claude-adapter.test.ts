@@ -191,7 +191,8 @@ describe('Claude Code adapter', () => {
 
     launches.length = 0;
     const lost = await open('gone');
-    await expect(lost.sendTurn('anew')).resolves.toMatchObject({ text: '1: anew' });
+    // The new conversation is given the prompt that does not rely on the old one
+    await expect(lost.sendTurn('only what is new', { restartPrompt: 'anew' })).resolves.toMatchObject({ text: '1: anew' });
     expect(launches).toHaveLength(2);
     expect(launches[0]).toEqual(expect.arrayContaining(['--resume', 'gone']));
     expect(launches[1]).not.toContain('--resume');

@@ -11,6 +11,7 @@ import type {
   ToolActivity,
 } from '../../shared/types';
 import type { TokenUsage } from '../../shared/usage';
+import type { EngineQuota } from '../../shared/quota';
 import type { HarnessAuthResult } from '../../shared/harness-install';
 
 export type HarnessAuthTarget = Pick<MemberConfig, 'modelId' | 'effort'> & { cwd: string };
@@ -38,6 +39,11 @@ export interface TurnCallbacks {
   onToolActivity?: (activity: ToolActivity) => void;
   /** Any other sign of life (an event the adapter does not display): keeps the quiet watchdog from firing */
   onActivity?: () => void;
+  /**
+   * What to send instead when `resumeId` turns out to be gone and a new conversation is begun: the prompt itself may
+   * rely on what was said in the old one
+   */
+  restartPrompt?: string;
 }
 
 export interface TurnResult {
@@ -73,6 +79,11 @@ export interface HarnessAdapter {
   checkAuth?(target: HarnessAuthTarget): Promise<HarnessAuthResult>;
   readonly authPerModel?: boolean;
   createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession>;
+  /**
+   * What is left on the signed-in account, from the engine's own reporting. Only engines that offer this have it;
+   * undefined when there is nothing to tell (signed out, an API key without limits, an older CLI). Uses no tokens.
+   */
+  readQuota?(): Promise<EngineQuota | undefined>;
   /** Plugins and skills the user has for this engine; only engines that keep them apart from council turns have these */
   listExtensions?(): Promise<EngineExtension[]>;
   applyExtensions?(selection: EngineExtensionSelection): Promise<void>;

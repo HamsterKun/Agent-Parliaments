@@ -13,7 +13,7 @@ export function WorkflowPresetPicker({ session, disabled, directAvailable }: {
   const t = useT();
   const allWorkflows = useParliamentStore(state => state.workflows);
   // Code sessions run code workflows only, discussions the rest
-  const kind = session.kind ?? 'discussion';
+  const kind = session.kind === 'code' ? 'code' : 'discussion';
   const workflows = allWorkflows.filter(preset => workflowKind(preset) === kind);
   const updateSession = useParliamentStore(state => state.updateSession);
   const openWorkflowEditor = useParliamentStore(state => state.openWorkflowEditor);

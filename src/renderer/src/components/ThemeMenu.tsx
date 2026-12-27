@@ -3,6 +3,7 @@ import { Check, Monitor, Moon, Sun, type LucideIcon } from 'lucide-react';
 import type { ThemePreference } from '@shared/types';
 import type { MessageKey } from '@shared/i18n';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
+import { useDarkMode } from '../useColorScheme';
 
 const OPTIONS: Array<{ value: ThemePreference; icon: LucideIcon; label: MessageKey }> = [
   { value: 'system', icon: Monitor, label: 'theme.system' },
@@ -49,11 +50,13 @@ export function ThemeMenu() {
     void window.parliaments.setTheme(value).then(setTheme, error => setError(String(error)));
   };
 
-  const Current = OPTIONS.find(option => option.value === theme)?.icon ?? Monitor;
+  // A sun or a moon, whatever was chosen: a computer icon for "system" does not say that this is about the theme
+  const Current = useDarkMode() ? Moon : Sun;
+  const chosen = OPTIONS.find(option => option.value === theme);
   return (
     <div className="relative" ref={menu}>
       <button type="button" ref={trigger} onClick={() => setOpen(value => !value)} aria-expanded={open} aria-haspopup="menu"
-        title={t('theme.menuTitle')} aria-label={t('theme.menuTitle')}
+        title={chosen ? `${t('theme.menuTitle')} · ${t(chosen.label)}` : t('theme.menuTitle')} aria-label={t('theme.menuTitle')}
         className={`inline-flex items-center rounded-lg p-1.5 transition-all cursor-pointer ${
           open
             ? 'bg-white text-zinc-950 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)]'
