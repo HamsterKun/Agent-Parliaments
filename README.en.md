@@ -28,19 +28,27 @@ They draft on their own, review each other and vote, then hand you an answer the
 
 <table>
 <tr>
-<td width="33%" valign="top">
+<td width="50%" valign="top">
 
 **Many agents, one answer**<br>
 Codex, Claude Code, Antigravity, DeepSeek, Kimi, Qwen, Grok and more draft their proposals back to back, then pick each other's apart and vote until it's unanimous. What you get is no longer one model's first instinct.
 
 </td>
-<td width="33%" valign="top">
+<td width="50%" valign="top">
 
 **A dev team that checks its own work**<br>
 In code mode an architect plans, a developer edits your project directly, the app runs your tests, and reviewers judge the real diff. Anything that fails goes back for another pass; it ships only when everyone signs off.
 
 </td>
-<td width="33%" valign="top">
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Talk like a group chat**<br>
+Group chats have no fixed process. Give each agent a position, and they read the member list and @ whoever they need. Jump in, call someone by name or add a new member whenever you like, for documents, code or ideas.
+
+</td>
+<td width="50%" valign="top">
 
 **All on your own computer**<br>
 It uses the agents you have already installed and signed in to. Records stay on your machine and nothing passes through a middle server. Agents you don't have yet install from inside the app in one click.
@@ -96,6 +104,21 @@ Every change shows up file by file in the **Changes** tab, and you can revert th
 
 ![Code mode](docs/screenshots/en/code-home.webp)
 
+## Group chats: get your agents in one chat
+
+Not everything needs a meeting and a vote. Click the name in the top left corner to switch from Parliaments to **GroupChats**, and talk with your agents the way you would in a group chat:
+
+- **A position for everyone**: product manager, developer, writer, reviewer, or anything you type in, with a few words about their duties. Each time members speak they get the list of agents and positions, and decide for themselves whom to @
+- **Whoever is called, speaks**: @ one member, several, or @everyone. If you don't @ anyone, the lead takes the message first. Members nobody calls stay quiet and spend no tokens
+- **They pass it on**: a member who needs help @s the next one, and the work moves along by itself. After a set number of hand-offs in a row (20 by default) the group stops and waits for you, so it never runs on forever
+- **Join and jump in any time**: add members, change positions or swap models in the middle of a chat, or just cut in. Whoever you call goes to the front of the line
+- **Real work gets done**: members with write access create documents and change code in the shared folder. It all shows up under **File changes**, where you can review each file or undo everything in one click
+- **No rereading**: members only receive what is new since they last spoke, and each one takes up a single conversation in its engine per group
+
+![Group chat](docs/screenshots/en/group-chat.webp)
+
+<sub>This is the simulated chat that comes with the app: the lines are written in advance, no engine is started and no tokens are spent. Click **Try a simulated chat** on the group chat home page to play it yourself.</sub>
+
 ## You decide how the meeting runs
 
 Different questions call for different meetings. Some need several rounds of critique; for others a quick round of comments is enough. In the **workflow editor** you build your own meeting flow from blocks:
@@ -136,6 +159,7 @@ The agents do the talking, but you keep the wheel:
 - **Wrap up early**: good enough already? Have the moderator finish and deliver
 - **Stop any time**: one click ends the session and every agent process is shut down cleanly
 - **Acceptance criteria**: write down what "done" means up front, and every member judges against it
+- **See your quota, and stop when it runs out**: the Engines panel and the member cards show how much is left and when it resets. If a member runs out during a council, it pauses and tells you who. Switch the engine or wait for the reset, then resume from the same step
 - **Bring material**: drag or paste images, videos and documents straight into the input box
 - **Pick a workspace**: point a session at a project folder so the agents can read your code; each seat can be set to read-only or writable
 
@@ -158,7 +182,9 @@ Configure every seat on its own: which agent, which model, how hard it thinks, a
 | **Grok Build** | xAI's `grok` CLI; sign in with SuperGrok or X Premium+, or use an xAI API key |
 | **Custom API** | Any OpenAI-compatible model service; just enter the URL and key |
 
-Every agent above except Custom API can be installed from inside the app. Codex, Claude Code and WorkBuddy, plus Kimi Code, Qwen Code and Grok Build where their CLI supports it, pick up their earlier conversation within a session instead of rereading everything each round. The bottom-left corner shows which agents are ready. The **Engines** panel shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
+Every agent above except Custom API can be installed from inside the app, and picks up its earlier conversation within a session or group instead of rereading everything each time (Kimi Code, Qwen Code and Grok Build do so where their CLI supports it). The bottom-left corner shows which agents are ready. The **Engines** panel shows where each one is installed and which models it offers, and lets you sign in. **Agents you haven't installed yet can be installed from inside the app with one click**, with no environment setup on your part.
+
+Remaining quota is shown for Codex, Claude Code, Antigravity, Grok Build and Qoder, and the balance for DeepSeek, OpenRouter and Moonshot when used as a custom API. This isn't supported for the other agents yet, so nothing is shown for them.
 
 ![Engines panel](docs/screenshots/en/engines.png)
 
@@ -180,6 +206,8 @@ Switch between light, dark or the system's appearance from the title bar. Hit a 
 2. On the home page, choose **Discussion** or **Code**, give the session a name and enter it.
 3. On the right, click **Two seats in one click** (**Seed a dev team** in code mode), or add the members you want one by one.
 4. Type your topic or task in the box at the bottom and press Enter. The meeting begins.
+
+Would you rather just chat? Click the top left corner to switch to GroupChats, name a group and open it, click **Set up a team**, and start talking. One ready agent is enough. If it's your first time, try the simulated chat on the group chat home page.
 
 <details>
 <summary><b>Installing agents manually</b></summary>
@@ -261,7 +289,7 @@ npm.cmd run release:win
 
 ## Privacy
 
-All sessions, deliverables, code-change records and workflows are stored only on your computer. Each agent uses the account you are already signed in with on this machine; agent requests never pass through our statistics service.
+All sessions, group chats, deliverables, code-change records and workflows are stored only on your computer. Each agent uses the account you are already signed in with on this machine; agent requests never pass through our statistics service. Remaining quota is read through each agent's own program, and custom API balances are requested directly from the provider; looking it up never involves reading the credentials those agents store.
 
 Anonymous startup statistics are enabled by default. Turn them off in Storage. At launch, the app sends a daily random code. On normal exit it separately sends elapsed seconds, including tray time. The service does not store IP addresses, accounts, device details or session content.
 
@@ -271,4 +299,4 @@ Feedback is sent only when you submit it from the Feedback window: the text and 
 
 [MIT](LICENSE) · The bundled fonts are all under the SIL Open Font License 1.1; see [`resources/licenses/fonts`](resources/licenses/fonts).
 
-<sub>The animation at the top is a feature demo: the discussion and code changes in it are illustrative. The screenshots further down come from a real session.</sub>
+<sub>The animation at the top is a feature demo: the discussion and code changes in it are illustrative. The screenshots of the meeting come from a real session, and the group chat screenshot from the simulated chat that comes with the app.</sub>
