@@ -722,6 +722,11 @@ body.is-resizing-x {
 .hero-orb-b { --x: 63%; --y: 49%; --w: 420px; --h: 320px; --c: rgba(217, 119, 87, 0.1); --t: 10s; --d: -4s; --dx: -26px; --dy: 14px; }
 .hero-orb-c { --x: 37%; --y: 53%; --w: 380px; --h: 300px; --c: rgba(139, 92, 246, 0.08); --t: 12s; --d: -7s; --dx: 20px; --dy: 18px; }
 
+/* Group chats: the same light, in green and sky */
+.hero-stage[data-kind="group"] .hero-orb-a { --c: rgba(16, 185, 129, 0.13); }
+.hero-stage[data-kind="group"] .hero-orb-b { --c: rgba(14, 165, 233, 0.11); }
+.hero-stage[data-kind="group"] .hero-orb-c { --c: rgba(245, 158, 11, 0.08); }
+
 @keyframes ap-hero-breathe {
   from { opacity: 0.6; transform: translate(-50%, -50%) scale(0.94); }
   to { opacity: 1; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.06); }
@@ -1568,6 +1573,15 @@ body.is-resizing-x {
 .markdown-body a {
   text-decoration-color: rgba(37, 99, 235, 0.35);
   transition: text-decoration-color 0.15s ease;
+}
+
+/* Group chat: "@Name" calls a member (MarkdownView) */
+.markdown-body .mention {
+  padding: 0.05em 0.3em;
+  border-radius: 5px;
+  background: var(--color-sky-50);
+  color: var(--color-sky-700);
+  font-weight: 500;
 }
 
 .markdown-body a:hover {

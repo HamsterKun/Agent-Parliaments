@@ -71,6 +71,13 @@ rl.on('line', line => {
       } else if (params.input[0].text === 'fallback') {
         notify('item/completed', { ...context, item: { type: 'agentMessage', id: 'answer', text: 'No deltas' } });
         completed('completed');
+      } else if (params.input[0].text === 'several') {
+        notify('item/agentMessage/delta', { ...context, itemId: 'plan', delta: 'Looking ' });
+        notify('item/agentMessage/delta', { ...context, itemId: 'plan', delta: 'first.' });
+        notify('item/completed', { ...context, item: { type: 'agentMessage', id: 'plan', text: 'Looking first.' } });
+        notify('item/agentMessage/delta', { ...context, itemId: 'answer', delta: 'Done.' });
+        notify('item/completed', { ...context, item: { type: 'agentMessage', id: 'late', text: 'All checked.' } });
+        completed('completed');
       }
       reply({ turn: { id: String(turn) } });
       break;
@@ -116,6 +123,16 @@ describe('Codex app-server adapter', () => {
     });
   }
 
+  it('keeps the messages of one turn apart', async () => {
+    const session = await adapter.createSession({
+      sessionKey: 's', memberId: 'm', memberName: 'Member', modelId: 'codex-a', effort: 'low', cwd: dir, sandbox: 'read-only', systemInstructions: '',
+    });
+    const deltas: string[] = [];
+    const result = await session.sendTurn('several', { onDelta: delta => deltas.push(delta) });
+    expect(result.text).toBe('Looking first.\n\nDone.\n\nAll checked.');
+    expect(deltas.join('')).toBe(result.text);
+  });
+
   it('continues an earlier thread, and starts a new one when Codex no longer has it', async () => {
     const resumed = await session(undefined, 'thread-1');
     expect(resumed.resumeId).toBe('thread-1');
@@ -125,6 +142,12 @@ describe('Codex app-server adapter', () => {
     const fresh = await session(undefined, 'thread-gone');
     expect(fresh.resumeId).toBe('thread-1');
     expect(requests().map(request => request.method)).toContain('thread/start');
+    // A new thread is given the prompt that does not rely on the old one; the turns after it are ordinary again
+    await fresh.sendTurn('only what is new', { restartPrompt: 'fallback' });
+    await fresh.sendTurn('fallback', { restartPrompt: 'several' });
+    await resumed.sendTurn('fallback', { restartPrompt: 'several' });
+    const sent = requests().filter(request => request.method === 'turn/start').map(request => request.params.input[0].text);
+    expect(sent).toEqual(['fallback', 'fallback', 'fallback']);
   });
 
   it.each([

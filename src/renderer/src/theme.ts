@@ -1,4 +1,4 @@
-import type { EffortLevel, HarnessId, HarnessStatus, ParliamentPhase } from '@shared/types';
+import type { EffortLevel, HarnessId, HarnessStatus, ParliamentPhase, ParliamentSession } from '@shared/types';
 import { t } from '@shared/i18n';
 
 export interface HarnessVisual {
@@ -137,6 +137,13 @@ export const PHASE_VISUAL: Record<
     pill: 'bg-sky-50/80 border-sky-200/70',
     active: true,
   },
+  group_chat: {
+    get label() { return t('phase.group_chat'); },
+    dot: 'bg-emerald-500 live-dot',
+    text: 'text-emerald-700',
+    pill: 'bg-emerald-50/80 border-emerald-200/70',
+    active: true,
+  },
   completed: {
     get label() { return t('phase.completed'); },
     dot: 'bg-emerald-500',
@@ -166,6 +173,12 @@ export const PHASE_VISUAL: Record<
     active: false,
   },
 };
+
+/** A group is never "being prepared": when nobody is speaking it waits for the user */
+export function phaseVisual(session: Pick<ParliamentSession, 'phase' | 'kind'>) {
+  const visual = PHASE_VISUAL[session.phase];
+  return session.kind === 'group' && session.phase === 'idle' ? { ...visual, label: t('phase.group_idle') } : visual;
+}
 
 export const EFFORT_SHORT: Record<EffortLevel, string> = {
   low: 'LOW',

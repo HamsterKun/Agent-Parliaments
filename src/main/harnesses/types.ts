@@ -38,6 +38,11 @@ export interface TurnCallbacks {
   onToolActivity?: (activity: ToolActivity) => void;
   /** Any other sign of life (an event the adapter does not display): keeps the quiet watchdog from firing */
   onActivity?: () => void;
+  /**
+   * What to send instead when `resumeId` turns out to be gone and a new conversation is begun: the prompt itself may
+   * rely on what was said in the old one
+   */
+  restartPrompt?: string;
 }
 
 export interface TurnResult {

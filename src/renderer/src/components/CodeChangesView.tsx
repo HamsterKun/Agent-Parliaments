@@ -134,7 +134,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
         <span className="min-w-0 truncate text-[11.5px] font-medium text-zinc-600 tabular-nums">
           {changes?.files.length
             ? t('code.changes.summary', { count: changes.files.length, added: changes.added, removed: changes.removed })
-            : t('code.tab')}
+            : t(session.kind === 'group' ? 'artifact.group.changes' : 'code.tab')}
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <button type="button" onClick={() => void load()} disabled={loading} title={t('code.changes.refresh')} aria-label={t('code.changes.refresh')}

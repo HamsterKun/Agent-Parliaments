@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CodeXml, MessagesSquare, RefreshCw, SquarePen, Trash2, Workflow } from 'lucide-react';
+import { CodeXml, MessagesSquare, RefreshCw, SquarePen, Trash2, UsersRound, Workflow } from 'lucide-react';
 import type { ParliamentSession } from '@shared/types';
-import { useParliamentStore, useT } from '../store/useParliamentStore';
-import { AVAILABILITY_DOT, PHASE_VISUAL } from '../theme';
+import { cachedPreview } from '@shared/timeline';
+import { modeOf, useParliamentStore, useT } from '../store/useParliamentStore';
+import { AVAILABILITY_DOT, PHASE_VISUAL, phaseVisual } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 
@@ -28,11 +29,23 @@ interface EngineDrag {
   velocity: number;
 }
 
+/** The line under a group's name: the last thing anyone said in it */
+function lastWords(session: ParliamentSession): string {
+  for (let index = session.messages.length - 1; index >= 0; index--) {
+    const message = session.messages[index];
+    if (message.streaming || message.senderType === 'system') continue;
+    const preview = cachedPreview(message);
+    if (preview) return message.senderType === 'user' ? preview : `${message.senderName}: ${preview}`;
+  }
+  return '';
+}
+
 export const Sidebar: React.FC = () => {
   const {
+    mode,
     harnesses,
     harnessesLoading,
-    sessions,
+    sessions: allSessions,
     activeSessionId,
     activeView,
     selectSession,
@@ -43,6 +56,8 @@ export const Sidebar: React.FC = () => {
     setHarnessDrawerOpen,
   } = useParliamentStore();
   const t = useT();
+  const group = mode === 'group';
+  const sessions = allSessions.filter((session) => modeOf(session) === mode);
 
   const readyCount = harnesses.filter((h) => h.availability === 'ready').length;
   const isHome = activeView === 'home';
@@ -165,7 +180,7 @@ export const Sidebar: React.FC = () => {
 
   const renderSessionItem = (session: ParliamentSession) => {
     const active = activeView === 'session' && session.id === activeSessionId;
-    const phase = PHASE_VISUAL[session.phase];
+    const phase = phaseVisual(session);
     return (
       <div
         key={session.id}
@@ -179,7 +194,11 @@ export const Sidebar: React.FC = () => {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${phase.dot}`} />
-            {session.kind === 'code' ? (
+            {group ? (
+              <span role="img" aria-label={t('sidebar.kind.group')} className="shrink-0 text-emerald-600">
+                <UsersRound className="w-3.5 h-3.5" />
+              </span>
+            ) : session.kind === 'code' ? (
               <span role="img" aria-label={t('sidebar.kind.code')} title={t('sidebar.kind.code')} className="shrink-0 text-violet-600">
                 <CodeXml className="w-3.5 h-3.5" />
               </span>
@@ -198,8 +217,8 @@ export const Sidebar: React.FC = () => {
               e.stopPropagation();
               setPendingDelete(session);
             }}
-            title={t('sidebar.deleteSession')}
-            aria-label={t('sidebar.deleteSessionNamed', { title: session.title })}
+            title={t(group ? 'sidebar.group.delete' : 'sidebar.deleteSession')}
+            aria-label={t(group ? 'sidebar.group.deleteNamed' : 'sidebar.deleteSessionNamed', { title: session.title })}
             className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 -mr-0.5 rounded-md hover:bg-rose-100/80 text-zinc-400 hover:text-rose-600 transition-all cursor-pointer shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -208,10 +227,10 @@ export const Sidebar: React.FC = () => {
 
         <div className="mt-1 pl-3.5 flex items-center justify-between gap-2 text-[11px] font-normal text-zinc-600">
           <span className="truncate max-w-[120px]">
-            {session.topic ? session.topic : t('sidebar.awaitingTopic')}
+            {group ? lastWords(session) || t('sidebar.group.awaiting') : session.topic ? session.topic : t('sidebar.awaitingTopic')}
           </span>
           <span className="shrink-0 text-[10.5px] tabular-nums text-zinc-500">
-            {t('sidebar.seatsAndPhase', { count: session.members.length, phase: phase.label })}
+            {t(group ? 'sidebar.group.membersAndPhase' : 'sidebar.seatsAndPhase', { count: session.members.length, phase: phase.label })}
           </span>
         </div>
       </div>
@@ -231,9 +250,9 @@ export const Sidebar: React.FC = () => {
         }`}
       >
         <SquarePen className="w-4 h-4 text-zinc-900" />
-        <span>{t('sidebar.newSession')}</span>
+        <span>{t(group ? 'sidebar.group.new' : 'sidebar.newSession')}</span>
       </button>
-      <button
+      {!group && <button
         type="button"
         onClick={() => openWorkflowEditor()}
         aria-current={activeView === 'workflow-editor' ? 'page' : undefined}
@@ -245,18 +264,18 @@ export const Sidebar: React.FC = () => {
       >
         <Workflow className="w-4 h-4 text-zinc-900" />
         <span>{t('sidebar.workflowEditor')}</span>
-      </button>
+      </button>}
 
       {/* Sessions */}
       <div className="flex-1 overflow-y-auto pt-5 space-y-1">
         <div className="px-3 pb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-500">
-          <span>{t('sidebar.recent')}</span>
+          <span>{t(group ? 'sidebar.group.recent' : 'sidebar.recent')}</span>
           <span className="kbd-meta text-[10.5px] text-zinc-500">{sessions.length}</span>
         </div>
 
         {sessions.length === 0 ? (
           <div className="px-3 py-3 text-xs text-zinc-500 leading-relaxed">
-            {t('sidebar.empty')}
+            {t(group ? 'sidebar.group.empty' : 'sidebar.empty')}
           </div>
         ) : (
           <div className="space-y-1">{sessions.map(renderSessionItem)}</div>
@@ -340,9 +359,10 @@ export const Sidebar: React.FC = () => {
           dialog={{
             title: t('sidebar.deleteConfirmTitle', { title: pendingDelete.title }),
             description: `${
-              PHASE_VISUAL[pendingDelete.phase].active ? t('sidebar.deleteActiveWarning') : ''
-            }${t('sidebar.deleteConfirmBody')}`,
-            confirmLabel: t('sidebar.deleteSession'),
+              PHASE_VISUAL[pendingDelete.phase].active
+                ? t(group ? 'sidebar.group.deleteActiveWarning' : 'sidebar.deleteActiveWarning') : ''
+            }${t(group ? 'sidebar.group.deleteConfirmBody' : 'sidebar.deleteConfirmBody')}`,
+            confirmLabel: t(group ? 'sidebar.group.delete' : 'sidebar.deleteSession'),
             destructive: true,
             onConfirm: () => {
               const sessionId = pendingDelete.id;

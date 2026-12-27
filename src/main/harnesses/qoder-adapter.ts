@@ -10,6 +10,7 @@ import { asRecord, existingExecutable, findOnPath, runHarnessCommand, type Harne
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { runOneShotTurn, scriptBehindShim, sessionIdOf } from './oneshot-turn';
 import { applyStreamJsonEvent, newStreamJsonAccumulator, parseStreamJsonLine } from './stream-json-session';
+import { Reopened } from './reopened';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 /**
@@ -131,6 +132,7 @@ function withLoginHint(message: string, edition: QoderEdition): string {
 export class QoderSession implements HarnessAgentSession {
   readonly harnessId: QoderEdition['id'];
   private sessionId?: string;
+  private readonly reopened: Reopened;
   private stop?: () => Promise<void>;
   private disposed = false;
 
@@ -141,6 +143,12 @@ export class QoderSession implements HarnessAgentSession {
     private readonly edition: QoderEdition = QODER_EDITIONS.qoder,
   ) {
     this.harnessId = edition.id;
+    this.sessionId = config.resumeId;
+    this.reopened = new Reopened(config.resumeId, () => { this.sessionId = undefined; });
+  }
+
+  get resumeId() {
+    return this.sessionId;
   }
 
   get modelId() {
@@ -169,7 +177,11 @@ export class QoderSession implements HarnessAgentSession {
     return args;
   }
 
-  async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal, attachments: ChatAttachment[] = []): Promise<TurnResult> {
+  sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal, attachments: ChatAttachment[] = []): Promise<TurnResult> {
+    return this.reopened.send(prompt, callbacks, signal, (text, watched) => this.runTurn(text, watched, signal, attachments));
+  }
+
+  private async runTurn(prompt: string, callbacks: TurnCallbacks, signal?: AbortSignal, attachments: ChatAttachment[] = []): Promise<TurnResult> {
     if (this.disposed) throw new Error(`${this.edition.name} session closed`);
     const turn = newStreamJsonAccumulator();
     let done = false;

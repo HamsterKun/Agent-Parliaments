@@ -108,6 +108,12 @@ describe('DeepSeek Harness (dsh) adapter', () => {
     writeFileSync(path.join(dshHome, 'profiles', profile, file), content, 'utf8');
   };
 
+  it('carries on in an earlier session', async () => {
+    const handle = await adapter.createSession({ ...seat, modelId: 'deepseek-flash', cwd: dshHome, resumeId: 'session-old' });
+    expect(handle.resumeId).toBe('session-old');
+    await expect(handle.sendTurn('hello')).resolves.toMatchObject({ text: 'RESUMED[session-old]: hello' });
+  });
+
   it('runs a seat saved with the old DeepSeek Pro id under the id the API accepts', async () => {
     const patches: string[] = [];
     const launch = vi.mocked(spawnHarness).getMockImplementation()!;

@@ -476,6 +476,8 @@ class CodexSession implements HarnessAgentSession {
     private readonly config: HarnessSessionConfig, private readonly onDispose: () => void,
     /** A continued thread: its first usage report also counts the turns of earlier runs */
     private resumed = false,
+    /** Begun because the earlier thread is gone */
+    private lost = false,
   ) {
     rpc.onNotification = (method, params) => this.onNotification(method, params);
     rpc.onFailure = error => this.active?.finish(error);
@@ -512,10 +514,16 @@ class CodexSession implements HarnessAgentSession {
     }
 
     const delta = firstString(params.delta);
+    // Codex says what it is about to do in messages of their own; each one starts a new paragraph
+    const say = (text: string, startsMessage: boolean) => {
+      const piece = startsMessage && active.result.text ? `\n\n${text}` : text;
+      active.result.text += piece;
+      active.callbacks.onDelta?.(piece);
+    };
     if (method === 'item/agentMessage/delta' && delta) {
+      const startsMessage = !active.streamedItems.has(params.itemId);
       active.streamedItems.add(params.itemId);
-      active.result.text += delta;
-      active.callbacks.onDelta?.(delta);
+      say(delta, startsMessage);
     } else if (method === 'item/reasoning/summaryTextDelta' && delta) {
       active.result.thinking += delta;
       active.callbacks.onThinking?.(delta);
@@ -532,8 +540,7 @@ class CodexSession implements HarnessAgentSession {
       }
       if (method === 'item/completed' && itemType === 'agentMessage' && typeof item.text === 'string'
           && !active.streamedItems.has(item.id) && !active.streamedItems.has(undefined)) {
-        active.result.text += item.text;
-        active.callbacks.onDelta?.(item.text);
+        say(item.text, true);
       }
     } else if (method === 'turn/completed') {
       if (turn.status === 'interrupted') active.result.aborted = true;
@@ -553,8 +560,10 @@ class CodexSession implements HarnessAgentSession {
     const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
     if (signal?.aborted) return { ...result, aborted: true };
 
+    const text = this.lost ? callbacks.restartPrompt ?? prompt : prompt;
+    this.lost = false;
     const inputItems: Array<Record<string, unknown>> = [
-      { type: 'text', text: prompt, text_elements: [] },
+      { type: 'text', text, text_elements: [] },
       ...attachments
         .filter(att => att.kind === 'image' && Boolean(att.path) && existingExecutable(att.path))
         .map(att => ({ type: 'localImage', path: att.path })),
@@ -746,7 +755,7 @@ export class CodexAdapter implements HarnessAdapter {
       const response = asRecord(await rpc.request('thread/start', settings));
       const threadId = firstString(asRecord(response.thread).id);
       if (!threadId) throw new Error('Codex thread/start returned no thread ID');
-      return new CodexSession(rpc, threadId, config, () => this.connections.delete(rpc));
+      return new CodexSession(rpc, threadId, config, () => this.connections.delete(rpc), false, Boolean(config.resumeId));
     } catch (error) {
       await this.closeConnection(rpc);
       throw error;

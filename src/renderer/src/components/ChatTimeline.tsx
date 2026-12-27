@@ -91,6 +91,8 @@ export const ChatTimeline: React.FC<{
 
   const title = (segment: TimelineSegment) => segment.kind === 'user'
     ? t('timeline.user')
+    : segment.phase === 'group_chat' && segment.senders[0]
+      ? segment.senders[0]
     : segment.kind === 'direct'
       ? t('timeline.direct', { name: segment.senders[0] ?? '' })
       : segment.label ?? PHASE_VISUAL[segment.phase].label;
@@ -145,7 +147,7 @@ export const ChatTimeline: React.FC<{
             <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-zinc-900">{title(shown)}</span>
             {shown.kind === 'stage' && shown.round > 0 && <span className="kbd-meta shrink-0 text-[10.5px] text-zinc-400">R{shown.round}</span>}
           </div>
-          {shown.kind !== 'user' && shown.senders.length > 0 && (
+          {shown.kind !== 'user' && shown.phase !== 'group_chat' && shown.senders.length > 0 && (
             <div className="mt-0.5 truncate pl-3 text-[11px] text-zinc-500">{shown.senders.join(' · ')}</div>
           )}
           {shown.preview && (

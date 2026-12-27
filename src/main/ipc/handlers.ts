@@ -159,6 +159,8 @@ export function registerIpcHandlers(
     });
     if (result.response !== 1) return false;
     requireIdle();
+    // Quiet group chats keep their CLIs open, which would hold the files being removed or replaced
+    await orchestrator.releaseIdleGroups();
     try {
       await installer.uninstall(id);
     } finally {
@@ -171,6 +173,7 @@ export function registerIpcHandlers(
   handle(IPC_CHANNELS.HARNESS_APPLY_EXTENSIONS, async (_event, id: HarnessId, selection: EngineExtensionSelection) => {
     installer.assertAvailable();
     if (orchestrator.listSessions().some(isSessionRunning)) throw new Error(t('storage.engineBusy'));
+    await orchestrator.releaseIdleGroups();
     try {
       await registry.getAdapter(id).applyExtensions?.(selection);
     } finally {
@@ -180,6 +183,7 @@ export function registerIpcHandlers(
 
   handle(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS, () => installer.options());
   handle(IPC_CHANNELS.HARNESS_INSTALL, async (event, id: InstallableHarnessId) => {
+    await orchestrator.releaseIdleGroups();
     await installer.install(id, progress => {
       if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.HARNESS_INSTALL_PROGRESS, progress);
     });

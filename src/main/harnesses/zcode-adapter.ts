@@ -10,6 +10,7 @@ import { checkCredentialTurn, withoutMemoryPlugins } from './auth-check';
 import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distributions';
 import { runOneShotTurn, scriptBehindShim, sessionIdOf } from './oneshot-turn';
+import { Reopened } from './reopened';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 /**
@@ -209,6 +210,7 @@ function withLoginHint(message: string): string {
 export class ZCodeSession implements HarnessAgentSession {
   readonly harnessId = 'zcode' as const;
   private sessionId?: string;
+  private readonly reopened: Reopened;
   private stop?: () => Promise<void>;
   private disposed = false;
   private providerConfig?: string;
@@ -218,7 +220,14 @@ export class ZCodeSession implements HarnessAgentSession {
     private readonly command: HarnessCommand,
     private readonly config: HarnessSessionConfig,
     private readonly onDispose: () => void,
-  ) {}
+  ) {
+    this.sessionId = config.resumeId;
+    this.reopened = new Reopened(config.resumeId, () => { this.sessionId = undefined; });
+  }
+
+  get resumeId() {
+    return this.sessionId;
+  }
 
   get modelId() {
     return this.config.modelId;
@@ -250,7 +259,11 @@ export class ZCodeSession implements HarnessAgentSession {
     return { args, promptFile };
   }
 
-  async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal, attachments: ChatAttachment[] = []): Promise<TurnResult> {
+  sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal, attachments: ChatAttachment[] = []): Promise<TurnResult> {
+    return this.reopened.send(prompt, callbacks, signal, (text, watched) => this.runTurn(text, watched, signal, attachments));
+  }
+
+  private async runTurn(prompt: string, callbacks: TurnCallbacks, signal?: AbortSignal, attachments: ChatAttachment[] = []): Promise<TurnResult> {
     if (this.disposed) throw new Error('ZCode session closed');
     const result: TurnResult = { text: '', thinking: '', toolEvents: [] };
     let final: string | undefined;

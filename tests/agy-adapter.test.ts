@@ -28,8 +28,13 @@ rl.on('line', (line) => {
     emit({ event: 'text_delta', text: 'Pending' });
     return;
   }
+  const asked = process.argv.includes('--conversation') ? process.argv[process.argv.indexOf('--conversation') + 1] : undefined;
+  if (asked === 'gone') {
+    emit({event:'result', result:{conversation_id:'gone', status:'ERROR', response:'', error:'conversation "gone" not found'}});
+    process.exit(1);
+  }
   ++turns;
-  emit({event:'step_update', step_update:{step_type:'user_input'}});
+  emit({event:'step_update', step_update:{conversation_id: asked ?? 'agy-1', step_type:'user_input'}});
   emit({event:'step_update', step_update:{step_type:'agent_thought', text_delta:'Reviewing. '}});
   emit({event:'step_update', step_update:{step_type:'tool', tool_name:'read_file', state:'DONE'}});
   const answer = turns + ': ' + content;
@@ -161,6 +166,27 @@ describe('Antigravity adapter', () => {
     ], process.cwd());
     await handle.dispose();
     await expect(handle.sendTurn('closed')).rejects.toThrow('session closed');
+  });
+
+  it('reopens its conversation by id, and begins a new one when Antigravity no longer has it', async () => {
+    vi.mocked(spawnHarness).mockImplementation((_command, args, cwd) => spawn(process.execPath, ['-e', childScript, '--', ...args], {
+      cwd, stdio: 'pipe', detached: process.platform !== 'win32', windowsHide: true,
+    }));
+    const open = (resumeId?: string) => adapter.createSession({
+      sessionKey: 's', memberId: 'm', memberName: 'Antigravity', modelId: 'gemini-4-neon', effort: 'high',
+      cwd: process.cwd(), sandbox: 'read-only', systemInstructions: '', resumeId,
+    });
+    const first = await open();
+    await first.sendTurn('one');
+    expect(first.resumeId).toBe('agy-1');
+    await first.dispose();
+    const again = await open('agy-1');
+    await again.sendTurn('two', { restartPrompt: 'never sent' });
+    expect(vi.mocked(spawnHarness).mock.calls.at(-1)![1].slice(-2)).toEqual(['--conversation', 'agy-1']);
+    const lost = await open('gone');
+    await expect(lost.sendTurn('only what is new', { restartPrompt: 'everything' })).resolves.toMatchObject({ text: '1: everything' });
+    expect(vi.mocked(spawnHarness).mock.calls.at(-1)![1]).not.toContain('--conversation');
+    expect(lost.resumeId).toBe('agy-1');
   });
 
   it('stops an active process, waits for cleanup, and reports stderr on an unexpected exit', async () => {

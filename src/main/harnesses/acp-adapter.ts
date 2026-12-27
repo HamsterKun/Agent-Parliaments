@@ -272,7 +272,9 @@ export class AcpSession implements HarnessAgentSession {
     this.active = active;
     try {
       const needsInstructions = !this.connection;
+      const earlier = this.sessionId;
       const connection = this.connection ?? await this.connect(turn);
+      if (earlier && this.sessionId !== earlier) prompt = callbacks.restartPrompt ?? prompt;
       const supportsImages = asRecord(this.capabilities.promptCapabilities).image === true;
       const blocks: RecordValue[] = [{
         type: 'text',

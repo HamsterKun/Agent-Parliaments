@@ -36,7 +36,19 @@ function localizeWorkflows(workflows: WorkflowPreset[]): WorkflowPreset[] {
   return [...builtInWorkflowPresets(), ...workflows.filter(workflow => !workflow.isBuiltIn)];
 }
 
+/** The app's two halves, each with its own home page and list of sessions */
+export type AppMode = 'parliament' | 'group';
+const MODE_KEY = 'ap.mode';
+
+export const modeOf = (session: Pick<ParliamentSession, 'kind'>): AppMode => session.kind === 'group' ? 'group' : 'parliament';
+
+function rememberMode(mode: AppMode): AppMode {
+  localStorage.setItem(MODE_KEY, mode);
+  return mode;
+}
+
 interface ParliamentUIState {
+  mode: AppMode;
   locale: string;
   locales: LocaleMeta[];
   harnesses: HarnessStatus[];
@@ -52,6 +64,7 @@ interface ParliamentUIState {
   authIssues: HarnessAuthIssue[] | null;
 
   initI18n: () => Promise<void>;
+  setMode: (mode: AppMode) => void;
   setLocale: (locale: string) => void;
   subscribeStream: () => () => void;
   loadInitialData: () => Promise<void>;
@@ -138,6 +151,7 @@ function launchErrorState(error: unknown): Pick<ParliamentUIState, 'authIssues' 
 }
 
 export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
+  mode: localStorage.getItem(MODE_KEY) === 'group' ? 'group' : 'parliament',
   // Set before the first render (see main.tsx), so the UI never flashes in another language
   locale: DEFAULT_UI_LOCALE,
   locales: availableLocales(),
@@ -167,6 +181,11 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     const locale = applyLocale(requested);
     if (!saved) persistLocale(locale);
     set(state => ({ locale, locales: availableLocales(), workflows: localizeWorkflows(state.workflows) }));
+  },
+
+  setMode: (mode) => {
+    if (mode === get().mode) return;
+    set({ mode: rememberMode(mode), activeView: 'home', activeSessionId: null, errorBanner: null });
   },
 
   setLocale: (requested) => {
@@ -266,8 +285,10 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
-    set({ activeView: 'session', activeSessionId: sessionId, errorBanner: null });
     const previous = get().sessions.find(session => session.id === sessionId);
+    // The tray opens sessions of either half
+    const mode = previous ? rememberMode(modeOf(previous)) : get().mode;
+    set({ activeView: 'session', activeSessionId: sessionId, mode, errorBanner: null });
     try {
       const latest = await window.parliaments.getSession(sessionId);
       if (latest) set(state => applySessionReply(state, previous, latest));
@@ -430,12 +451,13 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
       await window.parliaments.deleteSession(sessionId);
       set((state) => {
         const remaining = state.sessions.filter((s) => s.id !== sessionId);
+        const next = remaining.find((s) => modeOf(s) === state.mode);
         return {
           sessions: remaining,
-          activeView: state.activeView === 'session' && state.activeSessionId === sessionId && !remaining.length
+          activeView: state.activeView === 'session' && state.activeSessionId === sessionId && !next
             ? 'home' : state.activeView,
           activeSessionId:
-            state.activeSessionId === sessionId ? (remaining[0]?.id ?? null) : state.activeSessionId,
+            state.activeSessionId === sessionId ? (next?.id ?? null) : state.activeSessionId,
         };
       });
     } catch (err) {

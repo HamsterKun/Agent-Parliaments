@@ -246,6 +246,8 @@ export class StreamJsonSession implements HarnessAgentSession {
   /** The running CLI was asked to continue a conversation and has not confirmed it yet */
   private resuming = false;
   private pendingPayload?: string;
+  /** The turn's prompt for a conversation that has to be begun again */
+  private restartPayload?: string;
 
   constructor(
     readonly harnessId: HarnessId,
@@ -305,7 +307,7 @@ export class StreamJsonSession implements HarnessAgentSession {
       if (this.child !== child) return;
       if (this.resuming && this.active && this.pendingPayload !== undefined) {
         // The earlier conversation is gone (cleared, or kept by another machine): carry on in a new one
-        const payload = this.pendingPayload;
+        const payload = this.restartPayload ?? this.pendingPayload;
         this.sessionId = undefined;
         this.child = undefined;
         void killHarnessTree(child).finally(() => child.stdin.destroy());
@@ -406,6 +408,8 @@ export class StreamJsonSession implements HarnessAgentSession {
 
       signal?.addEventListener('abort', abort, { once: true });
       this.pendingPayload = `${JSON.stringify(payload)}\n`;
+      this.restartPayload = callbacks.restartPrompt === undefined ? undefined
+        : `${JSON.stringify(buildUserPayload(callbacks.restartPrompt, attachments))}\n`;
       child.stdin.write(this.pendingPayload);
     });
   }

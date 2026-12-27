@@ -34,7 +34,7 @@ export function collectSessionAttachments(session: ParliamentSession): ChatAttac
   return [...seen.values()];
 }
 
-function formatAttachmentsSection(attachments: ChatAttachment[]): string {
+export function formatAttachmentsSection(attachments: ChatAttachment[]): string {
   if (!attachments.length) return '';
   const blocks = attachments.map((att, index) => {
     const sizeKb = Math.max(1, Math.round(att.size / 1024));
@@ -133,7 +133,36 @@ function codeSeatInstructions(member: MemberConfig): string {
   ].join(' ');
 }
 
+/**
+ * A group chat member's standing instructions. The member list is not here but in every prompt: it changes as people
+ * come and go, and a change here would start each member's conversation over.
+ */
+function groupInstructions(member: MemberConfig): string {
+  return [
+    `You are ${member.displayName}, a member of a group chat in which a user works with several AI agents.`,
+    `Your position in the group: ${member.role}`,
+    member.customInstructions ? `Your duties:\n${member.customInstructions}` : '',
+    [
+      'How the group works:',
+      '- Each time it is your turn you get the messages posted since you last spoke and the current member list. Only you are writing: post one message, as yourself, and never write lines for others.',
+      '- Write as a colleague in a chat: say what matters and skip greetings, recaps and restating what others said. Go long only when the work itself is long.',
+      '- To ask or hand something to another member, write @Name exactly as in the member list. Everyone you @ gets a turn after you, and sees your message. Say what you need from them.',
+      '- Every turn costs the user time and tokens. @ a member only when their work, decision or answer is needed next, and one at a time unless they can work independently. Never @ someone just to thank, agree or inform; to mention someone without calling them, write the name without the @.',
+      '- When nobody is needed, @ nobody: the chat goes back to the user. Do that when the work is done, or when you need the user\'s decision; then ask your question plainly.',
+      '- Do the part that belongs to your position. When something is clearly another member\'s job, pass it to them instead of doing it yourself. If nobody in the group fits, do it yourself.',
+      '- Pass work straight on. When it is clear who comes next, tell the member you call whom to @ afterwards, and when you are done @ that member yourself instead of going back to whoever called you. Go back to them only when they need your result to go on.',
+    ].join('\n'),
+    member.harnessId === 'custom-api'
+      ? 'You only have the chat: no files, commands or other tools. The group shares a folder that other members work in; when you need to see something in it, or something in it has to change, ask one of them, and never claim to have read or changed a file yourself.'
+      : canEditWorkspace(member)
+      ? 'The group shares one folder, your working directory. You may edit files and run commands in it. Put documents and code into files there rather than pasting them into the chat, and say which files you changed. Others edit there too, so read a file again before changing it. Do not commit, push, switch branches or rewrite git history unless the user asks: the app records the changes itself.'
+      : 'The group shares one folder, your working directory. You can read it but not change it. When files have to change, give your suggestions in the chat, or @ a member who can edit files.',
+    "Use the user's language.",
+  ].filter(Boolean).join('\n');
+}
+
 export function systemInstructions(member: MemberConfig, kind: SessionKind = 'discussion'): string {
+  if (kind === 'group') return groupInstructions(member);
   const code = kind === 'code';
   return [
     `You are ${member.displayName}, ${member.isModerator ? 'the moderator' : 'a voting member'} of the Agent Parliament.`,

@@ -9,6 +9,7 @@ import {
 import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAuthStatus } from '../../shared/harness-install';
 import { AUTH_TIMEOUT_MS, LOGIN_REQUIRED } from './auth-check';
+import { Reopened } from './reopened';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 import { t } from '../../shared/i18n';
@@ -216,13 +217,24 @@ class AgySession implements HarnessAgentSession {
   private disposed = false;
   private active?: AgyTurn;
   private stderr = '';
+  /** Antigravity's own id for the conversation: a later process carries on in it */
+  private conversationId?: string;
+  private readonly reopened: Reopened;
 
   constructor(
     private readonly file: string,
     private readonly config: HarnessSessionConfig,
     private readonly launchModelId: string,
     private readonly onDispose: () => void,
-  ) {}
+  ) {
+    this.conversationId = config.resumeId;
+    this.reopened = new Reopened(config.resumeId, () => {
+      this.conversationId = undefined;
+      void this.closeChild();
+    });
+  }
+
+  get resumeId() { return this.conversationId; }
 
   get modelId() { return this.config.modelId; }
   get effort() { return this.config.effort; }
@@ -230,6 +242,7 @@ class AgySession implements HarnessAgentSession {
   private launch(): NonNullable<AgySession['child']> {
     const child = spawnHarness({ file: this.file, args: [] }, [
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', this.launchModelId, '--effort', this.effort,
+      ...(this.conversationId ? ['--conversation', this.conversationId] : []),
     ], this.config.cwd);
     this.child = child;
     this.stderr = '';
@@ -246,7 +259,9 @@ class AgySession implements HarnessAgentSession {
     child.stdout.on('error', fail);
     child.on('close', (code, signal) => fail(this.diagnostic(`Antigravity exited (${signal ?? code})`)));
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
-      if (this.child !== child || !this.active) return;
+      if (this.child !== child) return;
+      this.conversationId = /"conversation_id"\s*:\s*"([^"\\]+)"/.exec(line)?.[1] ?? this.conversationId;
+      if (!this.active) return;
       const event = parseAgyStreamLine(line);
       if (event) this.onEvent(this.active, event);
     });
@@ -286,7 +301,11 @@ class AgySession implements HarnessAgentSession {
     }
   }
 
-  async sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+  sendTurn(prompt: string, callbacks: TurnCallbacks = {}, signal?: AbortSignal): Promise<TurnResult> {
+    return this.reopened.send(prompt, callbacks, signal, (text, watched) => this.runTurn(text, watched, signal));
+  }
+
+  private async runTurn(prompt: string, callbacks: TurnCallbacks, signal?: AbortSignal): Promise<TurnResult> {
     await this.cleanup;
     if (this.disposed) throw new Error('Antigravity session closed');
     if (this.active) throw new Error('An Antigravity turn is already active');

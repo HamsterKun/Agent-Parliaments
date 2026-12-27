@@ -49,6 +49,7 @@ import { Quotable, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
 import { CodeChangesView } from './CodeChangesView';
 import { CODE_SEATS, canEditWorkspace, codePartOf, isDefaultCodeRole, nextCodeSeat } from '@shared/code-seats';
+import { GROUP_POSITIONS, isGroup, startingPosition, uniqueName } from '@shared/group';
 import { SelectMenu } from './SelectMenu';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 import { memberUsage, usageTooltip } from './RunStats';
@@ -139,13 +140,14 @@ const MemberTextInput: React.FC<MemberTextInputProps> = ({
   );
 };
 
-function RolePromptInput({ value, fallbackValue, onCommit }: MemberTextInputProps) {
+function RolePromptInput({ value, fallbackValue, placeholder, label, onCommit }: MemberTextInputProps & { label?: string }) {
   const [draft, setDraft] = useState(value || fallbackValue);
   useEffect(() => setDraft(value || fallbackValue), [value, fallbackValue]);
 
   return (
     <textarea
-      aria-label={t('artifact.member.role')}
+      aria-label={label ?? t('artifact.member.role')}
+      placeholder={placeholder}
       value={draft}
       rows={2}
       onChange={event => setDraft(event.target.value)}
@@ -154,7 +156,7 @@ function RolePromptInput({ value, fallbackValue, onCommit }: MemberTextInputProp
         setDraft(next);
         if (next !== value) onCommit(next);
       }}
-      className="block w-full resize-y rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
+      className="block w-full resize-y rounded-lg bg-white border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400"
     />
   );
 }
@@ -462,7 +464,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
   const [tab, setTab] = useState<'members' | 'deliverable' | 'changes'>('members');
   const isCode = session.kind === 'code';
+  const group = isGroup(session);
   // Three tabs do not fit a narrow panel: the ones not shown keep only their icon (and count)
+  // (a group's documents are files, so it has no deliverable tab)
   const compactLabel = (active: boolean) => (isCode && !active ? '@max-[26rem]/tabs:hidden' : '');
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
   // Removing a seat drops its model / role / API settings, so it asks first
@@ -496,8 +500,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     'consensus_gate',
     'finalizing',
     'direct_reply',
+    'group_chat',
   ].includes(session.phase);
-  const canEditMembers = !isRunning;
+  // A group takes changes at any time; only a member who is speaking has to finish first
+  const canEditMembers = group || !isRunning;
 
   const readyHarnesses = useMemo(
     () => harnesses.filter((h) => h.availability === 'ready'),
@@ -562,9 +568,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
       const isModerator = current.members.length === 0;
       // A code team fills its parts in order: architect, developer, then reviewers
       const part = isCode ? nextCodeSeat(current.members) : undefined;
-      const seat = part && CODE_SEATS[part];
+      const seat = group ? startingPosition(current.members.length) : part && CODE_SEATS[part];
       return { members: [...current.members, {
-        displayName: picked.shortName,
+        displayName: group ? uniqueName(picked.shortName, current.members.map(m => m.displayName)) : picked.shortName,
         harnessId: picked.id,
         modelId: def.modelId,
         effort: def.effort,
@@ -588,6 +594,22 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     if (!first || !second) return;
     const m1 = defaultModelFor(first);
     const m2 = defaultModelFor(second);
+    if (group) {
+      // Someone to take messages, someone to do the work and someone to check it, on different engines where there are enough
+      const pool = readyClis.length ? readyClis : [first];
+      const team: NonNullable<UpdateParliamentInput['members']> = [];
+      for (let index = 0; index < 3; index++) {
+        const harness = pool[index % pool.length];
+        const model = defaultModelFor(harness);
+        const position = startingPosition(index);
+        team.push({
+          displayName: uniqueName(harness.shortName, team.map(m => m.displayName)), harnessId: harness.id, modelId: model.modelId,
+          effort: model.effort, role: t(position.role), isModerator: index === 0, sandbox: position.sandbox, apiConfig: model.apiConfig,
+        });
+      }
+      await updateMembers(() => ({ members: team }));
+      return;
+    }
     if (isCode) {
       // Architect, developer and reviewer, on different engines where there are enough of them
       const pool = readyClis.length ? readyClis : [first];
@@ -692,7 +714,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
           <button
             type="button"
             onClick={() => setTab('members')}
-            title={t('artifact.seats')}
+            title={t(group ? 'artifact.group.members' : 'artifact.seats')}
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
               tab === 'members'
                 ? 'segmented-active'
@@ -700,10 +722,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span className={compactLabel(tab === 'members')}>{t('artifact.seats')}</span>
+            <span className={compactLabel(tab === 'members')}>{t(group ? 'artifact.group.members' : 'artifact.seats')}</span>
             <span className="kbd-meta text-[10.5px] text-zinc-500">{session.members.length}</span>
           </button>
-          <button
+          {!group && <button
             type="button"
             onClick={() => setTab('deliverable')}
             title={t('artifact.deliverable')}
@@ -720,12 +742,12 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 v{activeDeliverable.version}
               </span>
             )}
-          </button>
-          {isCode && (
+          </button>}
+          {(isCode || group) && (
             <button
               type="button"
               onClick={() => setTab('changes')}
-              title={t('code.tab')}
+              title={t(group ? 'artifact.group.changes' : 'code.tab')}
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[9px] text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
                 tab === 'changes'
                   ? 'segmented-active'
@@ -733,7 +755,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
               }`}
             >
               <GitCompareArrows className="w-3.5 h-3.5" />
-              <span className={compactLabel(tab === 'changes')}>{t('code.tab')}</span>
+              <span className={compactLabel(tab === 'changes')}>{t(group ? 'artifact.group.changes' : 'code.tab')}</span>
             </button>
           )}
         </div>
@@ -743,7 +765,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             type="button"
             onClick={() => void handleAddMember()}
             disabled={!canEditMembers}
-            title={canEditMembers ? t('artifact.addMember') : t('artifact.addLocked')}
+            title={group ? t('artifact.group.addMember') : canEditMembers ? t('artifact.addMember') : t('artifact.addLocked')}
             className="btn-primary inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg cursor-pointer disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -824,9 +846,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 <HarnessLogo harnessId="codex" size="md" className="ring-2 ring-white" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-zinc-900">{t('artifact.invite.title')}</p>
+                <p className="text-sm font-semibold text-zinc-900">{t(group ? 'artifact.group.invite.title' : 'artifact.invite.title')}</p>
                 <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
-                  {t('artifact.invite.body')}
+                  {t(group ? 'artifact.group.invite.body' : 'artifact.invite.body')}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-1">
@@ -836,7 +858,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                   className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  {t(isCode ? 'artifact.invite.seedCodeTeam' : 'artifact.invite.seedPair')}
+                  {t(group ? 'artifact.group.invite.seedTeam' : isCode ? 'artifact.invite.seedCodeTeam' : 'artifact.invite.seedPair')}
                 </button>
                 <button
                   type="button"
@@ -863,6 +885,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                   : ['low', 'medium', 'high'];
                 const expanded = expandedMemberId === member.id && canEditMembers;
                 const liveState = streamingByMember.get(member.id);
+                const speakingLocked = group && Boolean(liveState);
                 const vote = session.votes[member.id];
                 const isCustomApi = member.harnessId === 'custom-api';
                 const customApiIncomplete =
@@ -902,7 +925,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           {member.isModerator && (
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-amber-50/90 text-amber-700 border border-amber-200/75 shrink-0">
                               <Crown className="w-2.5 h-2.5" />
-                              {t('chat.moderator')}
+                              {t(group ? 'chat.group.lead' : 'chat.moderator')}
                             </span>
                           )}
                           {part && !isDefaultCodeRole(member.role) && (
@@ -970,7 +993,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           <button
                             type="button"
                             onClick={() => void handleSetModerator(member.id)}
-                            title={t('artifact.member.makeModerator')}
+                            title={t(group ? 'artifact.group.makeLead' : 'artifact.member.makeModerator')}
                             className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-600 hover:bg-amber-50/80 transition-colors cursor-pointer"
                           >
                             <Crown className="w-3.5 h-3.5" />
@@ -980,8 +1003,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                           <button
                             type="button"
                             onClick={() => setExpandedMemberId(expanded ? null : member.id)}
-                            title={t('artifact.member.configure')}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100/90 transition-colors cursor-pointer"
+                            disabled={speakingLocked && !expanded}
+                            title={t(speakingLocked ? 'artifact.group.speakingLocked' : group ? 'artifact.group.configure' : 'artifact.member.configure')}
+                            className="p-1.5 rounded-lg text-zinc-400 enabled:hover:text-zinc-800 enabled:hover:bg-zinc-100/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                           >
                             {expanded ? (
                               <ChevronUp className="w-3.5 h-3.5" />
@@ -1034,7 +1058,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                       <div className="px-3 pb-3 pt-2.5 border-t border-zinc-100 space-y-3 bg-[var(--bg-inspector)] rounded-b-xl">
                         <div>
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
-                            {t('artifact.member.seatName')}
+                            {t(group ? 'artifact.group.name' : 'artifact.member.seatName')}
                           </label>
                           <MemberTextInput
                             key={`${member.id}-name`}
@@ -1046,6 +1070,40 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             }
                           />
                         </div>
+
+                        {group && (
+                          <div>
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                              {t('artifact.group.position')}
+                            </label>
+                            <MemberTextInput
+                              key={`${member.id}-position`}
+                              value={member.role}
+                              fallbackValue={t('group.position.member')}
+                              placeholder={t('group.position.member')}
+                              onCommit={(role) => void handleUpdateMember(member.id, { role })}
+                            />
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {GROUP_POSITIONS.map((position) => {
+                                const role = t(position.role);
+                                const active = member.role === role;
+                                return (
+                                  <button
+                                    key={position.role}
+                                    type="button"
+                                    aria-pressed={active}
+                                    // Keeps an edit in the field above from committing over the choice
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => !active && void handleUpdateMember(member.id, { role, sandbox: position.sandbox })}
+                                    className={`chip rounded-md px-2 py-0.5 text-[10.5px] cursor-pointer ${active ? 'chip-active font-medium' : ''}`}
+                                  >
+                                    {role}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                         <div className={isCustomApi ? 'space-y-2.5' : 'grid grid-cols-2 gap-2'}>
                           <div>
@@ -1065,7 +1123,9 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                                   harnessId: nextId,
                                   displayName:
                                     isDefaultName && nextHarness
-                                      ? nextHarness.shortName
+                                      ? group
+                                        ? uniqueName(nextHarness.shortName, session.members.filter(m => m.id !== member.id).map(m => m.displayName))
+                                        : nextHarness.shortName
                                       : member.displayName,
                                   modelId: def.modelId,
                                   effort: def.effort,
@@ -1185,16 +1245,32 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
 
                         <div>
                           <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
-                            {t('artifact.member.role')}
+                            {t(group ? 'artifact.group.duties' : 'artifact.member.role')}
                           </label>
-                          <RolePromptInput
-                            key={`${member.id}-role`}
-                            value={member.role}
-                            fallbackValue={t(member.isModerator ? 'member.defaultModeratorRole' : 'member.defaultRole')}
-                            onCommit={(role) => void handleUpdateMember(member.id, { role })}
-                          />
+                          {group ? (
+                            <RolePromptInput
+                              key={`${member.id}-duties`}
+                              label={t('artifact.group.duties')}
+                              value={member.customInstructions ?? ''}
+                              fallbackValue=""
+                              placeholder={t('artifact.group.dutiesPlaceholder')}
+                              onCommit={(customInstructions) => void handleUpdateMember(member.id, { customInstructions })}
+                            />
+                          ) : (
+                            <RolePromptInput
+                              key={`${member.id}-role`}
+                              value={member.role}
+                              fallbackValue={t(member.isModerator ? 'member.defaultModeratorRole' : 'member.defaultRole')}
+                              onCommit={(role) => void handleUpdateMember(member.id, { role })}
+                            />
+                          )}
                         </div>
 
+                        {group && !isCustomApi && (
+                          <p className="-mb-1 text-[10.5px] leading-relaxed text-zinc-500">
+                            {t(canWrite ? 'artifact.group.writeHint' : 'artifact.group.readOnlyHint')}
+                          </p>
+                        )}
                         <div className="flex items-center justify-between gap-2 pt-1">
                           {!isCustomApi ? (
                             <div className="segmented inline-flex p-0.5 rounded-lg">
@@ -1229,6 +1305,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                             <button
                               type="button"
                               onClick={() => setPendingRemoval(member)}
+                              disabled={speakingLocked}
+                              title={speakingLocked ? t('artifact.group.speakingLocked') : undefined}
                               className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1252,7 +1330,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             </div>
           )}
 
-          {session.members.length === 1 && (
+          {!group && session.members.length === 1 && (
             <div className="rounded-xl bg-amber-50/85 border border-amber-200/80 px-3 py-2.5 text-[11px] text-amber-800">
               {t('artifact.oneMemberHint')}
             </div>
@@ -1263,7 +1341,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
             </div>
           )}
         </div>
-      ) : tab === 'changes' && isCode ? (
+      ) : tab === 'changes' && (isCode || group) ? (
         <CodeChangesView session={session} running={isRunning} />
       ) : (
         /* Tab 2: Deliverable Document */
@@ -1326,13 +1404,13 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
       {pendingRemoval && (
         <WorkflowConfirmDialog
           dialog={{
-            title: t('artifact.remove.title', { name: pendingRemoval.displayName }),
+            title: t(group ? 'artifact.group.remove.title' : 'artifact.remove.title', { name: pendingRemoval.displayName }),
             description: `${
-              pendingRemoval.isModerator ? t('artifact.remove.moderatorWarning') : ''
+              pendingRemoval.isModerator ? t(group ? 'artifact.group.remove.leadWarning' : 'artifact.remove.moderatorWarning') : ''
             }${
-              pendingRemoval.harnessId === 'custom-api' ? t('artifact.remove.bodyCustomApi') : t('artifact.remove.body')
+              group ? t('artifact.group.remove.body') : pendingRemoval.harnessId === 'custom-api' ? t('artifact.remove.bodyCustomApi') : t('artifact.remove.body')
             }`,
-            confirmLabel: t('artifact.remove.confirm'),
+            confirmLabel: t(group ? 'artifact.group.remove.confirm' : 'artifact.remove.confirm'),
             destructive: true,
             onConfirm: () => {
               const memberId = pendingRemoval.id;
