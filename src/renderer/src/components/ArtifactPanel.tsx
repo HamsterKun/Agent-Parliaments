@@ -50,6 +50,8 @@ import { MarkdownView } from './MarkdownView';
 import { CodeChangesView } from './CodeChangesView';
 import { CODE_SEATS, canEditWorkspace, codePartOf, isDefaultCodeRole, nextCodeSeat } from '@shared/code-seats';
 import { GROUP_POSITIONS, isGroup, startingPosition, uniqueName } from '@shared/group';
+import { QuotaChip, useQuotas } from './Quota';
+import { isDemo } from '../demo/group-demo';
 import { SelectMenu } from './SelectMenu';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
 import { memberUsage, usageTooltip } from './RunStats';
@@ -531,6 +533,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
     return map;
   }, [session.members, finishedCount, session.id]);
 
+  const demo = isDemo(session.id);
+  useQuotas(demo ? [] : session.members.map((m) => ({ id: m.harnessId, ...(m.harnessId === 'custom-api' ? { api: m.apiConfig } : {}) })),
+    `${session.id}:${finishedCount}`, isRunning);
+
   const activeDeliverable =
     selectedVersion !== null
       ? session.deliverableHistory.find((d) => d.version === selectedVersion) ?? session.deliverable
@@ -962,6 +968,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               ) : null}
                             </>
                           )}
+                          {!demo && <QuotaChip member={member} />}
                         </div>
 
                         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">

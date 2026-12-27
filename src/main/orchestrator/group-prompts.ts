@@ -25,12 +25,13 @@ function entry(message: ParliamentMessage, reader: MemberConfig): string {
   return `<message from="${sayer(message, reader).replaceAll('"', "'")}">\n${body}\n</message>`;
 }
 
-function roster(session: ParliamentSession, reader: MemberConfig): string {
+function roster(session: ParliamentSession, reader: MemberConfig, spent?: Set<string>): string {
   return session.members.map(member => {
     const notes = [
       member.harnessId === 'custom-api' ? 'chat only, no file access' : canEditWorkspace(member) ? 'can edit files' : 'read-only',
       ...(member.id === reader.id ? ['you'] : []),
       ...(member.id === session.moderatorId ? ['lead'] : []),
+      ...(spent?.has(member.id) ? ['out of quota: cannot answer for now, do not call'] : []),
     ];
     const duties = member.customInstructions?.trim().replace(/\s+/g, ' ');
     return `- @${member.displayName} — ${member.role} (${notes.join(', ')})${duties ? `. ${duties.length > 200 ? `${duties.slice(0, 200)}…` : duties}` : ''}`;
@@ -62,7 +63,12 @@ export interface GroupPrompt {
  * `changed`: the member carries on in a conversation that began under other settings (another position, model, file
  * access...). Most CLIs only take standing instructions when a conversation begins, so the new ones go in the prompt.
  */
-export function groupPrompt(session: ParliamentSession, member: MemberConfig, call: GroupCall, since?: string, changed = false): GroupPrompt {
+export function groupPrompt(session: ParliamentSession, member: MemberConfig, call: GroupCall, { since, changed, spent }: {
+  since?: string;
+  changed?: boolean;
+  /** Members whose engine has nothing left */
+  spent?: Set<string>;
+} = {}): GroupPrompt {
   const from = since ? session.messages.findIndex(message => message.id === since) : -1;
   const catchingUp = from >= 0;
   const posted = session.messages.slice(from + 1).filter(message => message.senderType !== 'system' && !message.streaming
@@ -88,7 +94,7 @@ export function groupPrompt(session: ParliamentSession, member: MemberConfig, ca
     prompt: [
       changed ? `# Your settings have changed\nFrom now on the following replaces your earlier instructions.\n${systemInstructions(member, 'group')}` : '',
       `# Group\n${session.title}\nShared folder: ${session.workspaceDir}`,
-      `# Members\n${roster(session, member)}`,
+      `# Members\n${roster(session, member, spent)}`,
       [
         catchingUp ? '# New since your last message' : '# The chat so far',
         omitted ? `(${omitted} earlier message(s) left out)` : '',

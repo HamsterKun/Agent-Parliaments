@@ -3,6 +3,7 @@ import { DEFAULT_UI_LOCALE, startupLocale, availableLocales, registerLocalePack,
 import { builtInWorkflowPresets, DEFAULT_WORKFLOW_ID, type HumanGateDecision, type SaveWorkflowInput, type WorkflowPreset } from '@shared/workflow';
 import type {
   ChatAttachment,
+  CustomApiConfig,
   CreateParliamentInput,
   TextReference,
   DispatchPromptInput,
@@ -16,6 +17,8 @@ import { applyLocale, persistLocale, storedLocale } from '../i18n';
 import { applyDeltaBatch, DeltaBatcher } from '@shared/stream-batch';
 import type { HarnessAuthIssue } from '@shared/harness-install';
 import type { SessionLaunchReply } from '@shared/ipc';
+import type { EngineQuota } from '@shared/quota';
+import { castDemo, DEMO_SESSION_ID, demoFor, GroupDemo, isDemo, setDemo } from '../demo/group-demo';
 
 // Module-level singleton guard prevents duplicate IPC listeners under React StrictMode or Vite HMR
 let activeStreamUnsubscribe: (() => void) | null = null;
@@ -47,8 +50,15 @@ function rememberMode(mode: AppMode): AppMode {
   return mode;
 }
 
+/** Engines have one account each; a custom API seat's quota belongs to its key */
+export function quotaKey(id: HarnessId, api?: CustomApiConfig): string {
+  return id === 'custom-api' ? JSON.stringify([id, api?.baseUrl.trim(), api?.apiKey.trim()]) : id;
+}
+
 interface ParliamentUIState {
   mode: AppMode;
+  /** What is left per engine or API key (see `quotaKey`), for those that tell */
+  quotas: Record<string, EngineQuota>;
   locale: string;
   locales: LocaleMeta[];
   harnesses: HarnessStatus[];
@@ -65,6 +75,7 @@ interface ParliamentUIState {
 
   initI18n: () => Promise<void>;
   setMode: (mode: AppMode) => void;
+  loadQuota: (id: HarnessId, api?: CustomApiConfig, fresh?: boolean) => Promise<void>;
   setLocale: (locale: string) => void;
   subscribeStream: () => () => void;
   loadInitialData: () => Promise<void>;
@@ -72,6 +83,9 @@ interface ParliamentUIState {
   applyHarnessStatuses: (statuses: HarnessStatus[]) => void;
   selectSession: (sessionId: string) => Promise<void>;
   openHome: () => void;
+  /** Opens the practice group (see demo/group-demo.ts), from the start */
+  openDemo: () => void;
+  closeDemo: () => void;
   openWorkflowEditor: (presetId?: string) => void;
   loadWorkflows: () => Promise<void>;
   saveWorkflow: (preset: SaveWorkflowInput) => Promise<WorkflowPreset>;
@@ -152,6 +166,7 @@ function launchErrorState(error: unknown): Pick<ParliamentUIState, 'authIssues' 
 
 export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   mode: localStorage.getItem(MODE_KEY) === 'group' ? 'group' : 'parliament',
+  quotas: {},
   // Set before the first render (see main.tsx), so the UI never flashes in another language
   locale: DEFAULT_UI_LOCALE,
   locales: availableLocales(),
@@ -181,6 +196,17 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     const locale = applyLocale(requested);
     if (!saved) persistLocale(locale);
     set(state => ({ locale, locales: availableLocales(), workflows: localizeWorkflows(state.workflows) }));
+  },
+
+  loadQuota: async (id, api, fresh) => {
+    const key = quotaKey(id, api);
+    const quota = await window.parliaments.harnessQuota(id, api, fresh).catch(() => null);
+    set(state => {
+      if (quota) return state.quotas[key]?.checkedAt === quota.checkedAt ? state : { quotas: { ...state.quotas, [key]: quota } };
+      if (!(key in state.quotas)) return state;
+      const { [key]: _gone, ...quotas } = state.quotas;
+      return { quotas };
+    });
   },
 
   setMode: (mode) => {
@@ -289,12 +315,32 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
     // The tray opens sessions of either half
     const mode = previous ? rememberMode(modeOf(previous)) : get().mode;
     set({ activeView: 'session', activeSessionId: sessionId, mode, errorBanner: null });
+    if (isDemo(sessionId)) return;
     try {
       const latest = await window.parliaments.getSession(sessionId);
       if (latest) set(state => applySessionReply(state, previous, latest));
     } catch {
       // keep cached copy
     }
+  },
+
+  openDemo: () => {
+    get().closeDemo();
+    const demo = new GroupDemo(event => get().applyStreamEvent(event), castDemo(get().harnesses));
+    setDemo(demo);
+    set(state => ({
+      sessions: upsertSession(state.sessions, demo.snapshot()), mode: rememberMode('group'),
+      activeView: 'session', activeSessionId: DEMO_SESSION_ID, errorBanner: null,
+    }));
+  },
+
+  closeDemo: () => {
+    demoFor(DEMO_SESSION_ID)?.stop();
+    setDemo(undefined);
+    set(state => ({
+      sessions: state.sessions.filter(session => !isDemo(session.id)),
+      ...(isDemo(state.activeSessionId) ? { activeView: 'home' as const, activeSessionId: null } : {}),
+    }));
   },
 
   openHome: () => {
@@ -360,6 +406,8 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   updateSession: async (sessionId, patch) => {
+    const demo = demoFor(sessionId);
+    if (demo) return demo.update(patch);
     const previous = get().sessions.find(session => session.id === sessionId);
     set({ errorBanner: null });
     try {
@@ -374,6 +422,8 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   dispatchPrompt: async (sessionId, input) => {
+    const demo = demoFor(sessionId);
+    if (demo) return demo.say(input);
     const previous = get().sessions.find(session => session.id === sessionId);
     set({ errorBanner: null });
     try {
@@ -397,6 +447,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   pauseSession: async (sessionId) => {
+    if (isDemo(sessionId)) return void demoFor(sessionId)?.pause();
     const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.pauseSession(sessionId);
@@ -407,6 +458,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   resumeSession: async (sessionId) => {
+    if (isDemo(sessionId)) return void demoFor(sessionId)?.resume();
     const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = launchedSession(await window.parliaments.resumeSession(sessionId));
@@ -417,6 +469,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   stopSession: async (sessionId, reason) => {
+    if (isDemo(sessionId)) return void demoFor(sessionId)?.stop();
     const previous = get().sessions.find(session => session.id === sessionId);
     try {
       const session = await window.parliaments.stopSession(sessionId, reason);
@@ -447,6 +500,7 @@ export const useParliamentStore = create<ParliamentUIState>((set, get) => ({
   },
 
   deleteSession: async (sessionId) => {
+    if (isDemo(sessionId)) return get().closeDemo();
     try {
       await window.parliaments.deleteSession(sessionId);
       set((state) => {

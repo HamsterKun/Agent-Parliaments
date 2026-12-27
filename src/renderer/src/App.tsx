@@ -19,7 +19,9 @@ import { HarnessDrawer } from './components/HarnessDrawer';
 import { DockReward } from './components/DockReward';
 import { ScrambleText } from './components/ScrambleText';
 import { DockStack } from './components/DockStack';
+import { GroupTour } from './components/GroupTour';
 import { ModeSwitch } from './components/ModeSwitch';
+import { useTourStore } from './store/useTourStore';
 import { WorkflowEditor } from './components/workflow/WorkflowEditor';
 import { WorkflowConfirmDialog } from './components/workflow/WorkflowConfirmDialog';
 
@@ -154,6 +156,7 @@ export const App: React.FC = () => {
       <WhatsNewDialog />
       <FeedbackDialog />
       <TooltipLayer />
+      <GroupTour />
       {/* Unified frameless title bar */}
       <div className="relative h-[38px] shrink-0 px-4 pr-[148px] flex items-center justify-between app-drag select-none">
         <ModeSwitch />
@@ -316,7 +319,7 @@ export const App: React.FC = () => {
                       </button>
                     ))}
                   </div>}
-                  <div className="composer-dock hero-composer relative w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
+                  <div data-tour="home-composer" className="composer-dock hero-composer relative w-full rounded-2xl p-1.5 pl-4 flex items-center gap-2">
                     <input
                       ref={titleInputRef}
                       type="text"
@@ -335,6 +338,12 @@ export const App: React.FC = () => {
                     </button>
                     <WinterScene />
                   </div>
+                  {group && (
+                    <button type="button" onClick={() => { useParliamentStore.getState().openDemo(); useTourStore.getState().begin('send'); }}
+                      className="mt-1 rounded-lg px-2.5 py-1 text-[12px] text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline cursor-pointer">
+                      {t('tour.replay')}
+                    </button>
+                  )}
                 </form>
               </div>
             </main>

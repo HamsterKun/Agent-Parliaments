@@ -54,7 +54,7 @@ export function ModeSwitch() {
 
   return (
     <div className="app-no-drag relative -ml-1.5" ref={menu}>
-      <button type="button" ref={trigger} onClick={() => setOpen(value => !value)} aria-expanded={open} aria-haspopup="menu"
+      <button type="button" ref={trigger} data-tour="mode-switch" onClick={() => setOpen(value => !value)} aria-expanded={open} aria-haspopup="menu"
         title={open ? undefined : busyElsewhere ? `${t('mode.menuTitle')} · ${t('mode.busy')}` : t('mode.menuTitle')}
         className={`relative flex items-center gap-2 rounded-lg py-0.5 pl-1.5 pr-2 transition-colors cursor-pointer ${open ? 'bg-black/[0.06]' : 'hover:bg-black/[0.045]'}`}>
         <AppLogo className="w-[22px] h-[22px] shrink-0 drop-shadow-[0_1px_1px_rgba(15,23,42,0.08)]" />
@@ -68,7 +68,7 @@ export function ModeSwitch() {
           {MODES.map(item => {
             const selected = item.mode === mode;
             return (
-              <button key={item.mode} type="button" role="menuitemradio" aria-checked={selected} autoFocus={selected}
+              <button key={item.mode} type="button" data-tour={`mode-${item.mode}`} role="menuitemradio" aria-checked={selected} autoFocus={selected}
                 onClick={() => {
                   setOpen(false);
                   trigger.current?.focus();

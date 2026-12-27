@@ -9,6 +9,8 @@ import { readTokenUsage } from '../../shared/usage';
 import { AcpConnection, AcpError } from './acp-connection';
 import { asRecord, existingExecutable, findOnPath, firstString, runHarnessCommand, type HarnessCommand } from './codex-adapter';
 import { within } from './engine-path';
+import { parseGrokQuota } from './quota';
+import type { EngineQuota } from '../../shared/quota';
 import { ACP_PACKAGES, acpNpmEntry, GROK_PACKAGE, harnessCommandFor, type AcpHarnessId, type ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
@@ -325,8 +327,28 @@ export class AcpAdapter implements HarnessAdapter {
   readonly shortName: string;
   private readonly sessions = new Set<AcpSession>();
 
+  /** Of the ACP engines only Grok reports its account's usage over the protocol */
+  readonly readQuota?: () => Promise<EngineQuota | undefined>;
+
   constructor(readonly id: AcpId, private readonly managed: ManagedHarnessLookup) {
     ({ name: this.name, shortName: this.shortName } = NAMES[id]);
+    if (id === 'grok') this.readQuota = () => this.readBilling();
+  }
+
+  private async readBilling(): Promise<EngineQuota | undefined> {
+    const cli = this.findCli();
+    if (!cli) return undefined;
+    const connection = new AcpConnection(cli.command, ACP_ARGS[this.id], homedir(), message => {
+      if (message.id !== undefined) connection.unsupported(message.id);
+    });
+    try {
+      const signal = AbortSignal.timeout(20_000);
+      await initialize(connection, signal);
+      // ACP marks extension methods with a leading underscore
+      return parseGrokQuota(await connection.request('_x.ai/billing', {}, signal));
+    } finally {
+      await connection.close();
+    }
   }
 
   private findCli() {

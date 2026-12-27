@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileCode2, FlaskConical, GitCompareArrows, LoaderCircle, RefreshCw, RotateCcw } from 'lucide-react';
 import type { CodeChangedFile, CodeChangesResult, CodeCheckResult, ParliamentSession } from '@shared/types';
+import { demoFor } from '../demo/group-demo';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { Quotable, useReferences } from './References';
 import { WorkflowConfirmDialog } from './workflow/WorkflowConfirmDialog';
@@ -77,7 +78,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
     const id = ++request.current;
     setLoading(true);
     try {
-      const next = await window.parliaments.codeChanges(session.id);
+      const next = demoFor(session.id)?.changes() ?? await window.parliaments.codeChanges(session.id);
       if (id === request.current) setResult(next);
     } catch (error) {
       if (id === request.current) setResult({ state: 'unavailable', reason: error instanceof Error ? error.message : String(error) });
@@ -111,7 +112,7 @@ export const CodeChangesView: React.FC<{ session: ParliamentSession; running: bo
   const revert = async () => {
     setConfirming(false);
     try {
-      const { files } = await window.parliaments.revertCodeChanges(session.id);
+      const { files } = demoFor(session.id)?.revert() ?? await window.parliaments.revertCodeChanges(session.id);
       setNotice(t('code.changes.reverted', { count: files }));
       setExpanded(new Set());
     } catch (error) {

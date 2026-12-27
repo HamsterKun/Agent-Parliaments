@@ -11,8 +11,10 @@ import {
   type HumanGateDecision, type WorkflowNode, type WorkflowNodeType, type WorkflowPreset,
 } from '../../shared/workflow';
 import { detectCheckCommand, runCheckCommand, WorkspaceGit } from '../code/workspace-git';
-import { t } from '../../shared/i18n';
+import { getLocale, t } from '../../shared/i18n';
 import { canEditWorkspace } from '../../shared/code-seats';
+import { availableAgainAt } from '../../shared/quota';
+import { quotaProblem } from '../harnesses/quota';
 import { GROUP_RELAY_LIMIT, isGroup, tracksChanges, withUniqueNames } from '../../shared/group';
 import { logger } from '../logger';
 import type { HarnessRegistry } from '../harnesses/registry';
@@ -57,6 +59,8 @@ interface Run {
   direct?: { restore: ParliamentPhase };
   /** Group chat: turns members have passed among themselves since the user last spoke */
   relays?: number;
+  /** Turns in a row each member has failed, for whatever reason */
+  failures: Map<string, number>;
 }
 
 /**
@@ -68,6 +72,8 @@ interface GroupAgents {
   agentConfigs: Run['agentConfigs'];
   /** The last message each open conversation has been given */
   seen: Map<string, string>;
+  /** Members whose engine has nothing left, with the settings it was found under: they are not called until something changes */
+  spent: Map<string, string>;
   idle?: ReturnType<typeof setTimeout>;
 }
 
@@ -75,6 +81,20 @@ interface GroupAgents {
 const GROUP_IDLE_MS = 30 * 60_000;
 /** A member's conversation is given up for a new one once this many turns in a row have failed in it */
 const GROUP_THREAD_FAILURES = 3;
+
+/** A council waits for the user once a member has failed this many turns in a row: calling it again and again helps nobody */
+const MEMBER_FAILURES = 3;
+
+/** How long the notice that a quota is used up waits for the engine to say when it comes back */
+const QUOTA_WAIT_MS = 8_000;
+
+/** "18:20", or with the date when that is not today */
+function clockTime(at: number): string {
+  const today = new Date(at).toDateString() === new Date().toDateString();
+  return new Intl.DateTimeFormat(getLocale(), {
+    ...(today ? {} : { month: 'numeric', day: 'numeric' }), hour: '2-digit', minute: '2-digit',
+  }).format(at);
+}
 
 /** How a turn's prompt is delivered, where it is not the self-contained kind a council uses */
 interface Delivery {
@@ -201,6 +221,8 @@ export class ParliamentOrchestrator {
     private readonly emit: (event: ParliamentStreamEvent) => void,
     private readonly defaultWorkspaceDir = process.cwd(),
     private readonly workflowStore?: WorkflowStore,
+    /** Tells the user, wherever they are, that a session has stopped and waits for them */
+    private readonly notify?: (session: ParliamentSession, text: string) => void,
   ) {
     for (const session of store.listSessions()) {
       if (session.phase === 'group_chat') {
@@ -745,7 +767,7 @@ export class ParliamentOrchestrator {
     // A resumed run keeps its start; a first start or a refinement (which clears it) begins timing here.
     session.runStartedAt ??= Date.now();
     const run: Run = {
-      session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), failures: new Map(), userRevision: 0, work: Promise.resolve(),
       messageOffset: session.messages.length, freshStandard,
     };
     setMaxListeners(0, run.abort.signal);
@@ -772,7 +794,7 @@ export class ParliamentOrchestrator {
   private launchDirect(session: ParliamentSession, member: MemberConfig, content: string, attachments?: ChatAttachment[], references?: TextReference[]): void {
     const restore = session.phase;
     const run: Run = {
-      session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), userRevision: 0, work: Promise.resolve(),
+      session, abort: new AbortController(), agents: new Map(), agentConfigs: new Map(), sentAttachments: new Map(), failures: new Map(), userRevision: 0, work: Promise.resolve(),
       messageOffset: session.messages.length, freshStandard: false, direct: { restore },
     };
     setMaxListeners(0, run.abort.signal);
@@ -848,11 +870,11 @@ export class ParliamentOrchestrator {
 
   private launchGroup(session: ParliamentSession, announce?: () => void): void {
     this.closeInterruptedMessages(session);
-    const open: GroupAgents = this.groups.get(session.id) ?? { agents: new Map(), agentConfigs: new Map(), seen: new Map() };
+    const open: GroupAgents = this.groups.get(session.id) ?? { agents: new Map(), agentConfigs: new Map(), seen: new Map(), spent: new Map() };
     clearTimeout(open.idle);
     this.groups.set(session.id, open);
     const run: Run = {
-      session, abort: new AbortController(), agents: open.agents, agentConfigs: open.agentConfigs, sentAttachments: new Map(),
+      session, abort: new AbortController(), agents: open.agents, agentConfigs: open.agentConfigs, sentAttachments: new Map(), failures: new Map(),
       userRevision: 0, work: Promise.resolve(), messageOffset: session.messages.length, freshStandard: false, relays: 0,
     };
     setMaxListeners(0, run.abort.signal);
@@ -878,6 +900,8 @@ export class ParliamentOrchestrator {
       await this.checkpoint(run);
       const call = session.groupQueue[0];
       if (!call) continue;
+      // The user calling someone whose quota was used up is worth a try: it may be back
+      if (!call.by) open.spent.delete(call.memberId);
       if (call.by && (run.relays ?? 0) >= session.maxRounds) {
         // Set the wait before saying so, so an immediate reply can resume it
         this.pause(run, true);
@@ -896,7 +920,13 @@ export class ParliamentOrchestrator {
       this.sync(session);
       const message = await this.groupTurn(run, open, member, call);
       run.abort.signal.throwIfAborted();
-      if (!message.error) this.queueMentions(session, message);
+      if (!message.error) this.queueMentions(session, open, message);
+      if (message.quota) {
+        open.spent.set(member.id, this.engineKey(session, member));
+        const notice = await this.quotaNotice(run, message, 'session.quota.group');
+        this.addMessage(session, 'system', notice, { attention: true });
+        this.notify?.(session, notice);
+      }
       this.sync(session);
     }
     // No await between the last look at the queue and this: a message sent meanwhile starts a new run
@@ -913,8 +943,10 @@ export class ParliamentOrchestrator {
     // A CLI may keep its conversations by folder: after a move the member may have to begin another
     const since = live ? open.seen.get(member.id) : thread?.dir === session.workspaceDir ? thread.seen : undefined;
 
-    const whole = groupPrompt(session, member, call);
-    const next = since || thread ? groupPrompt(session, member, call, since, Boolean(thread?.setup && thread.setup !== setup)) : whole;
+    const spent = new Set(session.members.filter(candidate => this.isSpent(session, open, candidate)).map(candidate => candidate.id));
+    const whole = groupPrompt(session, member, call, { spent });
+    const next = since || thread
+      ? groupPrompt(session, member, call, { spent, since, changed: Boolean(thread?.setup && thread.setup !== setup) }) : whole;
     const message = await this.turn(run, member, 'group_chat', next.prompt, undefined, {
       attachments: next.attachments, ...(next === whole ? {} : { restartPrompt: whole.prompt }),
     });
@@ -923,7 +955,8 @@ export class ParliamentOrchestrator {
     if (message.error) {
       // Perhaps signed out since: the next message checks again
       this.groupReady.delete(engine);
-      if (current && !run.abort.signal.aborted) {
+      // Running out of quota says nothing against the conversation
+      if (current && !message.quota && !run.abort.signal.aborted) {
         const failures = (current.failures ?? 0) + 1;
         if (failures >= GROUP_THREAD_FAILURES) this.forgetThreads(session, [member.id]);
         else this.keepThread(session, slot, { ...current, failures });
@@ -936,12 +969,17 @@ export class ParliamentOrchestrator {
     return message;
   }
 
+  /** Whether a member's engine is known to have nothing left, under the settings the member still has */
+  private isSpent(session: ParliamentSession, open: GroupAgents, member: MemberConfig): boolean {
+    return open.spent.get(member.id) === this.engineKey(session, member);
+  }
+
   /** Whoever a member's message calls speaks next, after those already waiting */
-  private queueMentions(session: ParliamentSession, message: ParliamentMessage): void {
+  private queueMentions(session: ParliamentSession, open: GroupAgents, message: ParliamentMessage): void {
     const queue = session.groupQueue ?? [];
     const waiting = new Set(queue.map(call => call.memberId));
     const called = findMentionedMembers(message.content, session.members)
-      .filter(member => member.id !== message.memberId && !waiting.has(member.id));
+      .filter(member => member.id !== message.memberId && !waiting.has(member.id) && !this.isSpent(session, open, member));
     session.groupQueue = [...queue, ...called.map(member => ({ memberId: member.id, by: message.memberId }))];
   }
 
@@ -1317,7 +1355,59 @@ export class ParliamentOrchestrator {
     return pending;
   }
 
+  /**
+   * One member's turn. When its engine has nothing left, or it keeps failing, the run waits for the user, who can swap
+   * the engine, remove the seat or wait for the quota to come back; going on then has the same turn tried again.
+   * (Direct replies and group chats just report the failure: there is no workflow that would run into it repeatedly.)
+   */
   private async turn(
+    run: Run, seat: MemberConfig, phase: ParliamentPhase, prompt: string, protocol?: ProtocolKind, delivery?: Delivery,
+  ): Promise<ParliamentMessage> {
+    for (;;) {
+      const message = await this.speak(run, seat, phase, prompt, protocol, delivery);
+      if (run.abort.signal.aborted || run.direct || isGroup(run.session) || vacatedTurns.has(message)) return message;
+      if (!message.error) {
+        run.failures.delete(seat.id);
+        return message;
+      }
+      const failures = (run.failures.get(seat.id) ?? 0) + 1;
+      run.failures.set(seat.id, failures);
+      if (!message.quota && failures < MEMBER_FAILURES) return message;
+      run.failures.delete(seat.id);
+      // Members failing side by side share one wait; a message from the user ends it
+      if (!run.pause) this.pause(run, true);
+      const notice = message.quota ? await this.quotaNotice(run, message, 'session.quota.paused') : t('session.failures.paused', {
+        name: message.senderName, count: failures, error: message.error.split('\n')[0].slice(0, 200),
+      });
+      run.abort.signal.throwIfAborted();
+      this.addMessage(run.session, 'system', notice, { attention: true });
+      this.sync(run.session);
+      this.notify?.(run.session, notice);
+    }
+  }
+
+  /** Says whose quota is used up and, where the engine tells, when it comes back; notes that time on the message too */
+  private async quotaNotice(run: Run, message: ParliamentMessage, key: 'session.quota.paused' | 'session.quota.group'): Promise<string> {
+    const { session } = run;
+    const member = session.members.find(candidate => candidate.id === message.memberId);
+    const engine = this.registry.getAdapter(message.harnessId!);
+    if (message.quota && message.quota.resetsAt === undefined) {
+      const asked = this.registry.quota(engine.id, member?.apiConfig, true);
+      const left = await withAbort(Promise.race([asked, new Promise<undefined>(resolve => { setTimeout(() => resolve(undefined), QUOTA_WAIT_MS).unref(); })]), run.abort.signal);
+      const resetsAt = left && availableAgainAt(left, message.modelId);
+      if (resetsAt) {
+        message.quota = { resetsAt };
+        this.save(session);
+        this.publish(session, { type: 'message_completed', sessionId: session.id, message });
+      }
+    }
+    const at = message.quota?.resetsAt;
+    return t(key, {
+      name: message.senderName, engine: engine.name, reset: at && at > Date.now() ? t('session.quota.resets', { time: clockTime(at) }) : '',
+    });
+  }
+
+  private async speak(
     run: Run, seat: MemberConfig, phase: ParliamentPhase, prompt: string, protocol?: ProtocolKind, delivery?: Delivery,
   ): Promise<ParliamentMessage> {
     await this.checkpoint(run);
@@ -1373,6 +1463,7 @@ export class ParliamentOrchestrator {
     } catch (error) {
       message.error = signal.aborted ? 'Turn interrupted' : (error instanceof Error ? error.message : String(error));
       if (!signal.aborted) {
+        message.quota = quotaProblem(error);
         logger.error('turn', `${member.displayName} (${member.harnessId} / ${member.modelId || 'default model'}) failed in "${session.title}"`, {
           session: session.id, node: session.currentNodeLabel ?? phase, round: session.currentRound, error: message.error,
         });
@@ -1616,7 +1707,7 @@ export class ParliamentOrchestrator {
     session: ParliamentSession,
     senderType: 'system' | 'user',
     content: string,
-    { attachments, floor, check, references }: Pick<ParliamentMessage, 'attachments' | 'floor' | 'check' | 'references'> = {},
+    { attachments, floor, check, references, attention }: Pick<ParliamentMessage, 'attachments' | 'floor' | 'check' | 'references' | 'attention'> = {},
   ): ParliamentMessage {
     const now = Date.now();
     const message: ParliamentMessage = {
@@ -1627,6 +1718,7 @@ export class ParliamentOrchestrator {
       ...(references?.length ? { references } : {}),
       ...(floor ? { floor } : {}),
       ...(check ? { check } : {}),
+      ...(attention ? { attention } : {}),
     };
     session.messages.push(message);
     this.save(session);

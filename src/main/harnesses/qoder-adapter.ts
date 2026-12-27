@@ -11,6 +11,8 @@ import { harnessCommandFor, type ManagedHarnessLookup } from './harness-distribu
 import { runOneShotTurn, scriptBehindShim, sessionIdOf } from './oneshot-turn';
 import { applyStreamJsonEvent, newStreamJsonAccumulator, parseStreamJsonLine } from './stream-json-session';
 import { Reopened } from './reopened';
+import { readQoderQuota } from './quota';
+import type { EngineQuota } from '../../shared/quota';
 import type { HarnessAdapter, HarnessAgentSession, HarnessAuthTarget, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 /**
@@ -292,6 +294,11 @@ export class QoderAdapter implements HarnessAdapter {
     const cli = this.findCli();
     if (!cli) return 'missing';
     return checkCredentialTurn(target, config => new QoderSession(withoutMemoryPlugins(cli.command), config, () => {}, this.edition));
+  }
+
+  async readQuota(): Promise<EngineQuota | undefined> {
+    const cli = this.findCli();
+    return cli ? readQoderQuota(withoutMemoryPlugins(cli.command)) : undefined;
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {

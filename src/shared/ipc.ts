@@ -23,6 +23,7 @@ import type {
 import type { HarnessAuthIssue, HarnessInstallOptions, HarnessInstallProgress, InstallableHarnessId } from './harness-install';
 import type { HumanGateDecision, SaveWorkflowInput, WorkflowPreset } from './workflow';
 import type { LocalePack } from './i18n/core';
+import type { EngineQuota } from './quota';
 import type { UpdateState } from './update';
 import type { StorageItemId, StorageReport } from './storage';
 
@@ -62,6 +63,7 @@ export const IPC_CHANNELS = {
   DIALOG_SAVE_MARKDOWN: 'parliaments:dialog:save-markdown',
   ENGINES_MIGRATE: 'parliaments:engines:migrate',
   HARNESS_UNINSTALL: 'parliaments:harness:uninstall',
+  HARNESS_QUOTA: 'parliaments:harness:quota',
   HARNESS_EXTENSIONS: 'parliaments:harness:extensions',
   HARNESS_APPLY_EXTENSIONS: 'parliaments:harness:apply-extensions',
   STORAGE_REPORT: 'parliaments:storage:report',
@@ -131,6 +133,8 @@ export interface ParliamentsApi {
   refreshHarnesses(harnessId?: HarnessId): Promise<HarnessStatus[]>;
   harnessInstallOptions(): Promise<HarnessInstallOptions>;
   migrateEngines(): Promise<void>;
+  /** What is left on an engine's account (or behind a custom API key); null where that cannot be told */
+  harnessQuota(id: HarnessId, api?: CustomApiConfig, fresh?: boolean): Promise<EngineQuota | null>;
   harnessExtensions(id: HarnessId): Promise<EngineExtension[]>;
   applyHarnessExtensions(id: HarnessId, selection: EngineExtensionSelection): Promise<void>;
   uninstallHarness(id: InstallableHarnessId): Promise<boolean>;

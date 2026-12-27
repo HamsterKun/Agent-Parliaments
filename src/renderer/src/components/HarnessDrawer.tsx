@@ -6,6 +6,7 @@ import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { installPercent, isInstallBusy, useInstallStore, type InstallJob } from '../store/useInstallStore';
 import { AVAILABILITY_DOT } from '../theme';
 import { HarnessLogo } from './HarnessLogo';
+import { QuotaBars, useQuotas } from './Quota';
 import { EngineExtensionsDialog } from './EngineExtensionsDialog';
 import { HarnessLoginDialog } from './HarnessInstallDialog';
 
@@ -77,8 +78,12 @@ export const HarnessDrawer: React.FC = () => {
     harnessDrawerOpen,
     setHarnessDrawerOpen,
     refreshHarnesses,
+    quotas,
+    loadQuota,
   } = useParliamentStore();
   const t = useT();
+  const ready = harnesses.filter(h => h.availability === 'ready' && h.id !== 'custom-api');
+  useQuotas(harnessDrawerOpen ? ready.map(h => ({ id: h.id })) : [], undefined, false);
   const { jobs, start, dismiss } = useInstallStore();
   const [options, setOptions] = useState<HarnessInstallOptions>();
   const [optionsError, setOptionsError] = useState('');
@@ -143,7 +148,10 @@ export const HarnessDrawer: React.FC = () => {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => void refreshHarnesses()}
+              onClick={() => {
+                void refreshHarnesses();
+                ready.forEach(h => void loadQuota(h.id, undefined, true));
+              }}
               disabled={harnessesLoading}
               className="btn-secondary inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg disabled:opacity-40 cursor-pointer"
             >
@@ -231,6 +239,8 @@ export const HarnessDrawer: React.FC = () => {
                     {h.binaryPath}
                   </div>
                 )}
+
+                {isConnected && quotas[h.id] && <QuotaBars quota={quotas[h.id]} />}
 
                 {h.error && (
                   <div className="text-[11px] text-rose-700 bg-rose-50/85 border border-rose-200/80 rounded-lg px-2.5 py-1.5">

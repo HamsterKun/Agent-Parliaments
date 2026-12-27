@@ -10,6 +10,8 @@ import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAuthStatus } from '../../shared/harness-install';
 import { AUTH_TIMEOUT_MS } from './auth-check';
 import { currentUserPath } from './engine-path';
+import { readClaudeQuota } from './quota';
+import type { EngineQuota } from '../../shared/quota';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig } from './types';
 
 export { parseStreamJsonLine as parseClaudeStreamLine } from './stream-json-session';
@@ -238,6 +240,11 @@ export class ClaudeAdapter implements HarnessAdapter {
         models: [],
       };
     }
+  }
+
+  async readQuota(): Promise<EngineQuota | undefined> {
+    const binary = this.managed?.()?.binaryPath ?? await findClaude();
+    return binary ? readClaudeQuota(claudeCommand(binary)) : undefined;
   }
 
   async createSession(config: HarnessSessionConfig): Promise<HarnessAgentSession> {

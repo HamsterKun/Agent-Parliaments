@@ -47,6 +47,7 @@ const api: ParliamentsApi = {
     invoke(IPC_CHANNELS.HARNESS_REFRESH, harnessId),
   harnessInstallOptions: () => invoke(IPC_CHANNELS.HARNESS_INSTALL_OPTIONS),
   migrateEngines: () => invoke(IPC_CHANNELS.ENGINES_MIGRATE),
+  harnessQuota: (id, api, fresh) => invoke(IPC_CHANNELS.HARNESS_QUOTA, id, api, fresh),
   harnessExtensions: id => invoke(IPC_CHANNELS.HARNESS_EXTENSIONS, id),
   applyHarnessExtensions: (id, selection) => invoke(IPC_CHANNELS.HARNESS_APPLY_EXTENSIONS, id, selection),
   uninstallHarness: id => invoke(IPC_CHANNELS.HARNESS_UNINSTALL, id),

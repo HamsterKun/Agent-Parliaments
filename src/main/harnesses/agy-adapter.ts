@@ -10,6 +10,8 @@ import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAuthStatus } from '../../shared/harness-install';
 import { AUTH_TIMEOUT_MS, LOGIN_REQUIRED } from './auth-check';
 import { Reopened } from './reopened';
+import { readAgyQuota } from './quota';
+import type { EngineQuota } from '../../shared/quota';
 import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCallbacks, TurnResult } from './types';
 
 import { t } from '../../shared/i18n';
@@ -381,6 +383,11 @@ export class AntigravityAdapter implements HarnessAdapter {
       const output = [stdout, stderr].filter(value => typeof value === 'string').join('\n');
       return code === 1 && LOGIN_REQUIRED.test(output) ? 'login-required' : 'unverified';
     }
+  }
+
+  async readQuota(): Promise<EngineQuota | undefined> {
+    const binary = this.managed?.()?.binaryPath ?? findAgy();
+    return binary ? readAgyQuota({ file: binary, args: [] }) : undefined;
   }
 
   async probe(options?: { timeoutMs?: number }): Promise<HarnessStatus> {

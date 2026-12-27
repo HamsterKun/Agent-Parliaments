@@ -194,6 +194,10 @@ export interface ParliamentMessage {
   floor?: FloorMarker;
   streaming?: boolean;
   error?: string;
+  /** The turn failed because the engine's account has nothing left */
+  quota?: { resetsAt?: number };
+  /** A notice from the app that needs the user to do something */
+  attention?: boolean;
   /** Tokens the engine reported for this turn */
   usage?: TokenUsage;
   /** A check run by the app in a code session */

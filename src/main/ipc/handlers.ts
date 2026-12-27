@@ -169,6 +169,9 @@ export function registerIpcHandlers(
     return true;
   });
 
+  handle(IPC_CHANNELS.HARNESS_QUOTA, async (_event, id: HarnessId, api?: CustomApiConfig, fresh?: boolean) =>
+    // An engine being installed or removed has no CLI to ask
+    (installer.busy ? null : await registry.quota(id, api, fresh) ?? null));
   handle(IPC_CHANNELS.HARNESS_EXTENSIONS, (_event, id: HarnessId) => registry.getAdapter(id).listExtensions?.() ?? []);
   handle(IPC_CHANNELS.HARNESS_APPLY_EXTENSIONS, async (_event, id: HarnessId, selection: EngineExtensionSelection) => {
     installer.assertAvailable();

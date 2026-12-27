@@ -13,6 +13,7 @@ import {
   Flag,
   NotebookPen,
   FolderOpen,
+  Hourglass,
   MessageCircle,
   Paperclip,
   Pause,
@@ -44,6 +45,9 @@ import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure'
 import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { RunStats, TurnMeta } from './RunStats';
 import { HarnessLogo } from './HarnessLogo';
+import { isDemo } from '../demo/group-demo';
+import { useTourStore } from '../store/useTourStore';
+import { QuotaFailure } from './Quota';
 import { WinterScene } from './WinterScene';
 import { CheckBadge } from './CodeChangesView';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -280,6 +284,16 @@ const MessageRowView: React.FC<{
     );
   }
 
+  // Worth more than the thin line other notices get, since it says what to do next
+  if (msg.senderType === 'system' && msg.attention) {
+    return (
+      <div role="status" className="my-5 flex items-start gap-2.5 rounded-2xl border border-amber-200/85 bg-amber-50/85 px-4 py-3 text-[12.5px] leading-relaxed text-amber-950">
+        <Hourglass className="mt-[3px] h-4 w-4 shrink-0 text-amber-600" />
+        <span className="min-w-0 break-words">{msg.content}</span>
+      </div>
+    );
+  }
+
   if (msg.senderType === 'system') {
     return (
       <div className="flex items-center gap-3 my-5">
@@ -424,7 +438,8 @@ const MessageRowView: React.FC<{
             </div>
           )}
 
-          {msg.error && (
+          {msg.error && msg.quota && <QuotaFailure name={msg.senderName} resetsAt={msg.quota.resetsAt} error={msg.error} />}
+          {msg.error && !msg.quota && (
             <div className="text-xs text-rose-700 bg-rose-50/85 border border-rose-200/80 rounded-xl px-3.5 py-2.5">
               {msg.error}
             </div>
@@ -447,7 +462,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
     stopSession,
     forceFinalizeSession,
     resolveHumanGate,
+    closeDemo,
   } = useParliamentStore();
+  const demo = isDemo(session.id);
   const t = useT();
 
   const [input, setInput] = useState('');
@@ -472,6 +489,15 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   useLayoutEffect(() => {
     if (draft.length) textareaRef.current?.focus();
   }, [draft]);
+  const tourDraft = useTourStore((state) => state.draft);
+  const touring = useTourStore((state) => state.step !== null) && demo;
+  useEffect(() => {
+    if (!demo || !tourDraft) return;
+    setInput(tourDraft.text);
+    setMention(null);
+    // Written by the tour, for the user to send as it is or change
+    if (useTourStore.getState().step === 'mention') textareaRef.current?.focus();
+  }, [demo, tourDraft]);
   const dragCounterRef = useRef(0);
   const shouldAutoFollowRef = useRef(true);
   const prevStreamStateRef = useRef({
@@ -640,7 +666,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
   };
 
   const stageDomFiles = async (files: File[]) => {
-    if (!files.length || stagingFiles) return;
+    if (!files.length || stagingFiles || demo) return;
     setStagingFiles(true);
     try {
       const inputs: AttachmentStageInput[] = [];
@@ -952,6 +978,16 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
 
         {/* Live Session Controls, with the run's time and usage at their left */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {demo && (
+            <>
+              <span title={t('demo.badge.title')} className="rounded-full border border-sky-200/80 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800">
+                {t('demo.badge')}
+              </span>
+              <button type="button" onClick={closeDemo} className="btn-secondary rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer">
+                {t('tour.exit')}
+              </button>
+            </>
+          )}
           <RunStats session={session} divider={isRunning} />
           {isRunning && (
             <>
@@ -1155,7 +1191,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </button>
           </div>
         )}
-        <div className="relative max-w-3xl mx-auto composer-dock rounded-2xl">
+        <div data-tour="composer" className="relative max-w-3xl mx-auto composer-dock rounded-2xl">
           {mentionOpen && (
             <div
               role="listbox"
@@ -1291,7 +1327,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
           <div className="@container">
           <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              <button
+              {!demo && <button
                 type="button"
                 onClick={() => void handlePickFiles()}
                 disabled={stagingFiles}
@@ -1299,9 +1335,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 className="chip h-7 w-7 inline-flex items-center justify-center rounded-lg disabled:opacity-40 cursor-pointer shrink-0"
               >
                 <Paperclip className="w-3.5 h-3.5" />
-              </button>
+              </button>}
 
-              <button
+              {!demo && <button
                 type="button"
                 onClick={() => void handlePickWorkspace()}
                 title={session.workspaceDir || t('chat.chooseWorkspace')}
@@ -1312,7 +1348,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <span className="max-w-[160px] truncate @max-[46rem]:hidden">
                   {workspaceName}
                 </span>
-              </button>
+              </button>}
 
               <button
                 type="button"
@@ -1381,6 +1417,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
               )}
               <button
                 type="button"
+                data-tour="send"
                 onClick={() => void handleSend()}
                 disabled={
                   (!input.trim() && !draft.length && pendingAttachments.length === 0) ||
@@ -1400,7 +1437,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             </div>
           </div>
           </div>
-          <WinterScene snowman={!humanGate && !showDirectHint} />
+          <WinterScene snowman={!humanGate && !showDirectHint && !touring} />
         </div>
       </div>
 

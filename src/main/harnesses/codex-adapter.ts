@@ -11,6 +11,8 @@ import type { HarnessAdapter, HarnessAgentSession, HarnessSessionConfig, TurnCal
 import type { ManagedHarnessLookup } from './harness-distributions';
 import type { HarnessAuthStatus } from '../../shared/harness-install';
 import { AUTH_TIMEOUT_MS } from './auth-check';
+import { parseCodexQuota, QuotaError } from './quota';
+import type { EngineQuota } from '../../shared/quota';
 import { logger } from '../logger';
 
 const runFile = promisify(execFile);
@@ -544,9 +546,10 @@ class CodexSession implements HarnessAgentSession {
       }
     } else if (method === 'turn/completed') {
       if (turn.status === 'interrupted') active.result.aborted = true;
-      active.finish(turn.status === 'failed'
-        ? new Error(firstString(asRecord(turn.error).message) ?? 'Codex turn failed')
-        : undefined);
+      const { message, codexErrorInfo } = asRecord(turn.error);
+      const text = firstString(message) ?? 'Codex turn failed';
+      active.finish(turn.status !== 'failed' ? undefined
+        : /^(?:usageLimit|\w+SpendLimit|sessionBudget)Exceeded$/.test(String(codexErrorInfo)) ? new QuotaError(text) : new Error(text));
     }
   }
 
@@ -733,6 +736,16 @@ export class CodexAdapter implements HarnessAdapter {
       return { ...base, binaryPath, availability: 'error', models: [], error: (error as Error).message };
     } finally {
       await this.closeConnection(rpc);
+    }
+  }
+
+  async readQuota(): Promise<EngineQuota | undefined> {
+    const connection = await this.connect(undefined, STARTUP_TIMEOUT);
+    if (!connection) return undefined;
+    try {
+      return parseCodexQuota(await connection.rpc.request('account/rateLimits/read', {}));
+    } finally {
+      await this.closeConnection(connection.rpc);
     }
   }
 

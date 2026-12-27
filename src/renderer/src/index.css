@@ -673,6 +673,20 @@ body.is-resizing-x {
   .snowman-wave .snowman-arm { animation: none; }
 }
 
+/* ---------- Guided tour (GroupTour.tsx) ---------- */
+.tour-ring {
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.95), 0 0 0 6px rgba(52, 211, 153, 0.28);
+  animation: ap-tour-ring 1.6s ease-in-out infinite;
+}
+
+@keyframes ap-tour-ring {
+  50% { box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.95), 0 0 0 12px rgba(52, 211, 153, 0.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring { animation: none; }
+}
+
 /* ---------- Home hero (App.tsx) ----------
    Discussion: white with slowly breathing light. Code: a quiet graphite backdrop that dissolves in
    over it while the page settles back into focus; the title decodes (ScrambleText) and the mode
