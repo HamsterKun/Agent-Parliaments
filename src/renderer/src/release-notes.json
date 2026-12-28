@@ -1,30 +1,24 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.1",
   "zh-CN": [
-    "全新的群聊模式 GroupChats：点左上角就能在议会和群聊之间切换。给每个 Agent 一个职位，他们看着群成员名单，自己判断该 @ 谁，写文档、写代码、聊想法都行。",
-    "你可以随时 @ 任何成员、插话，或者拉新成员进群。没被 @ 的成员不说话、不花 Token；被叫到的成员只会收到上次发言之后的新消息。成员改动过的文件能看差异，也能一键撤销。",
-    "关掉这个窗口后，会带你玩一场模拟群聊，不启动引擎、不花 Token。以后在群聊首页也能再玩。",
-    "可以看到还剩多少额度了：「引擎」面板和成员卡片上会显示剩余额度和恢复时间，支持 Codex、Claude Code、Antigravity、Grok、Qoder，以及自定义 API 里 DeepSeek、OpenRouter、Moonshot 的余额。引擎没提供的不显示。",
-    "额度用完不再一遍遍报错：议会会自动暂停，告诉你是谁用完了。换个引擎或等额度恢复后点继续，会从断掉的那一步接着来。同一成员连续失败 3 次也会暂停。",
-    "Antigravity、DeepSeek、Qoder、ZCode 重启应用后也能接着用原来的对话；Codex 一次回复里的多条消息不再粘在一起。",
-    "顶栏的主题按钮改成太阳或月亮，一眼就能看懂。"
+    "群聊里的成员可以同时干活了：一条消息 @ 了几位，他们就一起开始。能改文件的成员仍然一个接一个来，避免同时改同一个文件夹。",
+    "几位成员把结果交给同一个人时，会等他们都说完再叫他，他一次就能看全。你插话点名的人也会马上开始，不用等别人说完。",
+    "谁在等、在等什么更清楚：成员的话里一出现 @，就会显示接下来轮到谁；文字已经停下但引擎还没结束这一轮时，会显示「收尾中」。",
+    "可以给成员换头像了，议会和群聊都行：点右侧成员的图标，选四张内置头像之一，或上传自己的图片。换的头像只在当前聊天里生效。",
+    "上传过的图片会留在候选里，下次直接选；不想要了，鼠标移上去点叉叉就能删除。"
   ],
   "en": [
-    "New: GroupChats. Switch between councils and group chats from the top left corner. Give each agent a position, and they read the member list and decide for themselves whom to @. Use it for documents, code or talking ideas over.",
-    "@ any member, jump in or bring someone new into the group at any time. Members nobody calls stay quiet and spend no tokens, and those who are called only get what is new since they last spoke. You can review the files members change, and undo it all in one click.",
-    "Close this window and you'll be shown around with a simulated chat. It starts no engine and spends no tokens, and you can play it again from the group chat home page.",
-    "See how much quota you have left: the Engines panel and the member cards show what remains and when it resets, for Codex, Claude Code, Antigravity, Grok and Qoder, plus DeepSeek, OpenRouter and Moonshot balances for custom APIs. Engines that don't report it show nothing.",
-    "Running out of quota no longer fails over and over: the council pauses and tells you who ran out. Switch the engine or wait for the reset, then resume to pick up from the same step. It also pauses when a member fails three times in a row.",
-    "Antigravity, DeepSeek, Qoder and ZCode now carry on in the same conversation after the app restarts, and separate messages in one Codex reply no longer run together.",
-    "The theme button in the title bar is now a sun or a moon, so it's clear what it does."
+    "Group members can now work at the same time: everyone you or a member @s in one message starts together. Members who can edit files still take turns, so they never change the same folder at once.",
+    "When several members report back to the same one, that member is called once they are all done and reads everything in one go. Anyone you call while others are talking starts right away too.",
+    "It is clearer who is waiting, and for what: as soon as an @ appears in a member's message you see who is up next, and \"Wrapping up\" shows when the text has stopped but the engine has not ended the turn yet.",
+    "You can change members' pictures, in councils and group chats alike: click a member's icon on the right, then pick one of four built-in pictures or upload your own. It only applies to that chat.",
+    "Pictures you upload stay in the list for next time. To delete one, point at it and click the cross."
   ],
   "ja": [
-    "新しいグループチャットモード「GroupChats」：左上から議会とグループチャットを切り替えられます。Agent ごとに役職を決めると、メンバー一覧を見て誰を @ するか自分で判断します。文書作成にも、コードにも、アイデアの相談にも使えます。",
-    "いつでもメンバーを @ したり、割り込んだり、新しいメンバーを追加したりできます。呼ばれていないメンバーは発言せず、トークンも使いません。呼ばれたメンバーに届くのは、前回の発言以降の新しいメッセージだけです。メンバーが変更したファイルは差分を確認でき、ワンクリックで元に戻せます。",
-    "このウィンドウを閉じると、模擬チャットでご案内します。エンジンは起動せず、トークンも使いません。グループチャットのホーム画面からいつでももう一度体験できます。",
-    "残りの利用枠が分かるようになりました：「エンジン」パネルとメンバーカードに、残量と回復時刻を表示します。Codex、Claude Code、Antigravity、Grok、Qoder に加え、カスタム API の DeepSeek、OpenRouter、Moonshot の残高に対応しています。エンジンが情報を提供しない場合は表示されません。",
-    "利用枠を使い切っても、エラーを繰り返さなくなりました：議会は自動で一時停止し、誰の枠がなくなったかをお知らせします。エンジンを変更するか、回復を待ってから再開すると、同じステップから続きます。同じメンバーが 3 回続けて失敗したときも一時停止します。",
-    "Antigravity、DeepSeek、Qoder、ZCode は、アプリを再起動しても同じ会話を続けられるようになりました。Codex の 1 回の返信に含まれる複数のメッセージがつながって表示される問題も修正しました。",
-    "タイトルバーのテーマボタンを太陽と月のアイコンに変更し、分かりやすくしました。"
+    "グループチャットのメンバーが同時に作業できるようになりました。1 つのメッセージで @ された人は一斉に始めます。ファイルを編集できるメンバーは、同じフォルダーを同時に変更しないよう、これまでどおり順番に進めます。",
+    "複数のメンバーが同じ人に結果を渡すときは、全員が終わってからその人が呼ばれ、まとめて読めます。会話の途中であなたが指名した人も、ほかの人を待たずにすぐ始めます。",
+    "誰が何を待っているのかが分かりやすくなりました。発言に @ が現れた時点で次の人が表示され、文章が止まってもエンジンがまだ終了していないときは「終了待ち」と表示されます。",
+    "メンバーのアイコンを変更できるようになりました。議会でもグループチャットでも、右側のアイコンをクリックして、4 種類の内蔵画像から選ぶか、自分の画像をアップロードできます。変更はそのチャットだけに反映されます。",
+    "アップロードした画像は候補に残り、次回もそのまま選べます。不要になったら、カーソルを合わせて × をクリックすると削除できます。"
   ]
 }
