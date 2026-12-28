@@ -7,13 +7,13 @@ import kimiCodeLogo from '../assets/harnesses/kimi-code.svg';
 import qwenCodeLogo from '../assets/harnesses/qwen-code.svg';
 import grokLogo from '../assets/harnesses/grok.svg';
 
-interface HarnessLogoProps {
+export interface HarnessLogoProps {
   harnessId: HarnessId;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }
 
-const BOX_SIZE = {
+export const BOX_SIZE = {
   xs: 'w-4 h-4 rounded-[5px]',
   sm: 'w-6 h-6 rounded-lg',
   md: 'w-8 h-8 rounded-[10px]',

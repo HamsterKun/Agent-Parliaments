@@ -29,7 +29,8 @@ import {
   blindDraftPrompt, collectSessionAttachments, critiquePrompt, DIRECT_REPLY_HISTORY, directReplyPrompt, finalizePrompt, formatCodeContext,
   moderatorPrompt, setCodeContext, systemInstructions, votePrompt, PROTOCOL_FENCE, protocolRepairPrompt, type ProtocolKind,
 } from './prompts';
-import { groupPrompt } from './group-prompts';
+import { validAvatar } from '../../shared/avatars';
+import { groupPrompt, type ReadMark } from './group-prompts';
 import { findMentionedMember, findMentionedMembers, mentionsEveryone } from '../../shared/mentions';
 import { stripProtocolBlocks } from '../../shared/protocol-text';
 
@@ -59,6 +60,8 @@ interface Run {
   direct?: { restore: ParliamentPhase };
   /** Group chat: turns members have passed among themselves since the user last spoke */
   relays?: number;
+  /** Group chat: has the group look again at who can speak */
+  wake?: () => void;
   /** Turns in a row each member has failed, for whatever reason */
   failures: Map<string, number>;
 }
@@ -70,8 +73,8 @@ interface Run {
 interface GroupAgents {
   agents: Run['agents'];
   agentConfigs: Run['agentConfigs'];
-  /** The last message each open conversation has been given */
-  seen: Map<string, string>;
+  /** What each open conversation has been given of the chat */
+  seen: Map<string, ReadMark>;
   /** Members whose engine has nothing left, with the settings it was found under: they are not called until something changes */
   spent: Map<string, string>;
   idle?: ReturnType<typeof setTimeout>;
@@ -313,6 +316,7 @@ export class ParliamentOrchestrator {
       isModerator: index === modIndex,
       role: member.role.trim() || (kind === 'group' ? t('group.position.member') : defaultRole(index === modIndex)),
       contextWindow: validateContextWindow(member.contextWindow),
+      avatar: validAvatar(member.avatar),
     }));
     const members = kind === 'group' ? withUniqueNames(seated) : seated;
     const now = Date.now();
@@ -409,6 +413,8 @@ export class ParliamentOrchestrator {
             }
           : undefined,
         customInstructions: m.customInstructions?.trim() || undefined,
+        // Only changed through `avatars`, so an edit based on an older member list cannot undo it
+        avatar: session.members.find(current => current.id === m.id)?.avatar,
       }));
 
       let resolvedModId = patch.moderatorId?.trim() || '';
@@ -423,8 +429,10 @@ export class ParliamentOrchestrator {
         resolvedModId = nextMembers[0].id;
       }
 
-      if (group) this.updateGroupMembers(session, nextMembers, resolvedModId);
-      else session.members = nextMembers.map(m => withModerator(m, m.id === resolvedModId));
+      if (group) {
+        this.updateGroupMembers(session, nextMembers, resolvedModId);
+        activeRun?.wake?.();
+      } else session.members = nextMembers.map(m => withModerator(m, m.id === resolvedModId));
       session.moderatorId = resolvedModId;
     } else if (patch.moderatorId !== undefined) {
       if (isRunning) {
@@ -436,6 +444,11 @@ export class ParliamentOrchestrator {
         session.members = session.members.map(m => group
           ? { ...m, isModerator: m.id === patch.moderatorId } : withModerator(m, m.id === patch.moderatorId));
       }
+    }
+
+    for (const member of session.members) {
+      const avatar = patch.avatars?.[member.id];
+      if (avatar !== undefined) member.avatar = validAvatar(avatar);
     }
 
     if (patch.workflowId !== undefined && !group) {
@@ -823,7 +836,7 @@ export class ParliamentOrchestrator {
   // ---------- Group chat ----------
 
   /**
-   * A message to the group: the members it calls speak next, ahead of anyone already waiting. A message that calls
+   * A message to the group: the members it calls speak at once, or ahead of anyone already waiting. A message that calls
    * nobody goes to the lead. Members at work are not interrupted; they see it on their next turn.
    */
   private async dispatchToGroup(
@@ -848,7 +861,8 @@ export class ParliamentOrchestrator {
     }
     await this.runs.get(session.id)?.terminal;
 
-    const calls: GroupCall[] = targets.map(member => ({ memberId: member.id, ...(called.length ? {} : { unaddressed: true }) }));
+    const batch = randomUUID();
+    const calls: GroupCall[] = targets.map(member => ({ memberId: member.id, batch, ...(called.length ? {} : { unaddressed: true }) }));
     const asked = new Set(targets.map(member => member.id));
     session.groupQueue = [...calls, ...(session.groupQueue ?? []).filter(call => !asked.has(call.memberId))];
     session.topic ||= content || attachments?.map(att => att.name).join(t('session.listSeparator')) || '';
@@ -861,6 +875,7 @@ export class ParliamentOrchestrator {
     if (run.pause) this.resume(run);
     this.addUserMessage(session, content, attachments, references);
     this.sync(session);
+    run.wake?.();
     return structuredClone(session);
   }
 
@@ -893,44 +908,89 @@ export class ParliamentOrchestrator {
     });
   }
 
-  /** Lets the called members speak one at a time, each reading the ones before, until nobody is left to call */
+  /**
+   * Lets the called members speak until nobody is left to call. Those called by the same message speak at the same
+   * time, except that members who can write take turns: they share one folder.
+   */
   private async runGroup(run: Run, open: GroupAgents): Promise<void> {
     const { session } = run;
-    while (session.groupQueue?.length) {
-      await this.checkpoint(run);
-      const call = session.groupQueue[0];
-      if (!call) continue;
-      // The user calling someone whose quota was used up is worth a try: it may be back
-      if (!call.by) open.spent.delete(call.memberId);
-      if (call.by && (run.relays ?? 0) >= session.maxRounds) {
-        // Set the wait before saying so, so an immediate reply can resume it
-        this.pause(run, true);
-        this.addMessage(session, 'system', t('session.group.limitReached', { count: session.maxRounds }));
-        await this.checkpoint(run);
-        run.relays = 0;
-        continue;
+    const speaking = new Map<string, { call: GroupCall; writes: boolean; turn: Promise<void> }>();
+    let failed: { error: unknown } | undefined;
+    try {
+      while (session.groupQueue?.length || speaking.size) {
+        if (failed) throw failed.error;
+        if (session.groupQueue?.length) await this.checkpoint(run);
+        const call = this.nextCall(session, [...speaking.values()]);
+        const atLimit = Boolean(call?.by) && (run.relays ?? 0) >= session.maxRounds;
+        if (!call || (atLimit && speaking.size)) {
+          if (speaking.size) {
+            await Promise.race([...[...speaking.values()].map(({ turn }) => turn), new Promise<void>(resolve => { run.wake = resolve; })]);
+          }
+          continue;
+        }
+        if (atLimit) {
+          // Set the wait before saying so, so an immediate reply can resume it
+          this.pause(run, true);
+          this.addMessage(session, 'system', t('session.group.limitReached', { count: session.maxRounds }));
+          await this.checkpoint(run);
+          run.relays = 0;
+          continue;
+        }
+        session.groupQueue = session.groupQueue?.filter(waiting => waiting !== call);
+        const member = session.members.find(candidate => candidate.id === call.memberId);
+        if (!member) continue;
+        // The user calling someone whose quota was used up is worth a try: it may be back
+        if (!call.by) open.spent.delete(member.id);
+        else run.relays = (run.relays ?? 0) + 1;
+        const turn = this.answerCall(run, open, call)
+          .catch(error => { failed ??= { error }; })
+          .finally(() => { speaking.delete(member.id); });
+        speaking.set(member.id, { call, writes: canEditWorkspace(member), turn });
       }
-      session.groupQueue = session.groupQueue.slice(1);
-      const member = session.members.find(candidate => candidate.id === call.memberId);
-      if (!member) continue;
-      if (call.by) run.relays = (run.relays ?? 0) + 1;
-      // The first member who can write sets what the group's changes are measured from
-      if (canEditWorkspace(member)) await this.ensureBaseline(session);
-      // Shows them as speaking rather than still waiting
-      this.sync(session);
-      const message = await this.groupTurn(run, open, member, call);
-      run.abort.signal.throwIfAborted();
-      if (!message.error) this.queueMentions(session, open, message);
-      if (message.quota) {
-        open.spent.set(member.id, this.engineKey(session, member));
-        const notice = await this.quotaNotice(run, message, 'session.quota.group');
-        this.addMessage(session, 'system', notice, { attention: true });
-        this.notify?.(session, notice);
-      }
-      this.sync(session);
+    } catch (error) {
+      await Promise.all([...speaking.values()].map(({ turn }) => turn));
+      throw error;
     }
+    if (failed) throw failed.error;
     // No await between the last look at the queue and this: a message sent meanwhile starts a new run
     this.settleGroup(run);
+  }
+
+  /** The first waiting call that can be answered now, given who is speaking */
+  private nextCall(session: ParliamentSession, speaking: { call: GroupCall; writes: boolean }[]): GroupCall | undefined {
+    const queue = session.groupQueue ?? [];
+    const writing = speaking.some(({ writes }) => writes);
+    const unfinished = new Set([...speaking.map(({ call }) => call), ...queue].map(({ batch }) => batch));
+    return queue.find(call => {
+      if (speaking.some(other => other.call.memberId === call.memberId)) return false;
+      if (call.after && unfinished.has(call.after)) return false;
+      const member = session.members.find(candidate => candidate.id === call.memberId);
+      return !(writing && member && canEditWorkspace(member));
+    });
+  }
+
+  private async answerCall(run: Run, open: GroupAgents, call: GroupCall): Promise<void> {
+    const { session } = run;
+    const called = () => session.members.find(candidate => candidate.id === call.memberId);
+    // The first member who can write sets what the group's changes are measured from
+    const before = called();
+    if (before && canEditWorkspace(before)) await this.ensureBaseline(session);
+    run.abort.signal.throwIfAborted();
+    // They may have been edited or removed while that was recorded
+    const member = called();
+    if (!member) return;
+    // Shows them as speaking rather than still waiting
+    this.sync(session);
+    const message = await this.groupTurn(run, open, member, call);
+    run.abort.signal.throwIfAborted();
+    if (!message.error) this.queueMentions(session, open, message, call);
+    if (message.quota) {
+      open.spent.set(member.id, this.engineKey(session, member));
+      const notice = await this.quotaNotice(run, message, 'session.quota.group');
+      this.addMessage(session, 'system', notice, { attention: true });
+      this.notify?.(session, notice);
+    }
+    this.sync(session);
   }
 
   private async groupTurn(run: Run, open: GroupAgents, member: MemberConfig, call: GroupCall): Promise<ParliamentMessage> {
@@ -941,7 +1001,8 @@ export class ParliamentOrchestrator {
     const slot = threadSlot(session, member);
     const thread = live ? undefined : session.agentThreads?.[slot];
     // A CLI may keep its conversations by folder: after a move the member may have to begin another
-    const since = live ? open.seen.get(member.id) : thread?.dir === session.workspaceDir ? thread.seen : undefined;
+    const since = live ? open.seen.get(member.id)
+      : thread?.seen && thread.dir === session.workspaceDir ? { upTo: thread.seen, unread: thread.unread } : undefined;
 
     const spent = new Set(session.members.filter(candidate => this.isSpent(session, open, candidate)).map(candidate => candidate.id));
     const whole = groupPrompt(session, member, call, { spent });
@@ -964,8 +1025,13 @@ export class ParliamentOrchestrator {
       return message;
     }
     this.groupReady.add(engine);
-    if (next.upTo) open.seen.set(member.id, next.upTo);
-    if (current) this.keepThread(session, slot, { key: current.key, id: current.id, seen: next.upTo, setup, dir: session.workspaceDir });
+    const { read } = next;
+    if (read) open.seen.set(member.id, read);
+    if (current) {
+      this.keepThread(session, slot, {
+        key: current.key, id: current.id, seen: read?.upTo, ...(read?.unread ? { unread: read.unread } : {}), setup, dir: session.workspaceDir,
+      });
+    }
     return message;
   }
 
@@ -974,13 +1040,13 @@ export class ParliamentOrchestrator {
     return open.spent.get(member.id) === this.engineKey(session, member);
   }
 
-  /** Whoever a member's message calls speaks next, after those already waiting */
-  private queueMentions(session: ParliamentSession, open: GroupAgents, message: ParliamentMessage): void {
+  /** Whoever a member's message calls speaks next, once everyone called together with that member is done */
+  private queueMentions(session: ParliamentSession, open: GroupAgents, message: ParliamentMessage, { batch }: GroupCall): void {
     const queue = session.groupQueue ?? [];
     const waiting = new Set(queue.map(call => call.memberId));
     const called = findMentionedMembers(message.content, session.members)
       .filter(member => member.id !== message.memberId && !waiting.has(member.id) && !this.isSpent(session, open, member));
-    session.groupQueue = [...queue, ...called.map(member => ({ memberId: member.id, by: message.memberId }))];
+    session.groupQueue = [...queue, ...called.map(member => ({ memberId: member.id, by: message.memberId, batch: message.id, after: batch }))];
   }
 
   /** Nobody is left to speak: the group waits for the user, with its conversations kept open for a while */

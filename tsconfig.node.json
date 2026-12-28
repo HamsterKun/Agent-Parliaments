@@ -28,6 +28,7 @@
     "src/renderer/src/components/workflow/edge-routing.ts",
     "src/renderer/src/store/install-queue.ts",
     "src/renderer/src/snow.ts",
+    "src/renderer/src/store/useAvatarStore.ts",
     "src/renderer/src/demo/group-demo.ts",
     "src/renderer/src/tooltip.ts",
     "tests/**/*"

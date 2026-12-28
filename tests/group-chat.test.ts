@@ -130,22 +130,94 @@ describe('group chat', () => {
     expect(calls[2].config.allowCommands).toBeUndefined();
   });
 
-  it('calls only the members the user names, or everyone, one after another', async () => {
+  it('calls only the members the user names, or everyone at the same time', async () => {
     let speaking = 0;
+    let most = 0;
     const { adapter, calls } = engine(async () => {
-      expect(++speaking).toBe(1);
-      await new Promise(resolve => setTimeout(resolve, 5));
+      most = Math.max(most, ++speaking);
+      await new Promise(resolve => setTimeout(resolve, 50));
       speaking--;
       return '好';
     });
     const { engine: parliament } = start(adapter);
-    const { id } = await parliament.createSession(chat());
+    const { id } = await parliament.createSession(chat(TEAM.map(member => ({ ...member, sandbox: 'read-only' as const }))));
     await parliament.dispatchPrompt(id, { message: '@Cleo 你觉得呢' });
     await until(parliament, id, 'idle');
     expect(calls.map(call => call.member)).toEqual(['Cleo']);
     await parliament.dispatchPrompt(id, { message: '@所有人 各说一句' });
     await until(parliament, id, 'idle');
-    expect(calls.map(call => call.member)).toEqual(['Cleo', 'Ada', 'Ben', 'Cleo']);
+    expect(calls.map(call => call.member).sort()).toEqual(['Ada', 'Ben', 'Cleo', 'Cleo']);
+    expect(most).toBe(3);
+  });
+
+  it('lets members who can write take turns, while the others go ahead', async () => {
+    const writing: string[] = [];
+    const order: string[] = [];
+    const { adapter } = engine(async name => {
+      order.push(`+${name}`);
+      if (name !== 'Ada') { writing.push(name); expect(writing).toHaveLength(1); }
+      await new Promise(resolve => setTimeout(resolve, name === 'Ada' ? 150 : 40));
+      if (name !== 'Ada') writing.pop();
+      order.push(`-${name}`);
+      return '好';
+    });
+    const { engine: parliament } = start(adapter);
+    const { id } = await parliament.createSession(chat([seat('Ben', '开发', 'workspace-write'), seat('Dev', '测试', 'workspace-write'), seat('Ada', '统筹')]));
+    await parliament.dispatchPrompt(id, { message: '@所有人 开工' });
+    await until(parliament, id, 'idle');
+    expect(order.filter(step => !step.includes('Ada'))).toEqual(['+Ben', '-Ben', '+Dev', '-Dev']);
+    expect(order.indexOf('+Ada')).toBeLessThan(order.indexOf('-Ben'));
+  });
+
+  it('gives whoever a batch reports back to one turn, with everyone\'s part, and nothing is missed or repeated', async () => {
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const { adapter, calls } = engine(async (name, prompt) => {
+      if (name === 'Ada') return prompt.includes('甲做完') ? '汇总好了' : prompt.includes('再来') ? '@Ben @Cleo 再各说一句' : '@Ben 做甲 @Cleo 做乙';
+      await wait(name === 'Ben' ? 20 : 120);
+      return prompt.includes('再各说') ? `${name} 第二次` : `${name === 'Ben' ? '甲做完' : '乙做完'}，@Ada 收一下`;
+    });
+    const { engine: parliament } = start(adapter);
+    const { id } = await parliament.createSession(chat([seat('Ada', '统筹'), seat('Ben', '调研'), seat('Cleo', '审核')]));
+    await parliament.dispatchPrompt(id, { message: '开始' });
+    await until(parliament, id, 'idle');
+    expect(calls.map(call => call.member)).toEqual(['Ada', 'Ben', 'Cleo', 'Ada']);
+    expect(calls[3].prompt).toMatch(/甲做完[\s\S]*乙做完/);
+    expect(calls[2].prompt).toContain('working at the same time as you or after you: @Ben');
+
+    // Ben finished while Cleo was speaking, and Cleo began while Ben was: each still gets the other's message, once
+    await parliament.dispatchPrompt(id, { message: '再来' });
+    await until(parliament, id, 'idle');
+    const [ben, cleo] = ['Ben', 'Cleo'].map(name => calls.filter(call => call.member === name)[1].prompt);
+    expect(ben).toContain('乙做完');
+    expect(cleo).toContain('甲做完');
+    expect(ben).not.toContain('做甲 @Cleo');
+    expect(cleo).not.toContain('做甲 @Cleo');
+    expect(parliament.getSession(id)!.agentThreads).toBeTruthy();
+  });
+
+  it('finishes with everyone who is speaking before it waits at the limit, and stops all of them at once', async () => {
+    let held = true;
+    const { adapter, calls } = engine(async (name, _prompt, signal) => {
+      if (name === 'Ada') return '@Ben @Cleo 你们说';
+      if (name === 'Cleo' && held) await new Promise<void>(resolve => { signal?.addEventListener('abort', () => resolve()); });
+      return '@Ada 你说';
+    });
+    const { engine: parliament } = start(adapter);
+    const { id } = await parliament.createSession({ ...chat([seat('Ada', '统筹'), seat('Ben', '调研'), seat('Cleo', '审核')]), maxRounds: 2 });
+    await parliament.dispatchPrompt(id, { message: '开始' });
+    await vi.waitFor(() => expect(parliament.getSession(id)!.groupQueue).toHaveLength(1));
+    expect(parliament.getSession(id)!.phase).toBe('group_chat');
+    await parliament.stopSession(id);
+    expect(parliament.getSession(id)).toMatchObject({ phase: 'idle', groupQueue: [] });
+    expect(parliament.getSession(id)!.messages.some(message => message.streaming)).toBe(false);
+    expect(parliament.busy).toBe(false);
+
+    held = false;
+    calls.length = 0;
+    await parliament.dispatchPrompt(id, { message: '再来' });
+    const waiting = await until(parliament, id, 'paused');
+    expect(calls.map(call => call.member)).toEqual(['Ada', 'Ben', 'Cleo']);
+    expect(waiting.messages.some(message => message.streaming)).toBe(false);
   });
 
   it.each([[true, 'reopens'], [false, 'keeps open']])('only sends a member what is new since their last turn (resumable: %s)', async resumable => {
@@ -204,12 +276,12 @@ describe('group chat', () => {
     await vi.waitFor(() => expect(calls).toHaveLength(7));
     await until(parliament, id, 'paused');
     await parliament.dispatchPrompt(id, { message: '@Cleo 你来收个尾' });
-    await vi.waitFor(() => expect(calls[7]?.member).toBe('Cleo'));
+    await vi.waitFor(() => expect(calls.slice(7).map(call => call.member)).toContain('Cleo'));
     await parliament.stopSession(id);
     expect(parliament.getSession(id)).toMatchObject({ phase: 'idle', groupQueue: [] });
   });
 
-  it('lets the user cut in while someone speaks: whoever they call goes next, ahead of the queue', async () => {
+  it('lets the user cut in while someone speaks: whoever they call starts at once', async () => {
     let finish!: () => void;
     const held = new Promise<void>(resolve => { finish = resolve; });
     const { adapter, calls } = engine(async (name, prompt) => {
@@ -221,10 +293,14 @@ describe('group chat', () => {
     await parliament.dispatchPrompt(id, { message: '开始' });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await parliament.dispatchPrompt(id, { message: '插一句，@Cleo 先说' });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1].prompt).toContain('working at the same time as you or after you: @Ada');
+    // Someone who is speaking gets another turn afterwards
+    await parliament.dispatchPrompt(id, { message: '插一句，@Ada 你说完再答' });
     finish();
     await until(parliament, id, 'idle');
-    expect(calls.map(call => call.member)).toEqual(['Ada', 'Cleo', 'Ben']);
-    expect(calls[1].prompt).toContain('Already called and speaking after you: @Ben');
+    expect(calls.map(call => call.member).slice(0, 2)).toEqual(['Ada', 'Cleo']);
+    expect(calls.slice(2).map(call => call.member).sort()).toEqual(['Ada', 'Ben']);
   });
 
   it('takes new members mid-chat, but leaves the one speaking alone', async () => {
@@ -258,6 +334,33 @@ describe('group chat', () => {
     await parliament.dispatchPrompt(id, { message: '现在谁接' });
     await until(parliament, id, 'idle');
     expect(calls[1].member).toBe('Ada');
+  });
+
+  it.each(['group', 'discussion'] as const)('gives a member a picture in this %s only, also while it runs, and keeps it through other edits', async kind => {
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    const { adapter, calls } = engine(async () => { await held; return '好'; });
+    const { engine: parliament } = start(adapter);
+    const { id, members } = await parliament.createSession({ ...chat(), kind, topic: '议题' });
+    const other = await parliament.createSession({ ...chat(), kind, topic: '议题' });
+    await parliament.dispatchPrompt(id, { message: '开始' });
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const picture = `data:image/webp;base64,${Buffer.from('picture').toString('base64')}`;
+    await parliament.updateSession(id, { avatars: { [members[0].id]: 'builtin:very-cat', [members[1].id]: picture, [members[2].id]: 'https://example.com/a.png' } });
+    const shown = () => store.getSession(id)!.members.map(member => member.avatar);
+    expect(shown()).toEqual(['builtin:very-cat', picture, undefined]);
+    expect(parliament.getSession(id)!.phase).not.toBe('idle');
+    finish();
+    await parliament.stopSession(id);
+
+    // An edit based on a list from before the pictures leaves them alone; so does changing who leads
+    await parliament.updateSession(id, { members: members.map(member => ({ ...member, customInstructions: '简短' })) });
+    await parliament.updateSession(id, { moderatorId: members[1].id });
+    expect(shown()).toEqual(['builtin:very-cat', picture, undefined]);
+    await parliament.updateSession(id, { avatars: { [members[0].id]: null } });
+    expect(shown()).toEqual([undefined, picture, undefined]);
+    expect(parliament.getSession(other.id)!.members.every(member => !member.avatar)).toBe(true);
+    for (const { prompt } of calls) expect(prompt).not.toContain('base64');
   });
 
   it('works with a single member, refuses an empty group, and checks sign-in once per engine', async () => {

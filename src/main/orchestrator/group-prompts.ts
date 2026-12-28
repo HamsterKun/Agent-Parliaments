@@ -51,8 +51,14 @@ function reason(session: ParliamentSession, member: MemberConfig, call: GroupCal
 export interface GroupPrompt {
   prompt: string;
   attachments: ChatAttachment[];
-  /** The last message the member has been given with this prompt */
-  upTo?: string;
+  /** What the member has read once this prompt has been given */
+  read?: ReadMark;
+}
+
+/** How far a member has read. Members speak at the same time, so a message before `upTo` may have been unfinished. */
+export interface ReadMark {
+  upTo: string;
+  unread?: string[];
 }
 
 /**
@@ -64,14 +70,16 @@ export interface GroupPrompt {
  * access...). Most CLIs only take standing instructions when a conversation begins, so the new ones go in the prompt.
  */
 export function groupPrompt(session: ParliamentSession, member: MemberConfig, call: GroupCall, { since, changed, spent }: {
-  since?: string;
+  since?: ReadMark;
   changed?: boolean;
   /** Members whose engine has nothing left */
   spent?: Set<string>;
 } = {}): GroupPrompt {
-  const from = since ? session.messages.findIndex(message => message.id === since) : -1;
+  const from = since ? session.messages.findIndex(message => message.id === since.upTo) : -1;
   const catchingUp = from >= 0;
-  const posted = session.messages.slice(from + 1).filter(message => message.senderType !== 'system' && !message.streaming
+  const unread = new Set(catchingUp ? since?.unread : []);
+  const posted = session.messages.filter((message, index) => (index > from || unread.has(message.id))
+    && message.senderType !== 'system' && !message.streaming
     && (message.content.trim() || message.attachments?.length || message.error)
     // Their own words are already in their conversation, except those said while they were on another engine
     && !(catchingUp && message.memberId === member.id && message.harnessId === member.harnessId));
@@ -86,9 +94,10 @@ export function groupPrompt(session: ParliamentSession, member: MemberConfig, ca
   }
   const omitted = posted.length - shown.length;
   const attachments = posted.slice(omitted).flatMap(message => message.attachments ?? []);
-  const waiting = (session.groupQueue ?? [])
-    .map(next => session.members.find(candidate => candidate.id === next.memberId))
-    .filter((next): next is MemberConfig => Boolean(next) && next!.id !== member.id);
+  const unfinished = session.messages.filter(message => message.streaming);
+  const busy = new Set([...unfinished, ...(session.groupQueue ?? [])].map(({ memberId }) => memberId));
+  const others = session.members.filter(candidate => busy.has(candidate.id) && candidate.id !== member.id);
+  const last = session.messages.at(-1);
 
   return {
     prompt: [
@@ -104,10 +113,10 @@ export function groupPrompt(session: ParliamentSession, member: MemberConfig, ca
       [
         `# Your turn, ${member.displayName}`,
         reason(session, member, call),
-        waiting.length ? `Already called and speaking after you: ${waiting.map(next => `@${next.displayName}`).join(', ')}. No need to call them again.` : '',
+        others.length ? `Also called, and working at the same time as you or after you: ${others.map(other => `@${other.displayName}`).join(', ')}. What they have not posted yet you will see on your next turn. No need to call them again.` : '',
       ].filter(Boolean).join('\n'),
     ].filter(Boolean).join('\n\n'),
     attachments,
-    upTo: session.messages.at(-1)?.id,
+    read: last && { upTo: last.id, ...(unfinished.length ? { unread: unfinished.map(message => message.id) } : {}) },
   };
 }

@@ -35,6 +35,7 @@ import type {
   HarnessStatus,
   MemberConfig,
   ModelInfo,
+  ParliamentMessage,
   ParliamentSession,
   SandboxMode,
   UpdateParliamentInput,
@@ -44,9 +45,11 @@ import { findModel } from '@shared/types';
 import { EFFORT_SHORT, HARNESS_VISUAL } from '../theme';
 import { t, type MessageKey } from '@shared/i18n';
 import { useT } from '../store/useParliamentStore';
+import { AvatarPicker } from './AvatarPicker';
 import { HarnessLogo } from './HarnessLogo';
 import { Quotable, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
+import { SpeakingLabel } from './SpeakingLabel';
 import { CodeChangesView } from './CodeChangesView';
 import { CODE_SEATS, canEditWorkspace, codePartOf, isDefaultCodeRole, nextCodeSeat } from '@shared/code-seats';
 import { GROUP_POSITIONS, isGroup, startingPosition, uniqueName } from '@shared/group';
@@ -513,10 +516,10 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
   );
 
   const streamingByMember = useMemo(() => {
-    const map = new Map<string, 'thinking' | 'speaking'>();
+    const map = new Map<string, ParliamentMessage>();
     for (const msg of session.messages) {
       if (msg.streaming && msg.memberId) {
-        map.set(msg.memberId, msg.content.length > 0 ? 'speaking' : 'thinking');
+        map.set(msg.memberId, msg);
       }
     }
     return map;
@@ -890,7 +893,8 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                   ? modelObj.efforts
                   : ['low', 'medium', 'high'];
                 const expanded = expandedMemberId === member.id && canEditMembers;
-                const liveState = streamingByMember.get(member.id);
+                const liveMessage = streamingByMember.get(member.id);
+                const liveState = liveMessage && (liveMessage.content ? 'speaking' : 'thinking');
                 const speakingLocked = group && Boolean(liveState);
                 const vote = session.votes[member.id];
                 const isCustomApi = member.harnessId === 'custom-api';
@@ -917,11 +921,7 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                   >
                     {/* Summary Row */}
                     <div className="p-3 flex items-start gap-2.5">
-                      <HarnessLogo
-                        harnessId={member.harnessId}
-                        size="md"
-                        className="mt-0.5"
-                      />
+                      <AvatarPicker member={member} onChange={(avatar) => void updateMembers(() => ({ avatars: { [member.id]: avatar } }))} />
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
@@ -985,10 +985,11 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                               </span>
                             )}
                           </span>
-                          {liveState && (
+                          {liveMessage && (
                             <span className="inline-flex items-center gap-1.5 text-emerald-600 font-medium text-[10.5px] shrink-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
-                              {liveState === 'thinking' ? t('artifact.member.thinking') : t('artifact.member.speaking')}
+                              <SpeakingLabel key={liveMessage.id} message={liveMessage}
+                                label={t(liveState === 'thinking' ? 'artifact.member.thinking' : 'artifact.member.speaking')} />
                             </span>
                           )}
                         </div>
