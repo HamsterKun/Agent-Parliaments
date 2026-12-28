@@ -4,7 +4,7 @@ import type { MessageKey } from '@shared/i18n';
 import { DEMO_SESSION_ID, demoFor } from '../demo/group-demo';
 import { useParliamentStore, useT } from '../store/useParliamentStore';
 import { useTourStore, type TourStep } from '../store/useTourStore';
-import { HarnessLogo } from './HarnessLogo';
+import { MemberAvatar } from './MemberAvatar';
 
 interface StepView {
   title: MessageKey;
@@ -183,7 +183,7 @@ const Tour: React.FC<{ step: TourStep }> = ({ step }) => {
         <div className="app-no-drag anim-pop-in surface-float rounded-2xl p-4">
           {step === 'done' && demo && (
             <div className="mb-3 flex justify-center -space-x-2 pt-1">
-              {demo.members.slice(0, 4).map(member => <HarnessLogo key={member.id} harnessId={member.harnessId} size="lg" className="ring-2 ring-white" />)}
+              {demo.members.slice(0, 4).map(member => <MemberAvatar key={member.id} avatar={member.avatar} harnessId={member.harnessId} size="lg" className="ring-2 ring-white" />)}
             </div>
           )}
           <div className={`flex items-start gap-2 ${step === 'done' ? 'justify-center text-center' : ''}`}>

@@ -44,7 +44,7 @@ import { useT } from '../store/useParliamentStore';
 import { ThinkingDisclosure, ToolActivityDisclosure } from './MessageDisclosure';
 import { anchorAttribute, ChatTimeline } from './ChatTimeline';
 import { RunStats, TurnMeta } from './RunStats';
-import { HarnessLogo } from './HarnessLogo';
+import { MemberAvatar } from './MemberAvatar';
 import { isDemo } from '../demo/group-demo';
 import { useTourStore } from '../store/useTourStore';
 import { QuotaFailure } from './Quota';
@@ -54,6 +54,7 @@ import { FileTypeIcon } from './FileTypeIcon';
 import { DockStack } from './DockStack';
 import { ReferenceTags, useReferences } from './References';
 import { MarkdownView } from './MarkdownView';
+import { SpeakingLabel } from './SpeakingLabel';
 import { TerminalOutput } from './TerminalOutput';
 import { WorkflowPresetPicker } from './workflow/WorkflowPresetPicker';
 import { findMentionedMember, findMentionedMembers, mentionQueryAt, mentionsEveryone } from '@shared/mentions';
@@ -209,7 +210,9 @@ const MessageRowView: React.FC<{
   onPreviewImage: (att: ChatAttachment) => void;
   /** Group chat: the members' names, one per line, so a call to one of them stands out */
   mentionNames?: string;
-}> = ({ msg, onPreviewImage, mentionNames }) => {
+  /** The sender's picture in this chat */
+  avatar?: string;
+}> = ({ msg, onPreviewImage, mentionNames, avatar }) => {
   const t = useT();
   // Reasoning stays folded, even while it streams: the pill's live dot and character count show progress
   const [thinkingOpen, setThinkingOpen] = useState(false);
@@ -241,7 +244,7 @@ const MessageRowView: React.FC<{
   if (msg.floor?.kind === 'pass' && !msg.streaming) {
     return (
       <div className="flex items-center gap-2 py-1.5 pl-1 text-[11.5px] text-zinc-400">
-        <HarnessLogo harnessId={msg.harnessId ?? 'custom-api'} size="xs" />
+        <MemberAvatar avatar={avatar} harnessId={msg.harnessId ?? 'custom-api'} size="xs" />
         {t('chat.floor.pass', { name: msg.senderName })}
       </div>
     );
@@ -337,7 +340,7 @@ const MessageRowView: React.FC<{
       <div className="flex items-start gap-3.5">
         {/* Official Brand Logo Avatar; a halo orbits it while the seat is still producing output */}
         <span className={`relative mt-0.5 flex shrink-0 rounded-[10px] ${msg.streaming ? 'live-halo' : ''}`}>
-          <HarnessLogo harnessId={msg.harnessId ?? 'custom-api'} size="md" />
+          <MemberAvatar avatar={avatar} harnessId={msg.harnessId ?? 'custom-api'} size="md" />
         </span>
 
         <div className="min-w-0 flex-1 space-y-2.5">
@@ -377,7 +380,7 @@ const MessageRowView: React.FC<{
               {msg.streaming && (
                 <span className="inline-flex items-center gap-1.5 text-zinc-700 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 live-dot" />
-                  <span className="text-[11px]">{isActivelyThinking ? t('chat.reasoning') : t('chat.outputting')}</span>
+                  <span className="text-[11px]"><SpeakingLabel key={msg.id} message={msg} label={t(isActivelyThinking ? 'chat.reasoning' : 'chat.outputting')} /></span>
                 </span>
               )}
             </div>
@@ -837,9 +840,14 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
       : findMentionedMembers(input, session.members).length ? findMentionedMembers(input, session.members) : [lead];
   const targetNames = groupTargets.length > 1 && groupTargets.length === session.members.length
     ? t('chat.group.everyone') : groupTargets.map((m) => m.displayName).join(t('session.listSeparator'));
+  const avatars = new Map(session.members.map((m) => [m.id, m.avatar]));
   const mentionNames = group ? session.members.map((m) => m.displayName).join('\n') : undefined;
-  const upNext = group && (isRunning || session.phase === 'paused')
-    ? (session.groupQueue ?? []).flatMap((call) => session.members.find((m) => m.id === call.memberId) ?? []) : [];
+  // Those waiting, and those being called right now: a call only counts once its message is finished
+  const upNext = group && (isRunning || session.phase === 'paused') ? [...new Set([
+    ...(session.groupQueue ?? []).flatMap((call) => session.members.find((m) => m.id === call.memberId) ?? []),
+    ...session.messages.filter((msg) => msg.streaming)
+      .flatMap((msg) => findMentionedMembers(msg.content, session.members).filter((m) => m.id !== msg.memberId)),
+  ])] : [];
 
   const trackMention = (value: string, caret: number | null) => {
     const next = canMention && caret !== null ? mentionQueryAt(value, caret) : null;
@@ -1050,8 +1058,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
             <div className="py-12 flex flex-col items-center text-center anim-rise-in">
               <DockStack className="mb-5" restOverlap={-8} interactive={false}>
                 {session.members.map((m) => (
-                  <HarnessLogo
+                  <MemberAvatar
                     key={m.id}
+                    avatar={m.avatar}
                     harnessId={m.harnessId}
                     size="xl"
                   />
@@ -1114,7 +1123,8 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                 <React.Fragment key={msg.id}>
                   <div {...{ [anchorAttribute]: msg.id }} aria-hidden="true" className="h-0" />
                   <div className="chat-row">
-                    <MessageRow msg={msg} onPreviewImage={setLightboxImage} mentionNames={mentionNames} />
+                    <MessageRow msg={msg} onPreviewImage={setLightboxImage} mentionNames={mentionNames}
+                      avatar={msg.memberId ? avatars.get(msg.memberId) : undefined} />
                   </div>
                   {/* The run's outcome sits right after the run; direct follow-up questions come below it */}
                   {showCompletion && index === completionAnchor && completionCard}
@@ -1126,7 +1136,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   <span>{t('chat.group.next')}</span>
                   {upNext.map((m) => (
                     <span key={m.id} className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
-                      <HarnessLogo harnessId={m.harnessId} size="xs" />{m.displayName}
+                      <MemberAvatar avatar={m.avatar} harnessId={m.harnessId} size="xs" />{m.displayName}
                     </span>
                   ))}
                 </div>
@@ -1212,7 +1222,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                     idx === mentionIndex ? 'bg-zinc-100/80' : ''
                   }`}
                 >
-                  {option.member ? <HarnessLogo harnessId={option.member.harnessId} size="xs" />
+                  {option.member ? <MemberAvatar avatar={option.member.avatar} harnessId={option.member.harnessId} size="xs" />
                     : <UsersRound className="h-5 w-5 shrink-0 p-0.5 text-zinc-500" />}
                   <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-900">{option.name}</span>
                   {group && option.member && (
@@ -1401,7 +1411,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   className="inline-flex max-w-60 items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/80 py-0.5 pl-0.5 pr-2 text-[11px] font-medium text-sky-800 whitespace-nowrap"
                 >
                   <span className="flex shrink-0 -space-x-1.5">
-                    {groupTargets.slice(0, 3).map((m) => <HarnessLogo key={m.id} harnessId={m.harnessId} size="xs" />)}
+                    {groupTargets.slice(0, 3).map((m) => <MemberAvatar key={m.id} avatar={m.avatar} harnessId={m.harnessId} size="xs" />)}
                   </span>
                   <span className="truncate @max-[29rem]:hidden">{t('chat.group.target', { names: targetNames })}</span>
                 </span>
@@ -1411,7 +1421,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ session }) => {
                   title={t('chat.direct.targetTitle', { name: directTarget.displayName })}
                   className="inline-flex max-w-44 items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/80 py-0.5 pl-0.5 pr-2 text-[11px] font-medium text-sky-800 whitespace-nowrap"
                 >
-                  <HarnessLogo harnessId={directTarget.harnessId} size="xs" />
+                  <MemberAvatar avatar={directTarget.avatar} harnessId={directTarget.harnessId} size="xs" />
                   <span className="truncate @max-[29rem]:hidden">{t('chat.direct.target', { name: directTarget.displayName })}</span>
                 </span>
               )}

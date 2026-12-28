@@ -92,6 +92,8 @@ export interface MemberConfig {
   codePart?: CodePart;
   apiConfig?: CustomApiConfig;
   customInstructions?: string;
+  /** The member's picture in this chat, instead of the engine's logo (see `validAvatar`) */
+  avatar?: string;
 }
 
 export type ParliamentPhase =
@@ -103,7 +105,7 @@ export type ParliamentPhase =
   | 'finalizing'
   /** Direct chat after a run: one member answers the user without starting the council */
   | 'direct_reply'
-  /** Group chat: members are replying, one after another */
+  /** Group chat: members are replying, several of them possibly at once */
   | 'group_chat'
   | 'completed'
   | 'paused'
@@ -300,6 +302,8 @@ export interface AgentThread {
   id: string;
   /** Group chat: the last message this conversation has been given, so the next turn only sends what came after it */
   seen?: string;
+  /** Group chat: messages before `seen` that were still being written then, and so are yet to be given */
+  unread?: string[];
   /** Group chat: the member's settings and folder when it last spoke here, to tell it what has changed since */
   setup?: string;
   dir?: string;
@@ -314,6 +318,10 @@ export interface GroupCall {
   by?: string;
   /** Nobody was named: the message goes to the member who takes those */
   unaddressed?: boolean;
+  /** Which message called them: members called together speak at the same time */
+  batch?: string;
+  /** The batch the member who called them belongs to: all of it finishes first, so they read everyone's part in one turn */
+  after?: string;
 }
 
 export interface ParliamentSession {
@@ -379,6 +387,8 @@ export interface UpdateParliamentInput {
   maxRounds?: number;
   members?: Array<Omit<MemberConfig, 'id'> & { id?: string }>;
   moderatorId?: string;
+  /** Pictures to give members, by member ID; null goes back to the engine's logo. Allowed at any time, also during a run. */
+  avatars?: Record<string, string | null>;
 }
 
 export interface DispatchPromptInput {

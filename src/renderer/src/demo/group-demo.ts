@@ -151,6 +151,10 @@ export class GroupDemo {
       })));
       this.queue = this.queue.filter(call => session.members.some(member => member.id === call.memberId));
     }
+    for (const member of session.members) {
+      const avatar = patch.avatars?.[member.id];
+      if (avatar !== undefined) member.avatar = avatar ?? undefined;
+    }
     const lead = patch.moderatorId ?? session.moderatorId;
     session.moderatorId = session.members.some(member => member.id === lead) ? lead : session.members[0]?.id ?? '';
     session.members = session.members.map(member => ({ ...member, isModerator: member.id === session.moderatorId }));
