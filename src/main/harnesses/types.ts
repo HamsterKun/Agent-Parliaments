@@ -29,6 +29,8 @@ export interface HarnessSessionConfig {
   systemInstructions: string;
   /** Code sessions' developer seats: also run shell commands (builds, tests) in the workspace without asking */
   allowCommands?: boolean;
+  /** A folder around `cwd` that the seat may read, but not change: the group's, for a member working in its own */
+  readableDir?: string;
   /** The seat's earlier conversation in this session: an adapter that can continue it does, and starts a new one if it cannot */
   resumeId?: string;
 }

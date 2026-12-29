@@ -195,6 +195,9 @@ function refusedByLimit(line: string): { resetsAt?: number } | undefined {
   }
 }
 
+/** The CLI no longer has the conversation it was asked to resume (Claude Code and CodeBuddy word it the same) */
+const CONVERSATION_LOST = /no conversation found/i;
+
 interface StreamJsonTurn extends StreamJsonAccumulator {
   callbacks: TurnCallbacks;
   finish: (error?: Error) => void;
@@ -260,6 +263,8 @@ export class StreamJsonSession implements HarnessAgentSession {
   private sessionId?: string;
   /** The running CLI was asked to continue a conversation and has not confirmed it yet */
   private resuming = false;
+  /** The running CLI was started with --resume */
+  private resumed = false;
   private pendingPayload?: string;
   /** The turn's prompt for a conversation that has to be begun again */
   private restartPayload?: string;
@@ -292,6 +297,13 @@ export class StreamJsonSession implements HarnessAgentSession {
   }
 
   private launch(): NonNullable<StreamJsonSession['child']> {
+    const allowed = [
+      // Edits are accepted in acceptEdits mode, but commands still need approval, which nobody is there to give.
+      // Windows builds run commands through the PowerShell tool rather than Bash.
+      ...(this.config.allowCommands && this.config.sandbox === 'workspace-write' ? ['Bash', 'PowerShell'] : []),
+      // So does reading outside the working folder. --add-dir would let Claude Code write there too, and does nothing in CodeBuddy.
+      ...(this.config.readableDir ? ['Read', 'Glob', 'Grep'] : []),
+    ];
     const args = [
       '-p',
       '--input-format', 'stream-json',
@@ -301,13 +313,13 @@ export class StreamJsonSession implements HarnessAgentSession {
       '--model', this.launchModel,
       '--effort', this.effort,
       '--permission-mode', this.config.sandbox === 'workspace-write' ? 'acceptEdits' : 'plan',
-      // Edits are accepted in acceptEdits mode, but commands still need approval, which nobody is there to give.
-      // Windows builds run commands through the PowerShell tool rather than Bash.
-      ...(this.config.allowCommands && this.config.sandbox === 'workspace-write' ? ['--allowedTools', 'Bash,PowerShell'] : []),
+      // One argument per tool: CodeBuddy documents a comma-separated list but takes it as the name of a single tool,
+      // and so allows nothing
+      ...(allowed.length ? ['--allowedTools', ...allowed] : []),
       ...this.extraArgs,
       ...(this.sessionId ? ['--resume', this.sessionId] : []),
     ];
-    this.resuming = Boolean(this.sessionId);
+    this.resuming = this.resumed = Boolean(this.sessionId);
     if (this.config.systemInstructions.trim()) {
       args.push('--append-system-prompt', this.config.systemInstructions);
     }
@@ -322,15 +334,7 @@ export class StreamJsonSession implements HarnessAgentSession {
 
     const fail = (error: Error) => {
       if (this.child !== child) return;
-      if (this.resuming && this.active && this.pendingPayload !== undefined) {
-        // The earlier conversation is gone (cleared, or kept by another machine): carry on in a new one
-        const payload = this.restartPayload ?? this.pendingPayload;
-        this.sessionId = undefined;
-        this.child = undefined;
-        void killHarnessTree(child).finally(() => child.stdin.destroy());
-        this.launch().stdin.write(payload);
-        return;
-      }
+      if (this.resuming && this.beginAnew()) return;
       this.active?.finish(error);
       void this.closeChild();
     };
@@ -376,8 +380,22 @@ export class StreamJsonSession implements HarnessAgentSession {
     return this.refused ? new QuotaError(text, this.refused.resetsAt) : new Error(text);
   }
 
+  /** The earlier conversation is gone (cleared, or kept by another machine): has a new one take the turn */
+  private beginAnew(): boolean {
+    const { child } = this;
+    const payload = this.restartPayload ?? this.pendingPayload;
+    if (!child || !this.active || payload === undefined) return false;
+    this.sessionId = undefined;
+    this.child = undefined;
+    void killHarnessTree(child).finally(() => child.stdin.destroy());
+    this.launch().stdin.write(payload);
+    return true;
+  }
+
   private onEvent(active: StreamJsonTurn, event: StreamJsonEvent): void {
     if (event.error) {
+      // Reported as an ordinary error, by a CLI that may well stay open afterwards
+      if (this.resumed && CONVERSATION_LOST.test(event.error) && this.beginAnew()) return;
       active.finish(this.diagnostic(event.error));
       return;
     }

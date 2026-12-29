@@ -244,6 +244,7 @@ class AgySession implements HarnessAgentSession {
   private launch(): NonNullable<AgySession['child']> {
     const child = spawnHarness({ file: this.file, args: [] }, [
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', this.launchModelId, '--effort', this.effort,
+      ...(this.config.readableDir ? ['--add-dir', this.config.readableDir] : []),
       ...(this.conversationId ? ['--conversation', this.conversationId] : []),
     ], this.config.cwd);
     this.child = child;

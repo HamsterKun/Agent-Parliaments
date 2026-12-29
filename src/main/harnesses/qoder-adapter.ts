@@ -170,6 +170,11 @@ export class QoderSession implements HarnessAgentSession {
       '--reasoning-effort', this.config.effort,
       // Headless runs deny anything that would ask: read-only seats keep the default rules, writers may edit files
       '--permission-mode', this.config.sandbox === 'workspace-write' ? 'accept_edits' : 'default',
+      // Edits only: commands, and reading outside the working folder, have to be allowed by tool, with the flag repeated for each
+      ...[
+        ...(this.config.allowCommands && this.config.sandbox === 'workspace-write' ? ['Bash', 'PowerShell'] : []),
+        ...(this.config.readableDir ? ['Read', 'Glob', 'Grep'] : []),
+      ].flatMap(tool => ['--allowed-tools', tool]),
       '--cwd', this.config.cwd,
     ];
     if (this.config.contextWindow !== undefined) args.push('--context-window', String(this.config.contextWindow));

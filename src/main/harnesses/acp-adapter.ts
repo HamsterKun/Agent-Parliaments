@@ -188,8 +188,12 @@ export class AcpSession implements HarnessAgentSession {
       const commandCwd = firstString(raw.cwd, raw.work_dir, raw.directory, raw.workingDirectory) ?? this.config.cwd;
       const allowCommand = canWrite && this.config.allowCommands &&
         tool.kind === 'execute' && inWorkspace(this.config.cwd, commandCwd);
+      const { readableDir } = this.config;
+      const allowRead = this.active?.streaming && params.sessionId === this.sessionId && readableDir &&
+        (tool.kind === 'read' || tool.kind === 'search') &&
+        locations.length > 0 && locations.every(file => file && inWorkspace(readableDir, path.resolve(this.config.cwd, file)));
       const options = array(params.options);
-      const choice = ((allowEdit || allowCommand) && options.find(option => option.kind === 'allow_once')) ||
+      const choice = ((allowEdit || allowCommand || allowRead) && options.find(option => option.kind === 'allow_once')) ||
         options.find(option => option.kind === 'reject_once');
       const optionId = firstString(choice && choice.optionId);
       this.connection?.respond(message.id, { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } });

@@ -90,6 +90,8 @@ export interface MemberConfig {
   sandbox: SandboxMode;
   /** Code sessions: the seat's part, whatever its file access (see `codePartOf`) */
   codePart?: CodePart;
+  /** Groups: the name of a folder inside the group's that this member alone writes in (see `ownFolderOf`) */
+  ownFolder?: string;
   apiConfig?: CustomApiConfig;
   customInstructions?: string;
   /** The member's picture in this chat, instead of the engine's logo (see `validAvatar`) */

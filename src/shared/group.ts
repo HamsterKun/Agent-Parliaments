@@ -1,4 +1,5 @@
 import type { MemberConfig, ParliamentSession, SandboxMode } from './types';
+import { canEditWorkspace } from './code-seats';
 import type { MessageKey } from './i18n';
 
 /** How many turns members may pass among themselves before the group waits for the user */
@@ -55,5 +56,28 @@ export function withUniqueNames(members: MemberConfig[]): MemberConfig[] {
     const displayName = uniqueName(member.displayName, taken);
     taken.push(displayName);
     return displayName === member.displayName ? member : { ...member, displayName };
+  });
+}
+
+/** The folder a member keeps to instead of the whole workspace, so that it need not take turns with others who write */
+export function ownFolderOf(member: Pick<MemberConfig, 'harnessId' | 'sandbox' | 'ownFolder'>): string | undefined {
+  return canEditWorkspace(member) ? member.ownFolder : undefined;
+}
+
+/** What was typed, or a member's name, as the name of one folder that Windows accepts too */
+function folderName(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const name = text.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-').replace(/^[\s.]+/, '').slice(0, 60).replace(/[\s.]+$/, '');
+  return /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) ? `_${name}` : name || 'member';
+}
+
+/** Gives every member with a folder of its own a usable name for it that no other member has */
+export function withOwnFolders(members: MemberConfig[]): MemberConfig[] {
+  const taken: string[] = [];
+  return members.map(({ ownFolder, ...member }) => {
+    if (!ownFolder?.trim() || !canEditWorkspace(member)) return member;
+    const folder = uniqueName(folderName(ownFolder), taken);
+    taken.push(folder);
+    return { ...member, ownFolder: folder };
   });
 }

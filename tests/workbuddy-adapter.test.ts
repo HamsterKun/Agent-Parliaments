@@ -22,6 +22,9 @@ if (args.includes('--version')) {
   const emit = event => console.log(JSON.stringify(event));
   const permissionMode = args[args.indexOf('--permission-mode') + 1];
   const system = args[args.indexOf('--append-system-prompt') + 1];
+  // As CodeBuddy 2.190 does it: every argument up to the next flag is one tool's name, commas and all
+  const from = args.indexOf('--allowedTools') + 1;
+  const allowed = from ? args.slice(from, args.findIndex((arg, index) => index >= from && arg.startsWith('--'))) : [];
   createInterface({ input: process.stdin }).on('line', line => {
     const message = JSON.parse(line);
     if (message.type === 'control_response') {
@@ -31,6 +34,15 @@ if (args.includes('--version')) {
       return;
     }
     const input = message.message.content;
+    if (args[args.indexOf('--resume') + 1] === 'gone') {
+      // The CLI stays open after this
+      emit({ type: 'error', error: 'No conversation found with session ID: gone' });
+      return;
+    }
+    if (input === 'commands') {
+      emit({ type: 'result', subtype: 'success', result: ['Bash', 'PowerShell', 'Read', 'Glob', 'Grep'].filter(tool => allowed.includes(tool)).join(' ') || 'none' });
+      return;
+    }
     if (input === 'permission') {
       emit({ type: 'control_request', request_id: 'needs-approval', request: { subtype: 'can_use_tool' } });
       return;
@@ -96,6 +108,30 @@ describe('WorkBuddy adapter', () => {
     const reader = await adapter.createSession({ ...config, sandbox: 'read-only' });
     await expect(reader.sendTurn('read')).resolves.toMatchObject({ text: 'plan: Line one\nLine two: read' });
     await expect(reader.sendTurn('permission')).resolves.toMatchObject({ text: 'Permission denied by host' });
+  });
+
+  it('lets a writable member run commands where the session allows it, and nobody else', async () => {
+    const adapter = registry.getAdapter('workbuddy');
+    const commands = async (overrides: Partial<HarnessSessionConfig>) =>
+      (await (await adapter.createSession({ ...config, ...overrides })).sendTurn('commands')).text;
+    expect(await commands({ allowCommands: true })).toBe('Bash PowerShell');
+    expect(await commands({})).toBe('none');
+    expect(await commands({ allowCommands: true, sandbox: 'read-only' })).toBe('none');
+    // In a folder of its own it may read the group's around it
+    expect(await commands({ allowCommands: true, readableDir: path.dirname(directory) })).toBe('Bash PowerShell Read Glob Grep');
+  });
+
+  it('begins a new conversation when the CLI says the earlier one is gone but keeps running', async () => {
+    const adapter = registry.getAdapter('workbuddy');
+    const lost = await adapter.createSession({ ...config, resumeId: 'gone' });
+    await expect(lost.sendTurn('only what is new', { restartPrompt: 'everything' }))
+      .resolves.toMatchObject({ text: 'acceptEdits: Line one\nLine two: everything' });
+    expect(lost.resumeId).toBeUndefined();
+    await expect(lost.sendTurn('next')).resolves.toMatchObject({ text: 'acceptEdits: Line one\nLine two: next' });
+    // Any other error leaves the conversation alone: signing in again brings it back
+    const signedOut = await adapter.createSession({ ...config, resumeId: 'kept' });
+    await expect(signedOut.sendTurn('auth')).rejects.toThrow('Authentication required');
+    expect(signedOut.resumeId).toBe('kept');
   });
 
   it('only offers local custom models from the desktop CLI', async () => {

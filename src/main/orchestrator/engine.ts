@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setMaxListeners } from 'node:events';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ModeratorDecision } from '../../shared/protocol';
 import type {
@@ -15,7 +16,7 @@ import { getLocale, t } from '../../shared/i18n';
 import { canEditWorkspace } from '../../shared/code-seats';
 import { availableAgainAt } from '../../shared/quota';
 import { quotaProblem } from '../harnesses/quota';
-import { GROUP_RELAY_LIMIT, isGroup, tracksChanges, withUniqueNames } from '../../shared/group';
+import { GROUP_RELAY_LIMIT, isGroup, ownFolderOf, tracksChanges, withOwnFolders, withUniqueNames } from '../../shared/group';
 import { logger } from '../logger';
 import type { HarnessRegistry } from '../harnesses/registry';
 import type { HarnessAgentSession } from '../harnesses/types';
@@ -112,11 +113,33 @@ const terminalPhases = new Set<ParliamentPhase>(['completed', 'stopped', 'error'
 const vacatedTurns = new WeakSet<ParliamentMessage>();
 
 /** Everything an agent session is created from; when it changes the session has to be replaced */
+/** Where a member works: the workspace, or its own folder inside it */
+function memberDir(session: ParliamentSession, member: MemberConfig): string {
+  const folder = ownFolderOf(member);
+  return folder ? path.join(session.workspaceDir, folder) : session.workspaceDir;
+}
+
+/** Whether a member's files are everyone's: only one such member works at a time */
+const writesToShared = (member: MemberConfig) => canEditWorkspace(member) && !ownFolderOf(member);
+
+/** Makes a member's own folder where it is missing. Not the workspace around it: that one being gone is a problem to report. */
+function openOwnFolder(session: ParliamentSession, member: MemberConfig): void {
+  const folder = ownFolderOf(member);
+  if (!folder) return;
+  const dir = memberDir(session, member);
+  try {
+    mkdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!statSync(dir).isDirectory()) throw new Error(t('error.group.folderTaken', { name: folder }));
+  }
+}
+
 function agentSignature(session: ParliamentSession, member: MemberConfig): string {
   return JSON.stringify([member.harnessId, member.modelId, member.effort, member.contextWindow, member.sandbox,
     member.apiConfig?.baseUrl ?? '', member.apiConfig?.apiKey ?? '', systemInstructions(member, session.kind),
     // A group's conversations stay open between runs, during which its folder can change
-    ...(isGroup(session) ? [session.workspaceDir] : [])]);
+    ...(isGroup(session) ? [memberDir(session, member)] : [])]);
 }
 
 /** Under which name a seat's CLI conversation is kept. A group member has one per engine, for as long as the group exists. */
@@ -174,9 +197,16 @@ export const TURN_UNFINISHED_MS = 90_000;
 const CODE_STALL_FACTOR = 3;
 const CODE_UNFINISHED_FACTOR = 2;
 
+/** Starting any program in a folder that is gone fails as if the program were missing ("spawn node.exe ENOENT") */
+function missingWorkspace(text: string, dir: string): string | undefined {
+  return /ENOENT/.test(text) && !existsSync(dir) ? t('error.workspace.missing', { dir }) : undefined;
+}
+
 /** A short reason for the UI and prompts when git cannot track a workspace */
-function gitProblem(error: unknown): string {
+function gitProblem(error: unknown, dir: string): string {
   const text = error instanceof Error ? error.message : String(error);
+  const missing = missingWorkspace(text, dir);
+  if (missing) return missing;
   if (/ENOENT|not recognized|not found/i.test(text) && /git/i.test(text)) return t('code.unavailable.noGit');
   return text.split('\n')[0].slice(0, 240);
 }
@@ -212,6 +242,8 @@ export class ParliamentOrchestrator {
   private readonly runs = new Map<string, Run>();
   /** Code sessions' change tracking, one per session and workspace */
   private readonly gits = new Map<string, { dir: string; git: WorkspaceGit }>();
+  /** Baselines being taken, by session */
+  private readonly baselines = new Map<string, Promise<void>>();
   private readonly groups = new Map<string, GroupAgents>();
   /** Engines a group has used without a sign-in problem, so messages do not wait for the check every time */
   private readonly groupReady = new Set<string>();
@@ -317,8 +349,9 @@ export class ParliamentOrchestrator {
       role: member.role.trim() || (kind === 'group' ? t('group.position.member') : defaultRole(index === modIndex)),
       contextWindow: validateContextWindow(member.contextWindow),
       avatar: validAvatar(member.avatar),
+      ownFolder: kind === 'group' ? member.ownFolder : undefined,
     }));
-    const members = kind === 'group' ? withUniqueNames(seated) : seated;
+    const members = kind === 'group' ? withOwnFolders(withUniqueNames(seated)) : seated;
     const now = Date.now();
     const id = randomUUID();
     // Without a chosen folder, each discussion gets its own folder in the app's data, so whatever the agents
@@ -406,6 +439,7 @@ export class ParliamentOrchestrator {
         isModerator: Boolean(m.isModerator),
         sandbox: m.sandbox,
         ...(m.codePart ? { codePart: m.codePart } : {}),
+        ...(group && m.ownFolder ? { ownFolder: m.ownFolder } : {}),
         apiConfig: m.apiConfig
           ? {
               baseUrl: m.apiConfig.baseUrl.trim(),
@@ -675,15 +709,27 @@ export class ParliamentOrchestrator {
     return git;
   }
 
-  /** The snapshot a code session's changes are measured from, taken once, when its first run begins */
-  private async ensureBaseline(session: ParliamentSession): Promise<void> {
+  /**
+   * The snapshot a code session's changes are measured from, taken once, when its first run begins. Members with their
+   * own folders start side by side: they all wait for the same one.
+   */
+  private ensureBaseline(session: ParliamentSession): Promise<void> {
+    let taking = this.baselines.get(session.id);
+    if (!taking) {
+      taking = this.takeBaseline(session).finally(() => this.baselines.delete(session.id));
+      this.baselines.set(session.id, taking);
+    }
+    return taking;
+  }
+
+  private async takeBaseline(session: ParliamentSession): Promise<void> {
     const code = session.code ??= {};
     if (code.baseline) return;
     try {
       code.baseline = await this.gitFor(session).baseline(session.id);
       code.unavailable = undefined;
     } catch (error) {
-      code.unavailable = gitProblem(error);
+      code.unavailable = gitProblem(error, session.workspaceDir);
       logger.warn('code', `Cannot track changes in ${session.workspaceDir}`, error);
     }
     this.sync(session);
@@ -702,7 +748,7 @@ export class ParliamentOrchestrator {
       const changes = await this.gitFor(session).changes(code.baseline);
       setCodeContext(session, formatCodeContext(changes, code.lastCheck));
     } catch (error) {
-      setCodeContext(session, formatCodeContext(undefined, code.lastCheck, gitProblem(error)));
+      setCodeContext(session, formatCodeContext(undefined, code.lastCheck, gitProblem(error, session.workspaceDir)));
     }
   }
 
@@ -733,7 +779,7 @@ export class ParliamentOrchestrator {
     try {
       return { state: 'ready', changes: await this.gitFor(session).changes(session.code.baseline) };
     } catch (error) {
-      return { state: 'unavailable', reason: gitProblem(error) };
+      return { state: 'unavailable', reason: gitProblem(error, session.workspaceDir) };
     }
   }
 
@@ -910,11 +956,11 @@ export class ParliamentOrchestrator {
 
   /**
    * Lets the called members speak until nobody is left to call. Those called by the same message speak at the same
-   * time, except that members who can write take turns: they share one folder.
+   * time, except that members who can write to the shared folder take turns. Those with folders of their own need not.
    */
   private async runGroup(run: Run, open: GroupAgents): Promise<void> {
     const { session } = run;
-    const speaking = new Map<string, { call: GroupCall; writes: boolean; turn: Promise<void> }>();
+    const speaking = new Map<string, { call: GroupCall; shares: boolean; turn: Promise<void> }>();
     let failed: { error: unknown } | undefined;
     try {
       while (session.groupQueue?.length || speaking.size) {
@@ -945,7 +991,7 @@ export class ParliamentOrchestrator {
         const turn = this.answerCall(run, open, call)
           .catch(error => { failed ??= { error }; })
           .finally(() => { speaking.delete(member.id); });
-        speaking.set(member.id, { call, writes: canEditWorkspace(member), turn });
+        speaking.set(member.id, { call, shares: writesToShared(member), turn });
       }
     } catch (error) {
       await Promise.all([...speaking.values()].map(({ turn }) => turn));
@@ -957,15 +1003,15 @@ export class ParliamentOrchestrator {
   }
 
   /** The first waiting call that can be answered now, given who is speaking */
-  private nextCall(session: ParliamentSession, speaking: { call: GroupCall; writes: boolean }[]): GroupCall | undefined {
+  private nextCall(session: ParliamentSession, speaking: { call: GroupCall; shares: boolean }[]): GroupCall | undefined {
     const queue = session.groupQueue ?? [];
-    const writing = speaking.some(({ writes }) => writes);
+    const writing = speaking.some(({ shares }) => shares);
     const unfinished = new Set([...speaking.map(({ call }) => call), ...queue].map(({ batch }) => batch));
     return queue.find(call => {
       if (speaking.some(other => other.call.memberId === call.memberId)) return false;
       if (call.after && unfinished.has(call.after)) return false;
       const member = session.members.find(candidate => candidate.id === call.memberId);
-      return !(writing && member && canEditWorkspace(member));
+      return !(writing && member && writesToShared(member));
     });
   }
 
@@ -1002,7 +1048,7 @@ export class ParliamentOrchestrator {
     const thread = live ? undefined : session.agentThreads?.[slot];
     // A CLI may keep its conversations by folder: after a move the member may have to begin another
     const since = live ? open.seen.get(member.id)
-      : thread?.seen && thread.dir === session.workspaceDir ? { upTo: thread.seen, unread: thread.unread } : undefined;
+      : thread?.seen && thread.dir === memberDir(session, member) ? { upTo: thread.seen, unread: thread.unread } : undefined;
 
     const spent = new Set(session.members.filter(candidate => this.isSpent(session, open, candidate)).map(candidate => candidate.id));
     const whole = groupPrompt(session, member, call, { spent });
@@ -1029,7 +1075,7 @@ export class ParliamentOrchestrator {
     if (read) open.seen.set(member.id, read);
     if (current) {
       this.keepThread(session, slot, {
-        key: current.key, id: current.id, seen: read?.upTo, ...(read?.unread ? { unread: read.unread } : {}), setup, dir: session.workspaceDir,
+        key: current.key, id: current.id, seen: read?.upTo, ...(read?.unread ? { unread: read.unread } : {}), setup, dir: memberDir(session, member),
       });
     }
     return message;
@@ -1101,9 +1147,9 @@ export class ParliamentOrchestrator {
   }
 
   private updateGroupMembers(session: ParliamentSession, members: MemberConfig[], leadId: string): void {
-    const next = withUniqueNames(members.map(member => ({
+    const next = withOwnFolders(withUniqueNames(members.map(member => ({
       ...member, isModerator: member.id === leadId, role: member.role.trim() || t('group.position.member'),
-    })));
+    }))));
     const speaking = new Set(session.messages.filter(message => message.streaming).map(message => message.memberId));
     for (const member of session.members) {
       if (!speaking.has(member.id)) continue;
@@ -1388,6 +1434,7 @@ export class ParliamentOrchestrator {
   }
 
   private getAgent(run: Run, member: MemberConfig): Promise<HarnessAgentSession> {
+    openOwnFolder(run.session, member);
     let pending = run.agents.get(member.id);
     const signature = agentSignature(run.session, member);
     let closed: Promise<unknown> = Promise.resolve();
@@ -1407,7 +1454,8 @@ export class ParliamentOrchestrator {
       const create = () => this.registry.getAdapter(member.harnessId).createSession({
         ...(resumeId ? { resumeId } : {}),
         sessionKey: session.id, memberId: member.id, memberName: member.displayName, modelId: member.modelId,
-        effort: member.effort, cwd: session.workspaceDir, sandbox: member.sandbox, apiConfig: member.apiConfig,
+        effort: member.effort, cwd: memberDir(session, member), sandbox: member.sandbox, apiConfig: member.apiConfig,
+        ...(ownFolderOf(member) ? { readableDir: session.workspaceDir } : {}),
         contextWindow: member.contextWindow,
         systemInstructions: systemInstructions(member, session.kind),
         // A developer has to build and test, not just edit; a reviewer is given write access to do the same
@@ -1533,6 +1581,7 @@ export class ParliamentOrchestrator {
         logger.error('turn', `${member.displayName} (${member.harnessId} / ${member.modelId || 'default model'}) failed in "${session.title}"`, {
           session: session.id, node: session.currentNodeLabel ?? phase, round: session.currentRound, error: message.error,
         });
+        message.error = missingWorkspace(message.error, session.workspaceDir) ?? message.error;
       }
     } finally {
       message.streaming = false;
