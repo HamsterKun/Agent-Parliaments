@@ -1,24 +1,24 @@
 {
-  "version": "1.6.1",
+  "version": "1.6.2",
   "zh-CN": [
-    "群聊里的成员可以同时干活了：一条消息 @ 了几位，他们就一起开始。能改文件的成员仍然一个接一个来，避免同时改同一个文件夹。",
-    "几位成员把结果交给同一个人时，会等他们都说完再叫他，他一次就能看全。你插话点名的人也会马上开始，不用等别人说完。",
-    "谁在等、在等什么更清楚：成员的话里一出现 @，就会显示接下来轮到谁；文字已经停下但引擎还没结束这一轮时，会显示「收尾中」。",
-    "可以给成员换头像了，议会和群聊都行：点右侧成员的图标，选四张内置头像之一，或上传自己的图片。换的头像只在当前聊天里生效。",
-    "上传过的图片会留在候选里，下次直接选；不想要了，鼠标移上去点叉叉就能删除。"
+    "群聊成员的文件权限多了一档「独立文件夹」：每位成员在群文件夹里各用一个子文件夹，可以同时各写一版，再让审查者来挑。普通「可写」的成员仍然一个接一个来。",
+    "独立文件夹默认用成员的名字，可以改；之后给成员改名，文件夹不会变。成员名单会写明谁在哪个文件夹，他们也能读群里的其他文件。",
+    "修复：能改文件的 WorkBuddy 成员运行命令时总被拒绝，没法自己跑测试。Qoder 和 ZCode 的成员也一并放开了。",
+    "修复：Claude Code 或 WorkBuddy 找不到之前的对话时，会新开一个对话继续，不再每次发言都失败。",
+    "工作区文件夹被移走或删除时，会直接告诉你是哪个文件夹不见了。"
   ],
   "en": [
-    "Group members can now work at the same time: everyone you or a member @s in one message starts together. Members who can edit files still take turns, so they never change the same folder at once.",
-    "When several members report back to the same one, that member is called once they are all done and reads everything in one go. Anyone you call while others are talking starts right away too.",
-    "It is clearer who is waiting, and for what: as soon as an @ appears in a member's message you see who is up next, and \"Wrapping up\" shows when the text has stopped but the engine has not ended the turn yet.",
-    "You can change members' pictures, in councils and group chats alike: click a member's icon on the right, then pick one of four built-in pictures or upload your own. It only applies to that chat.",
-    "Pictures you upload stay in the list for next time. To delete one, point at it and click the cross."
+    "Group members have a third choice of file access, \"Own folder\": each works in a folder of its own inside the group's, so several can build their own version at the same time and a reviewer can pick the best. Members with ordinary write access still take turns.",
+    "The folder is named after the member and can be changed; renaming the member later leaves it as it is. The member list says whose folder is where, and these members can read the group's other files too.",
+    "Fixed: WorkBuddy members who can edit files were refused every command, so they could not run their own tests. Qoder and ZCode members may now run commands as well.",
+    "Fixed: when Claude Code or WorkBuddy can no longer find an earlier conversation, it carries on in a new one instead of failing every turn.",
+    "If the workspace folder has been moved or deleted, you are now told which folder is missing."
   ],
   "ja": [
-    "グループチャットのメンバーが同時に作業できるようになりました。1 つのメッセージで @ された人は一斉に始めます。ファイルを編集できるメンバーは、同じフォルダーを同時に変更しないよう、これまでどおり順番に進めます。",
-    "複数のメンバーが同じ人に結果を渡すときは、全員が終わってからその人が呼ばれ、まとめて読めます。会話の途中であなたが指名した人も、ほかの人を待たずにすぐ始めます。",
-    "誰が何を待っているのかが分かりやすくなりました。発言に @ が現れた時点で次の人が表示され、文章が止まってもエンジンがまだ終了していないときは「終了待ち」と表示されます。",
-    "メンバーのアイコンを変更できるようになりました。議会でもグループチャットでも、右側のアイコンをクリックして、4 種類の内蔵画像から選ぶか、自分の画像をアップロードできます。変更はそのチャットだけに反映されます。",
-    "アップロードした画像は候補に残り、次回もそのまま選べます。不要になったら、カーソルを合わせて × をクリックすると削除できます。"
+    "グループメンバーのファイル権限に「専用フォルダー」が加わりました。メンバーごとにグループのフォルダー内の専用フォルダーを使うので、何人かが同時に別々の案を作り、レビュー担当が選べます。通常の「書き込み可」のメンバーは、これまでどおり順番に進めます。",
+    "専用フォルダーの名前は、はじめはメンバーの名前で、変更もできます。あとでメンバーの名前を変えても、フォルダーはそのままです。誰がどのフォルダーを使っているかはメンバー一覧で全員に伝わり、グループのほかのファイルも読めます。",
+    "修正：ファイルを編集できる WorkBuddy のメンバーがコマンドを実行しようとすると必ず拒否され、自分でテストを実行できない問題を修正しました。Qoder と ZCode のメンバーもコマンドを実行できるようになりました。",
+    "修正：Claude Code や WorkBuddy が以前の会話を見つけられないとき、発言のたびに失敗せず、新しい会話で続けるようになりました。",
+    "ワークスペースのフォルダーが移動または削除されているとき、どのフォルダーが見つからないのかを表示します。"
   ]
 }
