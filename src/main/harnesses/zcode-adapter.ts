@@ -251,9 +251,11 @@ export class ZCodeSession implements HarnessAgentSession {
     } else {
       args.push('--prompt', text);
     }
+    // --prompt defaults to yolo (auto-approve everything): read-only seats plan, writers may edit. There is no flag to
+    // allow single tools: guarded runs commands too, but refuses dangerous ones (rm -rf, a forced push) with nobody to ask.
+    const writer = this.config.allowCommands ? 'guarded' : 'edit';
     args.push('--output-format', 'stream-json', '--cwd', this.config.cwd,
-      // --prompt defaults to yolo (auto-approve everything): read-only seats plan, writers may edit
-      '--mode', this.config.sandbox === 'workspace-write' ? 'edit' : 'plan');
+      '--mode', this.config.sandbox === 'workspace-write' ? writer : 'plan');
     if (this.sessionId) args.push('--resume', this.sessionId);
     for (const attachment of attachments) if (attachment.path) args.push('--attach', attachment.path);
     return { args, promptFile };

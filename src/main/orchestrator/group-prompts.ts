@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { canEditWorkspace } from '../../shared/code-seats';
+import { ownFolderOf } from '../../shared/group';
 import type { ChatAttachment, GroupCall, MemberConfig, ParliamentMessage, ParliamentSession } from '../../shared/types';
 import { formatAttachmentsSection, systemInstructions } from './prompts';
 
@@ -27,8 +29,10 @@ function entry(message: ParliamentMessage, reader: MemberConfig): string {
 
 function roster(session: ParliamentSession, reader: MemberConfig, spent?: Set<string>): string {
   return session.members.map(member => {
+    const folder = ownFolderOf(member);
     const notes = [
-      member.harnessId === 'custom-api' ? 'chat only, no file access' : canEditWorkspace(member) ? 'can edit files' : 'read-only',
+      member.harnessId === 'custom-api' ? 'chat only, no file access'
+        : folder ? `works in a folder of its own: ${folder}/` : canEditWorkspace(member) ? 'can edit files' : 'read-only',
       ...(member.id === reader.id ? ['you'] : []),
       ...(member.id === session.moderatorId ? ['lead'] : []),
       ...(spent?.has(member.id) ? ['out of quota: cannot answer for now, do not call'] : []),
@@ -98,11 +102,12 @@ export function groupPrompt(session: ParliamentSession, member: MemberConfig, ca
   const busy = new Set([...unfinished, ...(session.groupQueue ?? [])].map(({ memberId }) => memberId));
   const others = session.members.filter(candidate => busy.has(candidate.id) && candidate.id !== member.id);
   const last = session.messages.at(-1);
+  const folder = ownFolderOf(member);
 
   return {
     prompt: [
       changed ? `# Your settings have changed\nFrom now on the following replaces your earlier instructions.\n${systemInstructions(member, 'group')}` : '',
-      `# Group\n${session.title}\nShared folder: ${session.workspaceDir}`,
+      `# Group\n${session.title}\nShared folder: ${session.workspaceDir}${folder ? `\nYour own folder and working directory: ${path.join(session.workspaceDir, folder)}` : ''}`,
       `# Members\n${roster(session, member, spent)}`,
       [
         catchingUp ? '# New since your last message' : '# The chat so far',

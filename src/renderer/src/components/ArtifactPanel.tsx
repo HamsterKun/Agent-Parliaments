@@ -52,7 +52,7 @@ import { MarkdownView } from './MarkdownView';
 import { SpeakingLabel } from './SpeakingLabel';
 import { CodeChangesView } from './CodeChangesView';
 import { CODE_SEATS, canEditWorkspace, codePartOf, isDefaultCodeRole, nextCodeSeat } from '@shared/code-seats';
-import { GROUP_POSITIONS, isGroup, startingPosition, uniqueName } from '@shared/group';
+import { GROUP_POSITIONS, isGroup, ownFolderOf, startingPosition, uniqueName } from '@shared/group';
 import { QuotaChip, useQuotas } from './Quota';
 import { isDemo } from '../demo/group-demo';
 import { SelectMenu } from './SelectMenu';
@@ -903,9 +903,40 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                 const apiHost = isCustomApi ? formatApiHost(member.apiConfig?.baseUrl) : '';
                 const part = isCode && !member.isModerator ? codePartOf(member) : undefined;
                 const canWrite = canEditWorkspace(member);
+                const ownFolder = group ? ownFolderOf(member) : undefined;
                 const partHint: MessageKey | undefined = part === 'reviewer' && canWrite ? 'member.code.reviewerWritableHint'
                   : part === 'developer' && !canWrite ? 'member.code.developerReadOnlyHint' : undefined;
 
+                const access = (
+                  <div className={`segmented p-0.5 rounded-lg ${group ? 'flex' : 'inline-flex'}`}>
+                    {(
+                      [
+                        { id: 'read-only', label: t('artifact.sandbox.readOnly') },
+                        { id: 'workspace-write', label: t('artifact.sandbox.write') },
+                        ...(group ? [{ id: 'workspace-write', own: true, label: t('artifact.sandbox.ownFolder') }] : []),
+                      ] as { id: SandboxMode; own?: boolean; label: string }[]
+                    ).map((sb) => (
+                      <button
+                        key={sb.label}
+                        type="button"
+                        onClick={() =>
+                          // Keeps the part as shown: file access must not move a seat to another one
+                          void handleUpdateMember(member.id, {
+                            sandbox: sb.id, ...(part ? { codePart: part } : {}),
+                            ownFolder: sb.own ? ownFolder ?? member.displayName : undefined,
+                          })
+                        }
+                        className={`px-2.5 py-1 rounded-md text-[10.5px] transition-all cursor-pointer ${group ? 'flex-1 whitespace-nowrap' : ''} ${
+                          member.sandbox === sb.id && Boolean(ownFolder) === Boolean(sb.own)
+                            ? 'segmented-active font-medium'
+                            : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
+                        }`}
+                      >
+                        {sb.label}
+                      </button>
+                    ))}
+                  </div>
+                );
                 return (
                   <div
                     key={member.id}
@@ -1275,37 +1306,32 @@ export const ArtifactPanel: React.FC<ArtifactPanelProps> = ({ session }) => {
                         </div>
 
                         {group && !isCustomApi && (
-                          <p className="-mb-1 text-[10.5px] leading-relaxed text-zinc-500">
-                            {t(canWrite ? 'artifact.group.writeHint' : 'artifact.group.readOnlyHint')}
+                          <div>
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">{t('artifact.group.access')}</label>
+                            {access}
+                          </div>
+                        )}
+                        {ownFolder && (
+                          <div>
+                            <label className="block text-[10.5px] font-medium text-zinc-500 mb-1">
+                              {t('artifact.group.folderName')}
+                            </label>
+                            <MemberTextInput
+                              key={`${member.id}-folder`}
+                              value={ownFolder}
+                              fallbackValue={member.displayName}
+                              placeholder={member.displayName}
+                              onCommit={(folder) => void handleUpdateMember(member.id, { ownFolder: folder })}
+                            />
+                          </div>
+                        )}
+                        {group && !isCustomApi && (
+                          <p className="-mt-1 text-[10.5px] leading-relaxed text-zinc-500">
+                            {t(ownFolder ? 'artifact.group.ownFolderHint' : canWrite ? 'artifact.group.writeHint' : 'artifact.group.readOnlyHint')}
                           </p>
                         )}
                         <div className="flex items-center justify-between gap-2 pt-1">
-                          {!isCustomApi ? (
-                            <div className="segmented inline-flex p-0.5 rounded-lg">
-                              {(
-                                [
-                                  { id: 'read-only', label: t('artifact.sandbox.readOnly') },
-                                  { id: 'workspace-write', label: t('artifact.sandbox.write') },
-                                ] as { id: SandboxMode; label: string }[]
-                              ).map((sb) => (
-                                <button
-                                  key={sb.id}
-                                  type="button"
-                                  onClick={() =>
-                                    // Keeps the part as shown: file access must not move a seat to another one
-                                    void handleUpdateMember(member.id, { sandbox: sb.id, ...(part ? { codePart: part } : {}) })
-                                  }
-                                  className={`px-2.5 py-1 rounded-md text-[10.5px] transition-all cursor-pointer ${
-                                    member.sandbox === sb.id
-                                      ? 'segmented-active font-medium'
-                                      : 'text-zinc-700 hover:text-zinc-950 hover:bg-white/60'
-                                  }`}
-                                >
-                                  {sb.label}
-                                </button>
-                              ))}
-                            </div>
-                          ) : (
+                          {!isCustomApi ? (group ? <span /> : access) : (
                             <span className="text-[10.5px] text-zinc-400">{t('artifact.member.openaiCompatible')}</span>
                           )}
 

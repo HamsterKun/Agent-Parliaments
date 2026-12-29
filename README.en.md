@@ -110,7 +110,7 @@ Not everything needs a meeting and a vote. Click the name in the top left corner
 
 - **A position for everyone**: product manager, developer, writer, reviewer, or anything you type in, with a few words about their duties. Each time members speak they get the list of agents and positions, and decide for themselves whom to @
 - **Whoever is called, speaks**: @ one member, several, or @everyone. If you don't @ anyone, the lead takes the message first. Members nobody calls stay quiet and spend no tokens
-- **They work in parallel**: members called in the same message start at the same time. Those who can edit files still take turns, so they never change the shared folder at once
+- **They work in parallel**: members called in the same message start at the same time. Those who can edit files still take turns, so they never change the shared folder at once. To have several members each build their own version, give them **Own folder** access: each works in a folder of its own, all at the same time
 - **They pass it on**: a member who needs help @s the next one, and the work moves along by itself. After a set number of hand-offs in a row (20 by default) the group stops and waits for you, so it never runs on forever
 - **Change their pictures**: click a member's icon to pick a built-in picture or upload your own. It only applies to that chat, uploaded pictures stay available for next time, and it works for the seats in Parliaments mode too
 - **Join and jump in any time**: add members, change positions or swap models in the middle of a chat, or just cut in. Whoever you call starts right away, without waiting for the others to finish (members who can edit files still take turns)

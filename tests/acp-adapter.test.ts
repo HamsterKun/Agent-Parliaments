@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
@@ -114,6 +114,31 @@ it.each([
   } finally {
     await session.dispose();
     await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ['a file in the group folder', "'read', locations: [{ path: '../task.md' }]", true, 'allow'],
+  ['a file beyond the group folder', "'read', locations: [{ path: '../../task.md' }]", true, 'reject'],
+  ['a change in the group folder', "'edit', locations: [{ path: '../task.md' }]", true, 'reject'],
+  ['a file outside a shared workspace', "'read', locations: [{ path: '../task.md' }]", false, 'reject'],
+])('answers a member in a folder of its own that asks for %s', async (_what, call, own, answer) => {
+  const group = await mkdtemp(path.join(tmpdir(), 'ap-own-test-'));
+  const cwd = path.join(group, 'kimi');
+  await mkdir(cwd);
+  const entry = path.join(cwd, 'fixture.cjs');
+  const fixture = grokFixture.replace("'edit', locations: [{ path: 'file.txt' }]", call);
+  expect(fixture).not.toBe(grokFixture);
+  await writeFile(entry, fixture);
+  const session = new AcpSession('grok', { file: process.execPath, args: [entry] }, {
+    sessionKey: 'test', memberId: 'member', memberName: 'Member', modelId: 'default', effort: 'high', cwd,
+    sandbox: 'workspace-write', allowCommands: true, systemInstructions: '', ...(own ? { readableDir: group } : {}),
+  }, () => {});
+  try {
+    expect((await session.sendTurn('Hello')).text.split('|')[0]).toBe(answer);
+  } finally {
+    await session.dispose();
+    await rm(group, { recursive: true, force: true });
   }
 });
 

@@ -4,6 +4,7 @@ import type {
 } from '../../shared/types';
 import type { ApprovalRule, WorkflowNode, WorkflowNodeConfig } from '../../shared/workflow';
 import { canEditWorkspace, codePartOf } from '../../shared/code-seats';
+import { ownFolderOf } from '../../shared/group';
 
 type Task = 'blind_draft' | 'critique' | 'moderate' | 'vote' | 'finalize' | 'round_robin' | 'red_team' | 'blue_team' | 'custom_stage'
   | 'free_discussion' | 'advance_vote' | 'direct_reply' | 'implement' | 'code_review';
@@ -138,6 +139,7 @@ function codeSeatInstructions(member: MemberConfig): string {
  * come and go, and a change here would start each member's conversation over.
  */
 function groupInstructions(member: MemberConfig): string {
+  const folder = ownFolderOf(member);
   return [
     `You are ${member.displayName}, a member of a group chat in which a user works with several AI agents.`,
     `Your position in the group: ${member.role}`,
@@ -147,7 +149,7 @@ function groupInstructions(member: MemberConfig): string {
       '- Each time it is your turn you get the messages posted since you last spoke and the current member list. Only you are writing: post one message, as yourself, and never write lines for others.',
       '- Write as a colleague in a chat: say what matters and skip greetings, recaps and restating what others said. Go long only when the work itself is long.',
       '- To ask or hand something to another member, write @Name exactly as in the member list. Everyone you @ gets a turn after you, and sees your message. Say what you need from them.',
-      '- Members you @ in one message start at the same time and do not see each other\'s replies (those who can edit files take turns). Whoever they @ in turn starts once all of them are done, so several members can hand their results to the same one. When the work has an order, @ only the member who goes first and tell them whom to pass it to, writing the later names without the @.',
+      '- Members you @ in one message start at the same time and do not see each other\'s replies (those who can edit the shared folder take turns; those with a folder of their own do not have to). Whoever they @ in turn starts once all of them are done, so several members can hand their results to the same one. When the work has an order, @ only the member who goes first and tell them whom to pass it to, writing the later names without the @.',
       '- Every turn costs the user time and tokens. @ a member only when their work, decision or answer is needed next, and several at once only when they can work independently. Never @ someone just to thank, agree or inform; to mention someone without calling them, write the name without the @.',
       '- When nobody is needed, @ nobody: the chat goes back to the user. Do that when the work is done, or when you need the user\'s decision; then ask your question plainly.',
       '- Do the part that belongs to your position. When something is clearly another member\'s job, pass it to them instead of doing it yourself. If nobody in the group fits, do it yourself.',
@@ -155,8 +157,10 @@ function groupInstructions(member: MemberConfig): string {
     ].join('\n'),
     member.harnessId === 'custom-api'
       ? 'You only have the chat: no files, commands or other tools. The group shares a folder that other members work in; when you need to see something in it, or something in it has to change, ask one of them, and never claim to have read or changed a file yourself.'
+      : folder
+      ? `The group shares one folder. Your working directory is a folder inside it, ${folder}/, which is yours alone: make all your files there and run your commands there. You can read the rest of the shared folder, one level up, but never change anything in it: other members may be working there at the same time as you. Put documents and code into files rather than pasting them into the chat, and say which files you changed, with paths the others can follow: ${folder}/... Do not commit, push, switch branches or rewrite git history unless the user asks: the app records the changes itself.`
       : canEditWorkspace(member)
-      ? 'The group shares one folder, your working directory. You may edit files and run commands in it. Put documents and code into files there rather than pasting them into the chat, and say which files you changed. Others edit there too, so read a file again before changing it. Do not commit, push, switch branches or rewrite git history unless the user asks: the app records the changes itself.'
+      ? 'The group shares one folder, your working directory. You may edit files and run commands in it. Put documents and code into files there rather than pasting them into the chat, and say which files you changed. Others edit there too, so read a file again before changing it. Some members may have a folder of their own in it, named in the member list: look there for their work, and leave changing it to them unless you are asked to. Do not commit, push, switch branches or rewrite git history unless the user asks: the app records the changes itself.'
       : 'The group shares one folder, your working directory. You can read it but not change it. When files have to change, give your suggestions in the chat, or @ a member who can edit files.',
     "Use the user's language.",
   ].filter(Boolean).join('\n');

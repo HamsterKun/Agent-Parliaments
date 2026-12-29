@@ -124,6 +124,17 @@ describe('Qoder adapter', () => {
     expect(args.slice(args.indexOf('--context-window'), args.indexOf('--context-window') + 2)).toEqual(['--context-window', '400000']);
   });
 
+  it('allows commands by tool for writers in a session that runs them', () => {
+    const args = (overrides: Partial<HarnessSessionConfig>) => new QoderSession({ file: node, args: [] }, config(overrides), () => {}).argsFor();
+    const allowed = args({ sandbox: 'workspace-write', allowCommands: true });
+    const tools = (argv: string[]) => argv.flatMap((arg, index) => (arg === '--allowed-tools' ? [argv[index + 1]] : []));
+    expect(tools(allowed)).toEqual(['Bash', 'PowerShell']);
+    expect(tools(args({ sandbox: 'workspace-write', allowCommands: true, readableDir: path.dirname(dir) })))
+      .toEqual(['Bash', 'PowerShell', 'Read', 'Glob', 'Grep']);
+    expect(args({ sandbox: 'workspace-write' })).not.toContain('--allowed-tools');
+    expect(args({ allowCommands: true })).not.toContain('--allowed-tools');
+  });
+
   it('reports sign-in problems with a hint, and crashes with the CLI output', async () => {
     const session = new QoderSession({ file: node, args: [path.join(dir, 'qoder.cjs')] }, config(), () => {});
     await expect(session.sendTurn('LOGIN')).rejects.toThrow(/Not logged in[\s\S]*qoder login/);
@@ -208,6 +219,16 @@ describe('ZCode adapter', () => {
   it('surfaces a failed result with a sign-in hint', async () => {
     const session = new ZCodeSession({ file: node, args: [path.join(dir, 'zcode.cjs')] }, config(), () => {});
     await expect(session.sendTurn('FAIL please')).rejects.toThrow(/Please run zcode login first/);
+  });
+
+  it('picks the mode that lets writers run commands where the session allows it', () => {
+    const mode = (overrides: Partial<HarnessSessionConfig>) => {
+      const { args } = new ZCodeSession({ file: node, args: [] }, config(overrides), () => {}).argsFor('Go');
+      return args[args.indexOf('--mode') + 1];
+    };
+    expect(mode({ sandbox: 'workspace-write', allowCommands: true })).toBe('guarded');
+    expect(mode({ sandbox: 'workspace-write' })).toBe('edit');
+    expect(mode({ allowCommands: true })).toBe('plan');
   });
 
   it('keeps only the CLI\'s Error lines from stderr, as a sign-in problem when no model is set', async () => {

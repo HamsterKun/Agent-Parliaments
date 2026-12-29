@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,8 @@ import { HarnessRegistry } from '../src/main/harnesses/registry';
 import type { HarnessAdapter, HarnessSessionConfig } from '../src/main/harnesses/types';
 import { ParliamentOrchestrator } from '../src/main/orchestrator/engine';
 import { ParliamentStore } from '../src/main/storage/store';
-import { uniqueName } from '../src/shared/group';
+import { uniqueName, withOwnFolders } from '../src/shared/group';
+import { t } from '../src/shared/i18n';
 import { findMentionedMembers, mentionsEveryone } from '../src/shared/mentions';
 import type { MemberConfig, ParliamentSession, ParliamentStreamEvent } from '../src/shared/types';
 
@@ -130,6 +131,23 @@ describe('group chat', () => {
     expect(calls[2].config.allowCommands).toBeUndefined();
   });
 
+  it('says that the working folder is gone, not that the CLI or git is', async () => {
+    const work = path.join(root, 'moved-away');
+    mkdirSync(work);
+    const { adapter } = engine(() => { throw new Error('spawn C:\\node\\node.exe ENOENT'); });
+    const { engine: parliament } = start(adapter);
+    const { id } = await parliament.createSession({ ...chat(), workspaceDir: work });
+    rmSync(work, { recursive: true });
+    await parliament.dispatchPrompt(id, { message: '@Ben 开工' });
+    const failed = await vi.waitFor(() => {
+      const message = parliament.getSession(id)!.messages.find(item => item.error);
+      expect(message).toBeDefined();
+      return message!;
+    }, { timeout: 8_000 });
+    expect(failed.error).toBe(t('error.workspace.missing', { dir: work }));
+    expect(parliament.getSession(id)!.code?.unavailable).toBe(t('error.workspace.missing', { dir: work }));
+  });
+
   it('calls only the members the user names, or everyone at the same time', async () => {
     let speaking = 0;
     let most = 0;
@@ -167,6 +185,94 @@ describe('group chat', () => {
     await until(parliament, id, 'idle');
     expect(order.filter(step => !step.includes('Ada'))).toEqual(['+Ben', '-Ben', '+Dev', '-Dev']);
     expect(order.indexOf('+Ada')).toBeLessThan(order.indexOf('-Ben'));
+  });
+
+  describe('members with folders of their own', () => {
+    const own = (name: string, ownFolder = name) => ({ ...seat(name, '开发', 'workspace-write'), ownFolder });
+
+    it('work at the same time, each in their own, next to one member in the shared folder', async () => {
+      let sharing = 0;
+      let most = 0;
+      let speaking = 0;
+      const { adapter, calls } = engine(async name => {
+        most = Math.max(most, ++speaking);
+        if (['Ben', 'Dev'].includes(name)) expect(++sharing).toBe(1);
+        const { cwd } = calls.find(call => call.member === name)!.config;
+        writeFileSync(path.join(cwd, `${name}.txt`), 'a');
+        await new Promise(resolve => setTimeout(resolve, 150));
+        if (['Ben', 'Dev'].includes(name)) sharing--;
+        speaking--;
+        return '好';
+      });
+      const { engine: parliament } = start(adapter);
+      const created = await parliament.createSession(chat([
+        own('Kimi', 'solution/kimi'), own('Deep'), seat('Ben', '开发', 'workspace-write'), seat('Dev', '测试', 'workspace-write'),
+      ]));
+      const { id, workspaceDir: work } = created;
+      expect(created.members.map(member => member.ownFolder)).toEqual(['solution-kimi', 'Deep', undefined, undefined]);
+      await parliament.dispatchPrompt(id, { message: '@所有人 各做一版' });
+      const session = await until(parliament, id, 'idle');
+      expect(said(session)).toHaveLength(4);
+      expect(session.messages.every(message => !message.error)).toBe(true);
+      expect(most).toBe(3);
+
+      const kimi = calls.find(call => call.member === 'Kimi')!;
+      expect(kimi.config).toMatchObject({ cwd: path.join(work, 'solution-kimi'), readableDir: work, allowCommands: true });
+      expect(kimi.config.systemInstructions).toContain('solution-kimi/, which is yours alone');
+      expect(kimi.prompt).toContain(`Your own folder and working directory: ${path.join(work, 'solution-kimi')}`);
+      const ben = calls.find(call => call.member === 'Ben')!;
+      expect(ben.config.cwd).toBe(work);
+      expect(ben.config.readableDir).toBeUndefined();
+      expect(ben.prompt).toContain('works in a folder of its own: Deep/');
+
+      // Recorded and taken back together with everything else in the group, from one baseline
+      const changes = await parliament.codeChanges(id);
+      expect(changes.state === 'ready' && changes.changes.files.map(file => file.path).sort())
+        .toEqual(['Ben.txt', 'Deep/Deep.txt', 'Dev.txt', 'solution-kimi/Kimi.txt']);
+      expect(await parliament.revertCodeChanges(id)).toBe(4);
+      expect(existsSync(path.join(work, 'Deep', 'Deep.txt'))).toBe(false);
+    });
+
+    it('get usable names nobody else has, and lose the folder with write access', async () => {
+      const names = (...folders: string[]) =>
+        withOwnFolders(folders.map((folder, index) => ({ ...own(`M${index}`, folder), id: `${index}` }))).map(member => member.ownFolder);
+      expect(names('Kimi', 'kimi', '..', '../../etc', 'a\\b:c?', 'CON', '  ', '方案 1.')).toEqual(
+        ['Kimi', 'kimi 2', 'member', '-..-etc', 'a-b-c-', '_CON', undefined, '方案 1']);
+      expect(withOwnFolders([{ ...own('A'), id: 'a', sandbox: 'read-only' }])[0]).not.toHaveProperty('ownFolder');
+
+      const { engine: parliament } = start(engine(() => '好').adapter);
+      const { id, members } = await parliament.createSession(chat([seat('Ada', '统筹'), own('Kimi')]));
+      const [ada, kimi] = members;
+      // Another name leaves the folder where it is
+      let session = await parliament.updateSession(id, { members: [ada, { ...kimi, displayName: 'Kimi K3' }] });
+      expect(session.members[1]).toMatchObject({ displayName: 'Kimi K3', ownFolder: 'Kimi' });
+      session = await parliament.updateSession(id, { members: [ada, { ...kimi, sandbox: 'read-only' }] });
+      expect(session.members[1].ownFolder).toBeUndefined();
+    });
+
+    it('leave a file that has the folder\'s name alone, and say why they cannot start', async () => {
+      const { adapter, calls } = engine(() => '好');
+      const { engine: parliament } = start(adapter);
+      const { id, workspaceDir: work } = await parliament.createSession(chat([own('Kimi')]));
+      writeFileSync(path.join(work, 'Kimi'), 'mine');
+      await parliament.dispatchPrompt(id, { message: '开工' });
+      const session = await until(parliament, id, 'idle');
+      expect(session.messages.at(-1)?.error).toBe(t('error.group.folderTaken', { name: 'Kimi' }));
+      expect(calls).toHaveLength(0);
+      expect(readFileSync(path.join(work, 'Kimi'), 'utf8')).toBe('mine');
+    });
+
+    it('do not bring back a group folder that is gone', async () => {
+      const work = path.join(root, 'moved');
+      mkdirSync(work);
+      const { engine: parliament } = start(engine(() => '好').adapter);
+      const { id } = await parliament.createSession({ ...chat([own('Kimi')]), workspaceDir: work });
+      rmSync(work, { recursive: true });
+      await parliament.dispatchPrompt(id, { message: '开工' });
+      const session = await until(parliament, id, 'idle');
+      expect(session.messages.at(-1)?.error).toBe(t('error.workspace.missing', { dir: work }));
+      expect(existsSync(work)).toBe(false);
+    });
   });
 
   it('gives whoever a batch reports back to one turn, with everyone\'s part, and nothing is missed or repeated', async () => {
